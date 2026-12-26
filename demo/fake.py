@@ -1,0 +1,179 @@
+"""Réseau entièrement inventé : une passerelle UniFi à deux accès Internet, un AdGuard Home et un journal de pare-feu.
+
+Aucune adresse ici n'existe sur Internet : elles viennent des plages réservées à la documentation (RFC 5737)."""
+import json, math, random, socket, threading, time
+from collections import deque
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+R = random.Random(7)
+MAC = "02:00:00:00:{:02x}:{:02x}".format
+GW, AP1, AP2, SW1, SW2 = (MAC(0, i) for i in range(1, 6))
+#        nom, fabricant, réseau, filaire, débit moyen (Mbit/s), poids dans le journal
+DEVICES = [
+    ("Poste atelier", "Intel", "Maison", 1, 42, 9), ("NAS", "Synology", "Maison", 1, 18, 5), ("Portable Lina", "Apple", "Maison", 0, 12, 8),
+    ("Téléphone Sacha", "Samsung", "Maison", 0, 4, 7), ("Tablette salon", "Apple", "Maison", 0, 7, 4), ("Télé salon", "LG Electronics", "Maison", 1, 24, 6),
+    ("Console", "Sony", "Maison", 1, 31, 3), ("Imprimante", "Brother", "Maison", 0, 0, 1), ("Serveur maison", "ASRock", "Maison", 1, 9, 6),
+    ("Caméra portail", "Reolink", "Objets", 1, 6, 3), ("Caméra jardin", "Reolink", "Objets", 1, 5, 3), ("Caméra garage", "Reolink", "Objets", 1, 5, 2),
+    ("Thermostat", "Espressif", "Objets", 0, 0, 1), ("Prise bureau", "Tuya", "Objets", 0, 0, 2), ("Ampoule entrée", "Signify", "Objets", 0, 0, 1),
+    ("Aspirateur", "Roborock", "Objets", 0, 0, 1), ("Enceinte cuisine", "Sonos", "Maison", 0, 1, 2), ("Invité 1", "Google", "Invités", 0, 2, 2),
+    ("Portable travail", "Dell", "Maison", 0, 15, 6), ("Montre", "Garmin", "Maison", 0, 0, 1)]
+CAMERAS = {f"192.0.2.{10 + i}" for i, d in enumerate(DEVICES) if d[0].startswith("Caméra")}
+SITES = ["video.example", "cdn.video.example", "mail.example", "photos.example", "musique.example", "api.meteo.example", "jeux.example", "maj.systeme.example",
+         "forum.example", "docs.example", "boutique.example", "carte.example", "actus.example", "sauvegarde.example", "chat.example", "visio.example"]
+ADS = ["pub.regie.example", "suivi.mesure.example", "telemetrie.objets.example", "ads.reseau.example", "pixel.social.example"]
+ADDR = {s: f"203.0.113.{20 + i}" for i, s in enumerate(SITES)}
+SCAN = [f"198.51.100.{i}" for i in range(3, 240, 7)]
+# découpage inventé, au format de la base de pays DB-IP
+GEO = "\n".join(f"{net}.{i * 32},{net}.{i * 32 + 31},{cc}" for net, l in
+                (("198.51.100", "CN RU US BR IN VN NL TR".split()), ("203.0.113", "FR US DE NL IE US FR GB".split())) for i, cc in enumerate(l)) + "\n"
+
+
+def wave(i, t, speed=1.0):
+    """Variation douce et répétable entre 0 et 1, avec un creux la nuit."""
+    h = time.localtime(t).tm_hour + time.localtime(t).tm_min / 60
+    day = .35 + .65 * max(0, math.sin((h - 5) / 24 * 2 * math.pi) * .6 + .4)
+    x = t * speed / 60
+    return max(.02, day * (.5 + .28 * math.sin(x / 3.1 + i) + .22 * math.sin(x * 1.7 + i * 2.3)))
+
+
+class Net:
+    """État du faux réseau à un instant donné, au format brut de l'API locale UniFi."""
+    def __init__(self):
+        self.t0, self.cut = time.time(), False
+
+    def clients(self, t):
+        for i, (name, oui, net, wired, rate, _) in enumerate(DEVICES):
+            down = rate * wave(i, t, 3) * 125000
+            c = {"mac": MAC(1, i), "ip": f"192.0.2.{10 + i}", "name": name, "oui": oui, "network": net, "is_wired": bool(wired), "is_guest": net == "Invités",
+                 "uptime": int(t - self.t0) + 86400 * (1 + i % 9), "satisfaction": 99 - i % 7, "use_fixedip": i % 3 == 0}
+            if wired:
+                c |= {"wired-tx_bytes-r": down, "wired-rx_bytes-r": down * (4 if "Caméra" in name else .09), "wired-tx_bytes": 9e9 * (i + 1), "wired-rx_bytes": 8e8 * (i + 1),
+                      "last_uplink_name": "Switch baie" if i % 2 else "Switch bureau", "sw_port": 2 + i % 12, "wired_rate_mbps": 2500 if i == 0 else 1000}
+            else:
+                far = i % 4 * 9
+                c |= {"tx_bytes-r": down, "rx_bytes-r": down * .1, "tx_bytes": 2e9 * (i + 1), "rx_bytes": 2e8 * (i + 1), "essid": {"Objets": "Atelier-IoT", "Invités": "Atelier-Invités"}.get(net, "Atelier"),
+                      "ap_mac": AP1 if i % 2 else AP2, "radio": "ng" if net == "Objets" else "6e" if i == 2 else "na", "channel": 6 if net == "Objets" else 37 if i == 2 else 44,
+                      "signal": int(-46 - far - 3 * wave(i, t, 9)), "tx_rate": 1200000 - far * 30000, "wifi_tx_retries_percentage": 1 + far / 5}
+            yield c
+
+    def devices(self, t):
+        total = sum(c.get("wired-tx_bytes-r", c.get("tx_bytes-r", 0)) for c in self.clients(t))
+        base = lambda mac, name, model, kind, cpu, mem: {"mac": mac, "name": name, "model": model, "type": kind, "version": "8.4.6", "state": 1, "upgradable": name == "Borne étage",
+                                                         "uptime": int(t - self.t0) + 1900000, "system-stats": {"cpu": f"{cpu:.1f}", "mem": f"{mem:.1f}"}}
+        one = not self.cut
+        wan = lambda n, i, ip, up, act, share, speed, lat: {"ifname": n, "up": up, "is_uplink": act, "ip": ip, "speed": speed, "media": "SFP+" if speed > 2500 else "2.5GBASE-T", "latency": lat,
+                                                           "rx_bytes-r": total * share, "tx_bytes-r": total * share * .16 + 2e5, "rx_bytes": 4.1e12 * share, "tx_bytes": 6e11 * share, "rx_errors": i, "rx_dropped": 12 * i}
+        s1, s2 = (.82, .18) if one else (0, 1)
+        yield {**base(GW, "Passerelle", "UCG Fiber", "udm", 24 + 18 * wave(3, t, 6), 61 + 3 * wave(5, t)), "temperatures": [{"type": "cpu", "value": 52 + 7 * wave(4, t, 2)}],
+               "wan1": wan("eth8", 0, "203.0.113.200", one, one, s1, 10000, round(4 + 3 * wave(7, t, 12), 1)),
+               "wan2": wan("eth9", 1, "203.0.113.201", True, not one, s2, 2500, round(24 + 14 * wave(8, t, 12), 1)),
+               "active_geo_info": {"WAN": {"isp_name": "Fibre Exemple"}, "WAN2": {"isp_name": "Secours 5G"}},
+               "uptime_stats": {"WAN": {"availability": 99.98}, "WAN2": {"availability": 98.7}},
+               "speedtest-status": {"xput_download": 7420, "xput_upload": 4980, "latency": 4, "rundate": int(self.t0) - 7200, "interface_name": "eth8"}}
+        cl = list(self.clients(t))
+        for mac, name, model in ((AP1, "Borne salon", "U7 Pro"), (AP2, "Borne étage", "U6 Lite")):
+            mine = [c for c in cl if c.get("ap_mac") == mac]
+            radios = [("ng", 6, 20, 14), ("na", 44, 80, 21)] + ([("6e", 37, 160, 18)] if mac == AP1 else [])
+            yield {**base(mac, name, model, "uap", 6 + 9 * wave(9, t, 5), 47), "num_sta": len(mine), "uplink": {"speed": 2500 if mac == AP1 else 1000},
+                   "radio_table": [{"radio": r, "ht": bw} for r, _, bw, _ in radios],
+                   "radio_table_stats": [{"radio": r, "channel": ch, "tx_power": pw, "cu_total": int((62 if r == "ng" else 24) * (.6 + .5 * wave(k, t, 8))), "cu_interf": 22 if r == "ng" else 3,
+                                          "satisfaction": 91 if r == "ng" else 98, "num_sta": sum(c["radio"] == r for c in mine), "tx_retries_pct": 9.4 if r == "ng" else 2.1}
+                                         for k, (r, ch, _, pw) in enumerate(radios)]}
+        for mac, name, model, n in ((SW1, "Switch baie", "USW Pro Max 16", 16), (SW2, "Switch bureau", "USW Flex 2.5G", 8)):
+            wired = {c["sw_port"]: c for c in cl if c.get("last_uplink_name") == name}
+            ports = []
+            for i in range(1, n + 1):
+                c = wired.get(i)
+                ports.append({"port_idx": i, "name": c["name"] if c else "Liaison" if i == 1 else f"Port {i}", "up": bool(c) or i == 1, "speed": 10000 if i == 1 else c["wired_rate_mbps"] if c else 0,
+                              "poe_power": "4.8" if c and "Caméra" in c["name"] else "0", "tx_bytes-r": c["wired-tx_bytes-r"] if c else total * .4 if i == 1 else 0,
+                              "rx_bytes-r": c["wired-rx_bytes-r"] if c else total * .06 if i == 1 else 0, "rx_errors": 3 if i == 5 and c else 0})
+            yield {**base(mac, name, model, "usw", 8, 38), "port_table": ports}
+
+    def reply(self, path):
+        t = time.time()
+        kind = path.rsplit("/", 1)[-1]
+        data = list(self.devices(t)) if kind == "device" else list(self.clients(t)) if kind == "sta" else [
+            {"subsystem": "vpn", "remote_user_num_active": 1}, {"subsystem": "wan", "status": "ok"}]
+        return {"meta": {"rc": "ok"}, "data": data}
+
+
+def pick():
+    i = R.choices(range(len(DEVICES)), [d[5] for d in DEVICES])[0]
+    return f"192.0.2.{10 + i}", DEVICES[i]
+
+
+def connection(cut=False):
+    """Une connexion au hasard : (sens, bloquée, source, destination, port, protocole, règle, accès, domaine)."""
+    wan = 1 if cut or R.random() < .18 else 0
+    x = R.random()
+    if x < .13:
+        return "in", 1, R.choice(SCAN), "203.0.113.20%d" % wan, R.choice([22, 23, 80, 443, 445, 3389, 5060, 8080, 8443]), "TCP", "Internet - Tout bloquer", wan, ""
+    if x < .16:
+        return "in", 0, R.choice(SCAN[:6]), "192.0.2.18", 443, "TCP", "Site web maison", wan, ""
+    ip, d = pick()
+    if ip in CAMERAS:
+        return "out", 1, ip, R.choice(list(ADDR.values())), R.choice([443, 8883]), "TCP", "Caméras - Pas d'Internet", wan, ""
+    if x < .22:
+        return "out", 1, ip, R.choice(SCAN), R.choice([25, 6881, 1900]), R.choice(["TCP", "UDP"]), "Ports interdits", wan, ""
+    s = R.choice(SITES)
+    return "out", 0, ip, ADDR[s], R.choice([443, 443, 443, 443, 80, 993, 3478]), R.choice(["TCP", "TCP", "UDP"]), "Sortie autorisée", wan, s
+
+
+def syslog(c):
+    s, b, src, dst, p, pr, rule, wan, _ = c
+    a, z = ("br0", f"eth{8 + wan}") if s == "out" else (f"eth{8 + wan}", "br0")
+    chain = "LAN_WAN" if s == "out" else "WAN_LAN"
+    return (time.strftime("<4>%b %d %H:%M:%S ", time.localtime()) + f'Passerelle [{chain}-{"D" if b else "A"}-10001] DESCR="{rule}" IN={a} OUT={z} MAC=x SRC={src} DST={dst} '
+            f"LEN=60 TTL=63 PROTO={pr} SPT={R.randint(20000, 60000)} DPT={p} SYN URGP=0").encode()
+
+
+class Dns:
+    """Journal d'AdGuard Home, 100 lignes par page, la plus récente en tête."""
+    def __init__(self):
+        self.log, self.lock = deque(maxlen=2000), threading.Lock()
+
+    def add(self, client, name, ip, blocked):
+        now = datetime.now(timezone.utc)
+        with self.lock:
+            self.log.appendleft({"time": now.strftime("%Y-%m-%dT%H:%M:%S.%f") + "000Z", "client": client, "elapsedMs": f"{R.uniform(.2, 28):.2f}", "reason": "FilteredBlackList" if blocked else "NotFilteredNotFound",
+                                 "question": {"name": name, "type": "A", "class": "IN"}, "answer": [{"type": "A", "value": ip, "ttl": 60}], "rules": [{"text": f"||{name}^"}] if blocked else []})
+
+    def reply(self, url):
+        u = urlsplit(url)
+        if u.path.endswith("/status"):
+            return {"version": "v0.0-demo", "running": True, "protection_enabled": True}
+        old = parse_qs(u.query).get("older_than", ["~"])[0]
+        with self.lock:
+            l = [x for x in self.log if x["time"] < old][:100]
+        return {"data": l, "oldest": l[-1]["time"] if l else ""}
+
+
+def serve(reply):
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            d = json.dumps(reply(self.path)).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(d)))
+            self.end_headers()
+            self.wfile.write(d)
+
+        def log_message(self, *a):
+            pass
+    s = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    s.daemon_threads = True
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{s.server_port}"
+
+
+def traffic(net, dns, port, stop, rate=5):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    while not stop.wait(R.expovariate(rate)):
+        c = connection(net.cut)
+        if c[8]:
+            dns.add(c[2], c[8], c[3], False)
+        if R.random() < .12:
+            dns.add(pick()[0], R.choice(ADS), "0.0.0.0", True)
+        sock.sendto(syslog(c), ("127.0.0.1", port))

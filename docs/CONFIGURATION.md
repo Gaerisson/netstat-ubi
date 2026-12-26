@@ -1,0 +1,82 @@
+# Configuration
+
+Tout se règle dans la page, menu Réglages. Les changements s'appliquent sans redémarrer.
+
+## Variables d'environnement
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `TZ` | `Europe/Paris` dans compose | Fuseau horaire |
+| `WEB_PORT` | 8095 | Port de la page |
+| `SYSLOG_PORT` | 5514 | Port UDP du journal |
+| `DATA_DIR` | `/data` | Dossier des réglages et de l'historique (hors compose) |
+
+Dans `compose.yml`, `WEB_PORT` et `SYSLOG_PORT` changent les ports de la machine ; ceux du conteneur ne bougent pas.
+
+Pour une installation sans assistant, les variables suivantes sont lues **au premier démarrage seulement**, si vous les ajoutez au conteneur : `UNIFI_URL`, `UNIFI_API_KEY`, `ADGUARD_URL`, `ADGUARD_USER`, `ADGUARD_PASSWORD`, `HA_URL`, `HA_TOKEN`, `SYSLOG_FROM` (adresses autorisées à envoyer le journal), `CAMERAS` (appareils qui doivent rester en local), `NETSTAT_PASSWORD` (10 caractères minimum) ou `NETSTAT_AUTH=off`. Ensuite, la page fait foi.
+
+## Rafraîchissement et historique
+
+| Réglage | Plage | Défaut |
+|---|---|---|
+| Page | 1 à 60 s | 1 s |
+| UniFi | 5 à 300 s | 10 s |
+| AdGuard Home | 2 à 60 s | 3 s |
+| Durée de l'historique | 1 à 720 h | 24 h |
+| Place maximale | 50 à 20 480 Mo | 1 024 Mo |
+
+Les connexions du pare-feu arrivent d'elles-mêmes : seul le rythme d'affichage les concerne.
+
+## Deux accès Internet
+
+Un second accès apparaît tout seul si la passerelle en a un. Réglages, Internet permet de les renommer et d'indiquer leur débit maximal, qui sert aux jauges.
+
+## Appareils
+
+Chaque fiche permet de renommer l'appareil, de le **masquer** (il disparaît des tableaux et classements, mais ses connexions restent enregistrées) ou d'indiquer qu'il doit **rester en local** : une alerte part s'il atteint Internet. NetStat Ubi observe seulement ; pour bloquer, créez une règle dans UniFi.
+
+## Vues par lien
+
+Dans Direct, choisissez vos filtres puis Enregistrer la vue. Elle s'ouvre avec `/v/nom`, avec ses propres panneaux, son thème et, au choix, le mode plein écran.
+
+La recherche accepte un nom, une adresse, une règle, un domaine, un port, ou `pays:FR` (`country:FR`).
+
+## Alertes
+
+| Alerte | Seuil par défaut |
+|---|---|
+| Connexion Internet coupée | après 15 s |
+| Passage sur l'autre accès | immédiat |
+| Latence élevée | 100 ms pendant 60 s |
+| Processeur de la passerelle | 90 % pendant 60 s |
+| Température de la passerelle | 85 °C pendant 60 s |
+| Équipement hors ligne | après 60 s |
+| Nouvel appareil | immédiat |
+| Appareil local qui atteint Internet | immédiat |
+| Rafale de blocages | 600 en une minute |
+| Journal muet | 15 min |
+| Source injoignable | après 2 min |
+| Disque plein | immédiat |
+
+Chacune se désactive ou se règle dans Réglages, Alertes. Envoi possible vers ntfy, Discord ou une adresse au choix, avec un bouton d'essai. L'adresse au choix reçoit :
+
+```json
+{"app": "netstat-ubi", "kind": "wan_down", "severity": "bad", "resolved": false, "text": "…", "data": {"name": "ISP 1"}}
+```
+
+Avec ntfy.sh ou Discord, le nom des appareils concernés passe par ces services.
+
+## Pays
+
+La recherche de pays se fait sur place, à partir d'un fichier à ajouter vous-même :
+
+1. Téléchargez « IP to Country Lite » au format CSV sur [db-ip.com](https://db-ip.com/db/download/ip-to-country-lite) (licence CC BY 4.0).
+2. Renommez-le `dbip-country-lite.csv.gz`.
+3. Copiez-le puis redémarrez :
+
+```
+docker cp dbip-country-lite.csv.gz netstat-ubi:/data/
+docker compose restart
+```
+
+Sans ce fichier, tout fonctionne sauf les pays.

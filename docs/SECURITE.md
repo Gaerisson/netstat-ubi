@@ -1,0 +1,32 @@
+# Sécurité
+
+NetStat Ubi montre l'activité de tout le réseau. Gardez-le sur votre réseau local, ou derrière un VPN.
+
+## Ce qui protège
+
+- **Observation seulement** : aucune fonction ne modifie UniFi, AdGuard ou Home Assistant.
+- **Secrets** : clé et mots de passe ne sont jamais renvoyés à la page. Changer l'adresse d'une source oblige à ressaisir son secret, qui ne peut donc pas être détourné vers une autre machine.
+- **Certificat de la passerelle** : son empreinte est retenue à la première connexion. Si elle change, la clé n'est plus envoyée tant que vous n'avez pas accepté le nouveau certificat.
+- **Journal** : seules les adresses acceptées sont écoutées.
+- **Mot de passe** : stocké sous forme d'empreinte ; cinq essais par tranche de cinq minutes et par adresse.
+- **Accès libre** : la page ne répond qu'à une adresse IP ou à un nom déclaré, pour qu'un site piégé ne puisse pas la lire.
+- **Page** : aucun script extérieur ni en ligne, et les modifications venant d'un autre site sont refusées.
+- **Conteneur** : utilisateur sans privilège, système en lecture seule, mémoire et processeur limités.
+
+## Limites à connaître
+
+- La page est en HTTP : le mot de passe circule en clair sur le réseau local. Pour du HTTPS, placez un proxy inverse devant et déclarez son nom dans Réglages, Accès.
+- Le syslog UniFi en UDP n'est ni chiffré ni authentifié : une machine du réseau peut imiter l'adresse de la passerelle.
+- La première connexion à la passerelle fait confiance au certificat présenté.
+- Le volume `data` contient les secrets en clair, car le programme doit pouvoir s'en servir. Protégez-le ainsi que ses sauvegardes.
+- Tant que l'assistant n'est pas terminé, la première personne qui ouvre la page choisit l'accès.
+
+## Mot de passe oublié
+
+```
+docker compose stop
+docker compose run --rm --no-deps netstat-ubi python -c "import json; p='/data/config.json'; d=json.load(open(p)); d.pop('auth', None); d['setup']=False; json.dump(d, open(p,'w'))"
+docker compose start
+```
+
+L'assistant redemande alors qui peut ouvrir la page. Les autres réglages et l'historique sont conservés.

@@ -1,0 +1,186 @@
+import gzip, http.client, json, os, tempfile, threading, time, unittest
+from app.server import App, make
+from tests.test_store import ev
+
+PW = "mot de passe de test"
+UNIFI = {"device": [{"type": "udm", "mac": "aa:01", "name": "GW", "state": 1, "wan1": {"ifname": "eth6", "up": True, "is_uplink": True, "rx_bytes-r": 1000000, "tx_bytes-r": 0},
+                     "wan2": {"ifname": "eth1", "up": True}}],
+         "sta": [{"mac": "aa:02", "ip": "192.168.1.2", "name": "PC", "is_wired": True}, {"mac": "aa:03", "ip": "192.168.1.3", "name": "Cam", "is_wired": True}], "health": []}
+
+
+def unifi(path):
+    return {"meta": {"rc": "ok"}, "data": UNIFI[path.rsplit("/", 1)[1]]}
+
+
+class Web(unittest.TestCase):
+    env = {"NETSTAT_PASSWORD": PW, "WEB_PORT": "0", "SYSLOG_PORT": "0"}
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.app = App(self.env, self.dir.name); self.app.start()
+        self.srv = make(self.app, "127.0.0.1", 0); self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown(); self.srv.server_close(); self.app.close(); self.dir.cleanup()
+
+    def req(self, m, p, body=None, **h):
+        if m == "POST":
+            h = {"X-NetStat": "1", "Content-Type": "application/json", **h}
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request(m, p, json.dumps(body) if body is not None else None, {k.replace("_", "-"): v for k, v in h.items()}); r = c.getresponse(); d = r.read(); c.close()
+        return r, d
+
+    def js(self, *a, **k):
+        r, d = self.req(*a, **k)
+        return r.status, json.loads(d)
+
+    def stream(self, last=None, **h):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("GET", "/api/stream?every=1", headers={**h, **({"Last-Event-ID": str(last)} if last else {})})
+        r = c.getresponse()
+        self.addCleanup(lambda: (r.close(), c.close()))
+        return r
+
+    def msg(self, r):
+        i = d = None
+        while True:
+            l = r.readline().decode()
+            if l.startswith("id:"): i = int(l[3:])
+            elif l.startswith("data:"): d = json.loads(l[5:])
+            elif d is not None: return i, d
+
+
+class WithPassword(Web):
+    def cookie(self):
+        r, _ = self.req("POST", "/api/login", {"password": PW}); self.assertEqual(r.status, 200)
+        s = r.getheader("Set-Cookie"); self.assertIn("HttpOnly", s); self.assertIn("SameSite=Strict", s)
+        return s.split(";")[0]
+
+    def test_nothing_without_password(self):
+        for p in ("/api/stream", "/api/search?q=a", "/api/settings", "/api/export.csv", "/api/series?k=cpu", "/api/alerts", "/api/hours", "/api/device?ip=192.168.1.2"):
+            self.assertEqual(self.req("GET", p)[0].status, 401, p)
+            self.assertEqual(self.req("GET", p, Cookie="netstat=9999999999.a.b")[0].status, 401)
+        for p in ("/api/settings", "/api/test", "/api/access", "/api/trust"): self.assertEqual(self.req("POST", p, {})[0].status, 401, p)
+        self.assertEqual(self.js("GET", "/api/boot")[1]["need"], "login")
+        self.assertEqual(self.req("POST", "/api/setup", {"mode": "open"})[0].status, 409)
+        self.assertEqual(self.js("GET", "/healthz"), (200, {"ok": True}))
+
+    def test_attempts_limited(self):
+        s = [self.req("POST", "/api/login", {"password": "x"})[0].status for _ in range(6)]
+        self.assertEqual(s, [403] * 5 + [429])
+        self.assertEqual(self.req("POST", "/api/login", {"password": PW})[0].status, 429)
+
+    def test_bad_requests(self):
+        for b in ([], {"password": 3}, {}): self.assertEqual(self.req("POST", "/api/login", b)[0].status, 400)
+        self.assertEqual(self.req("POST", "/api/login", {"password": "x" * 70000})[0].status, 413)
+
+    def test_new_password_closes_other_sessions(self):
+        a, b = self.cookie(), self.cookie()
+        self.assertEqual(self.req("POST", "/api/access", {"mode": "password", "password": "un autre mot", "current": "faux"}, Cookie=a)[0].status, 403)
+        r, _ = self.req("POST", "/api/access", {"mode": "password", "password": "un autre mot", "current": PW}, Cookie=a); self.assertEqual(r.status, 200)
+        self.assertEqual(self.req("GET", "/api/settings", Cookie=b)[0].status, 401)
+        self.assertEqual(self.req("GET", "/api/settings", Cookie=r.getheader("Set-Cookie").split(";")[0])[0].status, 200)
+
+    def test_session_survives_restart(self):
+        ck = self.cookie(); other = App(self.env, self.dir.name)
+        self.assertTrue(other.auth.valid(ck.split("=", 1)[1])); other.close()
+
+
+class FirstRun(Web):
+    env = {"WEB_PORT": "0", "SYSLOG_PORT": "0"}
+
+    def test_wizard_then_ready(self):
+        self.assertEqual(self.js("GET", "/api/boot")[1]["need"], "setup")
+        self.assertEqual(self.req("GET", "/api/settings")[0].status, 401)
+        self.assertEqual(self.js("POST", "/api/setup", {"mode": "password", "password": "court"})[1]["error"], "password")
+        r, _ = self.req("POST", "/api/setup", {"mode": "password", "password": PW}); self.assertEqual(r.status, 200)
+        ck = r.getheader("Set-Cookie").split(";")[0]
+        self.assertEqual(self.req("GET", "/api/settings", Cookie=ck)[0].status, 200); self.assertEqual(self.req("GET", "/api/settings")[0].status, 401)
+
+    def test_open_access_must_be_chosen(self):
+        self.assertEqual(self.req("POST", "/api/setup", {})[0].status, 400)
+        self.assertEqual(self.req("POST", "/api/setup", {"mode": "open"})[0].status, 200); self.assertEqual(self.req("GET", "/api/settings")[0].status, 200)
+
+    def test_not_from_another_site(self):
+        self.assertEqual(self.req("POST", "/api/setup", {"mode": "open"}, Host="piege.example")[0].status, 403)
+
+
+class Open(Web):
+    env = {"NETSTAT_AUTH": "off", "WEB_PORT": "0", "SYSLOG_PORT": "0"}
+
+    def test_only_reachable_by_known_address(self):
+        for h in ("piege.example", "piege.example:8095", "192.168.1.21.piege.example", "[", ""):
+            for p in ("/", "/api/search?q=a", "/api/stream", "/api/settings"): self.assertEqual(self.req("GET", p, Host=h)[0].status, 403, h)
+        for h in ("192.168.1.21:8095", "localhost:8095", "[::1]:8095"): self.assertEqual(self.req("GET", "/", Host=h)[0].status, 200, h)
+        self.req("POST", "/api/settings", {"hosts": ["netstat.example"]}); self.assertEqual(self.req("GET", "/", Host="netstat.example")[0].status, 200)
+
+    def test_write_needs_our_own_page(self):
+        self.assertEqual(self.req("POST", "/api/settings", {"theme": "neon"}, X_NetStat="")[0].status, 403)
+        self.assertEqual(self.req("POST", "/api/settings", {"theme": "neon"}, Origin="http://piege.example")[0].status, 403)
+        self.assertEqual(self.req("POST", "/api/settings", {"theme": "neon"}, Origin=f"http://127.0.0.1:{self.port}")[0].status, 200)
+
+    def test_files(self):
+        r, d = self.req("GET", "/"); self.assertEqual(r.status, 200); self.assertIn("default-src 'none'", r.getheader("Content-Security-Policy"))
+        r2, d2 = self.req("GET", "/", Accept_Encoding="gzip"); self.assertEqual(gzip.decompress(d2), d)
+        self.assertEqual(self.req("GET", "/", If_None_Match=r.getheader("ETag"))[0].status, 304); self.assertEqual(self.req("GET", "/v/ma-vue")[1], d)
+        for p in ("/../server.py", "/static/index.html", "/%2e%2e/server.py", "/v/../x"): self.assertEqual(self.req("GET", p)[0].status, 404)
+
+    def test_settings_hide_secrets_and_report_field(self):
+        self.assertEqual(self.req("POST", "/api/settings", {"unifi": {"url": "https://127.0.0.1:1", "key": "cle-tres-secrete"}})[0].status, 200)
+        r, d = self.req("GET", "/api/settings"); self.assertNotIn(b"cle-tres", d); self.assertIs(json.loads(d)["conf"]["unifi"]["key"], True)
+        self.assertEqual(self.js("POST", "/api/settings", {"refresh": {"ui": 0}}), (400, {"error": "invalid", "field": "refresh.ui"}))
+
+    def test_stream_resume_and_sample(self):
+        now = time.time(); self.app.store.add(ev(now, rule="<img src=x>"))
+        i, m = self.msg(self.stream()); self.assertTrue(m["reset"]); self.assertEqual(m["rows"][0]["rule"], "<img src=x>")
+        for k in ("status", "panels", "bins", "slow", "net"): self.assertIn(k, m)
+        self.app.store.add(ev(now, p=1)); i, m = self.msg(self.stream(i))
+        self.assertNotIn("reset", m); self.assertEqual([e["p"] for e in m["rows"]], [1])
+        for k in range(200): self.app.store.add(ev(now, p=k + 2))
+        i, m = self.msg(self.stream(i)); self.assertEqual(len(m["rows"]) + m["omitted"], 200); self.assertLess(len(m["rows"]), 100)
+        self.assertTrue(self.msg(self.stream(i + 5000))[1]["reset"])
+
+    def test_stream_sends_only_what_changed(self):
+        self.app.slow(); r = self.stream(); self.msg(r); self.app.store.add(ev(time.time(), p=9)); _, m = self.msg(r)
+        self.assertNotIn("net", m); self.assertNotIn("slow", m); self.assertIn("bins", m); self.assertLessEqual(len(m["bins"]), 4)
+
+    def test_search_export_and_series(self):
+        self.app.store.add(ev(time.time(), dom="a.example", rule="=cmd()")); self.app.store.flush(True); self.app.store.measure({"cpu": 12})
+        self.assertEqual(self.js("GET", "/api/search?q=a.example&b=0")[1]["total"], 1); self.assertEqual(self.js("GET", "/api/search?q=a.example&b=1")[1]["total"], 0)
+        r, d = self.req("GET", "/api/export.csv?q=a.example"); self.assertIn("attachment", r.getheader("Content-Disposition")); self.assertIn("'=cmd()", d.decode("utf-8-sig"))
+        self.assertEqual(self.js("GET", "/api/series?k=cpu,mem&s=3600&n=60")[1]["cpu"]["points"][0][1], 12)
+        self.assertEqual(self.req("GET", "/api/series?k=cpu&s=abc")[0].status, 400)
+        self.assertEqual(self.js("GET", "/api/device?ip=192.168.1.2")[1]["dst"][0][0], "a.example")
+
+    def link(self):
+        self.app.update({"unifi": {"enabled": True, "url": "https://127.0.0.1:1", "key": "k"}}, fetch={"unifi": unifi}); time.sleep(.4)
+
+    def test_direct_gateway_feeds_the_page(self):
+        self.link(); self.app.update({"wans": {"WAN2": {"name": "Secours"}}, "devices": {"aa:02": {"name": "Mon PC"}, "aa:03": {"hidden": True}}})
+        now = time.time(); self.app.store.add(ev(now, src="192.168.1.3", dst="203.0.113.77")); self.app.store.add(ev(now, w="eth1")); self.app.store.flush(True); time.sleep(1.1)
+        _, m = self.msg(self.stream()); n = m["net"]
+        self.assertEqual([(w["id"], w["name"]) for w in n["wans"]], [("WAN", "ISP 1"), ("WAN2", "Secours")]); self.assertEqual(n["ifaces"], {"eth6": "WAN", "eth1": "WAN2"})
+        c = {x["ip"]: x for x in n["clients"]}; self.assertEqual((c["192.168.1.2"]["name"], c["192.168.1.3"]["hidden"]), ("Mon PC", True))
+        self.assertNotIn("203.0.113.77", json.dumps(m["panels"])); self.assertIsNone(m["status"]["sources"]["unifi"]["error"])
+        self.assertEqual(self.js("GET", "/api/search?wan=WAN2")[1]["total"], 1)
+        self.assertEqual(self.js("GET", "/api/search?hidden=1")[1]["total"], 2); self.assertEqual(self.js("GET", "/api/search?")[1]["total"], 1)
+
+    def test_nothing_configured_is_not_an_error(self):
+        _, m = self.msg(self.stream()); self.assertEqual({k: v["on"] for k, v in m["status"]["sources"].items()}, {"unifi": False, "adguard": False, "ha": False})
+        self.assertIsNone(m["net"]["gateway"]); self.assertEqual(m["status"]["alerts"], [])
+
+    def test_lan_only_device_seen_outside(self):
+        self.link(); self.app.update({"devices": {"aa:03": {"lan": True}}}); self.app.store.add(ev(time.time(), src="192.168.1.3")); self.app.store.flush(True)
+        self.app.slow(); self.app.watch()
+        a = self.js("GET", "/api/alerts")[1]["rows"]; self.assertEqual([(x["kind"], x["data"]["name"]) for x in a], [("lan_out", "Cam")])
+
+    def test_connection_test_reports_reason(self):
+        s, d = self.js("POST", "/api/test", {"src": "unifi", "url": "https://127.0.0.1:1", "key": "x"}); self.assertEqual((s, d["ok"], d["error"]), (200, False, "unreachable"))
+        self.assertEqual(self.js("POST", "/api/test", {"src": "autre"})[0], 400)
+        self.app.update({"adguard": {"url": "http://127.0.0.1:1", "password": "secret"}})
+        self.assertEqual(self.js("POST", "/api/test", {"src": "adguard", "url": "http://127.0.0.1:2", "user": "u"})[1]["error"], "secret")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,91 @@
+import { cur } from "./i18n.js";
+/** État partagé, alimenté par le flux du serveur. */
+export const S = { boot: null, conf: null, rules: {}, sysport: 5514, net: null, panels: null, status: null, slow: null, bins: {}, rows: new Map(), fresh: [], omitted: 0, skew: 0, hist: new Map(), link: "wait", frozen: false };
+const subs = new Set();
+export const on = (parts, fn) => { const x = { parts: parts.split(" "), fn }; subs.add(x); return () => subs.delete(x); };
+export const emit = (...parts) => { for (const x of [...subs]) if (x.parts.some(p => parts.includes(p))) try { x.fn(); } catch (e) { console.error(e); } };
+export const now = () => Date.now() + S.skew;
+
+export async function api(path, body) {
+  let r;
+  try {
+    r = await fetch("/api/" + path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-NetStat": "1" }, body: JSON.stringify(body) });
+  } catch { throw Object.assign(new Error("offline"), { code: "offline" }); }
+  const d = await r.json().catch(() => ({ error: "http:" + r.status }));
+  if (!r.ok) {
+    if (r.status === 401 && d.error === "login") dispatchEvent(new Event("login"));
+    throw Object.assign(new Error(d.error), { code: d.error, field: d.field });
+  }
+  return d;
+}
+export async function loadConf() {
+  const d = await api("settings");
+  S.conf = d.conf; S.rules = d.rules; S.errors = d.errors; S.sysport = d.syslog_port;
+}
+export async function save(patch) {
+  S.conf = (await api("settings", patch)).conf;
+  emit("conf");
+}
+
+let es, retry = 0, timer;
+export function connect() {
+  clearTimeout(timer);
+  es?.close();
+  es = new EventSource("/api/stream?every=" + (S.conf?.refresh.ui || 1));
+  es.onmessage = e => { retry = 0; take(JSON.parse(e.data)); };
+  es.onerror = () => {
+    if (S.link !== "off") { S.link = "off"; emit("link"); }
+    if (es.readyState === 2) { timer = setTimeout(() => api("boot").then(b => b.need ? location.reload() : connect(), connect), Math.min(30, 2 ** retry++) * 1000); }
+  };
+}
+export const stop = () => { clearTimeout(timer); es?.close(); };
+function take(m) {
+  const did = [];
+  if (m.reset) { S.rows.clear(); S.bins = {}; }
+  if (m.now) S.skew = m.now - Date.now();
+  if (S.link !== "on") { S.link = "on"; did.push("link"); }
+  S.fresh = [];
+  if (m.rows) {
+    if (!m.reset) S.fresh = m.rows.filter(r => !S.rows.has(r.i));
+    for (const r of m.rows) S.rows.set(r.i, r);
+    if (S.rows.size > 1500) S.rows = new Map([...S.rows].sort((a, b) => b[1].t - a[1].t).slice(0, 1000));
+    did.push("rows");
+  }
+  S.omitted = m.omitted || 0;
+  if (m.bins) {
+    Object.assign(S.bins, m.bins);
+    const min = now() / 5000 - 190;
+    for (const k in S.bins) if (+k < min) delete S.bins[k];
+  }
+  did.push("bins");
+  for (const k of ["net", "panels", "status", "slow"]) if (m[k]) { S[k] = m[k]; did.push(k); }
+  if (m.net) for (const c of m.net.clients) {
+    let l = S.hist.get(c.id);
+    if (!l) S.hist.set(c.id, l = []);
+    l.push(c.down || 0); if (l.length > 40) l.shift();
+  }
+  S.byIp = m.net ? new Map(m.net.clients.filter(c => c.ip).map(c => [c.ip, c])) : S.byIp || new Map();
+  emit(...did);
+}
+export const client = ip => S.byIp?.get(ip);
+export const nameOf = ip => client(ip)?.name || S.net?.names?.[ip] || "";
+export const wanOf = r => S.net?.ifaces?.[r.w] || "";
+export const wanName = id => S.net?.wans.find(w => w.id === id)?.name || id;
+export const wanColor = id => id === "WAN" ? "var(--w1)" : "var(--w2)";
+export const alertData = a => { const d = { ...a.data }; if (typeof d.value === "number") d.value = d.value.toLocaleString(cur()); return d; };
+
+/** Même tri que la recherche du serveur, pour les lignes qui arrivent en direct. */
+export function match(r, f) {
+  if (f.b != null && f.b !== "" && +f.b !== r.b) return false;
+  if (f.s && (f.s === "fw" ? r.s === "dns" : r.s !== f.s)) return false;
+  if (f.wan && wanOf(r) !== f.wan) return false;
+  if (f.dev && r.src !== f.dev && r.dst !== f.dev) return false;
+  if (!f.hidden && (client(r.src)?.hidden || client(r.dst)?.hidden)) return false;
+  if (f.q) {
+    const m = /^(?:pays|country):([a-z]{2})$/i.exec(f.q.trim());
+    if (m) return (r.cc || "").toUpperCase() === m[1].toUpperCase();
+    const hay = [r.src, r.dst, r.dom, r.rule, r.pr, r.p, nameOf(r.src), nameOf(r.dst)].join(" ").toLowerCase();
+    return hay.includes(f.q.trim().toLowerCase());
+  }
+  return true;
+}

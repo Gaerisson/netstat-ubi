@@ -1,0 +1,32 @@
+services:
+  netstat-ubi:
+    build: .
+    image: netstat-ubi:1.0.0
+    container_name: netstat-ubi
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8095}:8095/tcp"
+      - "${SYSLOG_PORT:-5514}:5514/udp"
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8095/healthz', timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 10s
+volumes:
+  data:

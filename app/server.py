@@ -1,0 +1,675 @@
+"""Serveur web de NetStat Ubi : pages, accès, réglages, flux en direct. Bibliothèque standard seulement."""
+import csv
+import gzip
+import hashlib
+import hmac
+import io
+import ipaddress
+import json
+import mimetypes
+import os
+import re
+import secrets
+import signal
+import sqlite3
+import threading
+import time
+from collections import deque
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+from . import VERSION
+from .alerts import Alerts, Notifier
+from .config import Bad, Config, _url
+from .net import code
+from .sources import AdGuard, Domains, Geo, HomeAssistant, Poller, Syslog
+from .store import Store
+from .unifi import Unifi, measures
+
+STATIC = os.path.join(os.path.dirname(__file__), "static")
+CSP = ("default-src 'none';script-src 'self';style-src 'self';img-src 'self' data:;connect-src 'self';manifest-src 'self';"
+       "form-action 'self';base-uri 'none';frame-ancestors 'none'")
+SAMPLE, MAX_STREAMS, SESSION, BODY = 40, 20, 7 * 86400, 65536
+SOURCES = ("unifi", "adguard", "ha")
+SECRET = {"unifi": "key", "adguard": "password", "ha": "token"}
+EMPTY = {"gateway": None, "wans": [], "aps": [], "switches": [], "clients": [], "wifi": {}, "vpn": None, "health": {}}
+CSV = (("t", "time"), ("k", "source"), ("s", "direction"), ("b", "blocked"), ("src", "from"), ("sp", "from_port"), ("dst", "to"), ("p", "to_port"),
+       ("pr", "protocol"), ("dom", "domain"), ("cc", "country"), ("rule", "rule"), ("w", "interface"), ("n", "count"))
+dumps = lambda x: json.dumps(x, ensure_ascii=False, separators=(",", ":"))
+
+
+class Gateway(Poller, Unifi):
+    def __init__(self, *a, period=None, **k):
+        Poller.__init__(self, period)
+        Unifi.__init__(self, *a, **k)
+
+
+class Auth:
+    """Sessions signées. La clé dépend du mot de passe : le changer ferme toutes les sessions."""
+    def __init__(self, conf, key):
+        self.conf, self.key, self.fails, self.lock = conf, key, {}, threading.Lock()
+
+    @property
+    def mode(self):
+        return self.conf["auth"]["mode"]
+
+    def _sign(self, s):
+        k = hmac.new(self.key, self.conf["auth"]["hash"].encode(), hashlib.sha256).digest()
+        return hmac.new(k, s.encode(), hashlib.sha256).hexdigest()
+
+    def token(self):
+        s = f"{int(time.time()) + SESSION}.{secrets.token_hex(8)}"
+        return f"{s}.{self._sign(s)}"
+
+    def valid(self, tok):
+        s, _, sig = (tok or "").rpartition(".")
+        if self.mode != "password" or not s or not hmac.compare_digest(sig.encode(), self._sign(s).encode()):
+            return False
+        end = s.split(".")[0]
+        return end.isdigit() and int(end) > time.time()
+
+    def attempt(self, ip, pw):
+        """200, 403 (faux) ou 429 (trop d'essais : 5 par tranche de 5 min et par adresse)."""
+        now = time.time()
+        with self.lock:
+            for k in [k for k, d in self.fails.items() if not d or now - d[-1] > 300]:
+                del self.fails[k]
+            d = self.fails.setdefault(ip, deque(maxlen=5))
+            while d and now - d[0] > 300:
+                d.popleft()
+            if len(d) >= 5:
+                return 429
+            d.append(now)               # compté avant le calcul : des essais simultanés ne passent pas entre les mailles
+        if not self.conf.check(pw):
+            return 403
+        with self.lock:
+            self.fails.pop(ip, None)
+        return 200
+
+
+class App:
+    def __init__(self, env, data):
+        self.conf = Config(os.path.join(data, "config.json"), env)
+        old = os.path.join(data, "netlive.db")
+        self.path = old if os.path.isfile(old) else os.path.join(data, "netstat.db")
+        self.store = Store(self.path)
+        self.domains = Domains(self.store)
+        self.geo = Geo(next((p for n in ("dbip-country-lite.csv.gz", "dbip-country-lite.csv") if os.path.isfile(p := os.path.join(data, n))), None))
+        self.syslog = Syslog(self.store, self.domains, self.geo)
+        self.notifier = Notifier(self.conf)
+        self.alerts = Alerts(self.conf, self.store, self.notifier)
+        self.auth = Auth(self.conf, self._key(os.path.join(data, "session.key")))
+        self.port, self.sysport = int(env.get("WEB_PORT") or 8095), int(env.get("SYSLOG_PORT") or 5514)
+        self.lock, self.setup_lock, self.stop, self.wake = threading.RLock(), threading.Lock(), threading.Event(), threading.Event()
+        self.fetch, self.run, self.streams, self.started, self.t0 = {}, {}, 0, False, time.time()
+        self.ips, self.last_seen, self.out_seen, self.measured, self.slow_data = {}, {}, {}, None, {}
+        self.cache, self.cache_t, self.slow_t = {}, 0, -99.
+        self.files = self._files()
+        self.reload()
+
+    @staticmethod
+    def _key(path):
+        try:
+            with open(path, "rb") as f:
+                k = f.read()
+            if len(k) >= 32:
+                return k
+        except FileNotFoundError:
+            pass
+        k = secrets.token_bytes(32)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            f.write(k)
+        return k
+
+    @staticmethod
+    def _files():
+        """Fichiers de l'interface, compressés une seule fois et gardés en mémoire."""
+        out = {}
+        for d, _, names in os.walk(STATIC):
+            for n in names:
+                p = os.path.join(d, n)
+                with open(p, "rb") as f:
+                    raw = f.read()
+                kind = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml",
+                        ".webmanifest": "application/manifest+json"}.get(os.path.splitext(n)[1]) or mimetypes.guess_type(n)[0] or "application/octet-stream"
+                url = "/" + os.path.relpath(p, STATIC).replace(os.sep, "/")
+                out["/" if url == "/index.html" else url] = (kind, raw, gzip.compress(raw, 9, mtime=0), '"' + hashlib.sha256(raw).hexdigest()[:20] + '"')
+        return out
+
+    # --- vie du service ---
+    def start(self):
+        self.started = True
+        for f in (lambda: self.syslog.listen(self.sysport, self.stop), lambda: self.syslog.loop(self.stop), lambda: self.notifier.loop(self.stop),
+                  self._writer, self._watcher, self._slower):
+            threading.Thread(target=f, daemon=True).start()
+        for name in self.run:
+            self._launch(name)
+
+    def close(self):
+        self.stop.set()
+        self.wake.set()
+        for _, _, stop in self.run.values():
+            stop.set()
+        self.store.close()
+
+    def _writer(self):
+        n = 0
+        while not self.stop.wait(1):
+            self.store.flush()
+            n += 1
+            if n % 300 == 1:
+                self.store.purge()
+
+    def _guard(self, f):
+        try:
+            f()
+        except Exception as x:          # une erreur ponctuelle (base occupée…) ne doit pas arrêter la surveillance
+            print(f"{f.__name__} : {type(x).__name__} {str(x)[:120]}", flush=True)
+
+    def _watcher(self):
+        while not self.stop.wait(5):
+            self._guard(self.watch)
+
+    def _slower(self):
+        while not self.stop.is_set():
+            self.wake.wait(30)
+            self.wake.clear()
+            if not self.stop.is_set():
+                self._guard(self.slow)
+                self.stop.wait(1)
+
+    # --- réglages à chaud ---
+    def _make(self, name, c, on_pin=None, pin=None, period=None):
+        k = {"fetch": self.fetch.get(name), "pin": c["pin"] if pin is None else pin, "on_pin": on_pin, "period": period}
+        if name == "unifi":
+            return Gateway(c["url"], c["key"], c["site"], **k)
+        if name == "adguard":
+            return AdGuard(c["url"], c["user"], c["password"], self.store, self.domains, **k)
+        return HomeAssistant(c["url"], c["token"], c["gateway"], c["aps"], c["wifi"], **k)
+
+    def reload(self, force=()):
+        with self.lock:
+            conf = self.conf
+            self.store.keep, self.store.max_bytes = conf["keep"]["hours"] * 3600, conf["keep"]["mb"] << 20
+            self.syslog.senders = set(conf.senders())
+            for name in SOURCES:
+                c, old = conf[name], self.run.get(name)
+                period = conf["refresh"].get(name)
+                sig = dumps([{k: v for k, v in c.items() if k != "pin"}, period]) if c["enabled"] and c["url"] else None
+                if old and old[0] == sig and name not in force:
+                    continue
+                if old:
+                    old[2].set()
+                    del self.run[name]
+                if sig:
+                    stop = threading.Event()
+                    # une ancienne source qui finit son dernier appel ne doit plus rien écrire dans les réglages
+                    self.run[name] = (sig, self._make(name, c, lambda v, n=name, s=stop: s.is_set() or conf.pin(n, v), period=period), stop)
+                    if self.started:
+                        self._launch(name)
+            self.cache_t = 0
+        self.wake.set()
+
+    def _launch(self, name):
+        _, src, stop = self.run[name]
+        threading.Thread(target=src.loop, args=(stop,), daemon=True).start()
+
+    def update(self, patch, fetch=None):
+        self.fetch.update(fetch or {})
+        self.conf.update(patch)
+        self.reload()
+
+    def trust(self, name):
+        """Accepte le nouveau certificat d'une source : il sera mémorisé au prochain contact."""
+        self.conf.pin(name, "")
+        self.reload((name,))
+
+    def source(self, name):
+        r = self.run.get(name)
+        return r[1] if r else None
+
+    def test(self, b):
+        """Essaie une source avec les valeurs saisies, sans rien enregistrer."""
+        name = b.get("src")
+        if name in self.conf["alerts"]["channels"]:
+            if not self.conf["alerts"]["channels"][name]["url"]:
+                return {"ok": False, "error": "missing"}
+            err = self.notifier.send(name, "test", "info", {}, False)
+            return {"ok": not err, "error": err}
+        if name not in SOURCES:
+            raise Bad("invalid", "src")
+        c, field = dict(self.conf[name]), SECRET[name]
+        for k in ("url", "site", "user", "gateway", field):
+            if isinstance(b.get(k), str) and (k != field or b[k]) and k in c:
+                c[k] = b[k].strip()
+        try:
+            c["url"] = _url(c["url"])
+        except ValueError:
+            raise Bad("invalid", name + ".url") from None
+        if not c["url"] or name != "adguard" and not c[field]:
+            return {"ok": False, "error": "missing"}
+        same = c["url"] == self.conf[name]["url"]
+        if not same and self.conf[name][field] and c[field] == self.conf[name][field] and not b.get(field):
+            return {"ok": False, "error": "secret"}         # le secret enregistré ne part pas vers une autre adresse
+        src = self._make(name, c, pin=c["pin"] if same else "")
+        try:
+            if name == "adguard":
+                r = src.fetch("/control/status")
+                info = {"version": str(r.get("version", ""))[:30], "running": bool(r.get("protection_enabled"))}
+            else:
+                src.poll()
+                n = src.net
+                info = {"name": (n["gateway"] or {}).get("name", ""), "model": (n["gateway"] or {}).get("model", ""), "clients": len(n["clients"]),
+                        "wans": len(n["wans"]), "aps": len(n["aps"])}
+            return {"ok": True, "error": None, "info": info}
+        except Exception as x:
+            return {"ok": False, "error": code(x)}
+        finally:
+            if hasattr(src.fetch, "close"):
+                src.fetch.close()
+
+    # --- réseau : passerelle, appareils, connexions Internet ---
+    def raw_net(self):
+        """Dernier relevé : la passerelle en direct, sinon Home Assistant. Le second terme dit s'il est à jour."""
+        for name in ("unifi", "ha"):
+            s = self.source(name)
+            if s and s.net:
+                return s.net, s.retry.error is None
+        return EMPTY, False
+
+    def net(self):
+        n, fresh = self.raw_net()
+        conf, ha = self.conf, self.source("ha")
+        names, devs = dict(ha.names) if ha else {}, conf["devices"]
+        clients, seen = [], set()
+        for c in n["clients"]:
+            d = devs.get(c["id"]) or devs.get(c["ip"]) or {}
+            seen |= {c["id"], c["ip"]}
+            if c["ip"]:
+                self.ips[c["id"]] = c["ip"]
+            clients.append({**c, "name": d.get("name") or c["name"] or names.get(c["ip"], ""), "hidden": d.get("hidden", False), "lan": d.get("lan", False), "on": True})
+        used = {c["ip"] for c in clients}
+        for i, d in devs.items():       # appareils réglés mais absents en ce moment
+            if i not in seen:
+                ip = i if self._is_ip(i) else self.ips.get(i, "")
+                clients.append({"id": i, "ip": "" if ip in used else ip, "name": d.get("name") or names.get(ip, ""), "hidden": d.get("hidden", False), "lan": d.get("lan", False), "on": False})
+        used = {c["ip"] for c in clients}
+        wans, ifaces = [], {}
+        known = {w["id"] for w in n["wans"]}
+        for w in [*n["wans"], *({"id": i, "ifaces": [], "up": None, "active": None} for i, c in conf["wans"].items() if i not in known and c.get("iface"))]:
+            c = conf["wans"].get(w["id"], {})
+            l = [c["iface"]] if c.get("iface") else w["ifaces"]
+            ifaces.update({i: w["id"] for i in l})
+            wans.append({**w, "ifaces": l, "name": c.get("name") or f"ISP {w['id'][3:] or 1}", "cap_down": c.get("down") or None, "cap_up": c.get("up") or None})
+        return {**n, "fresh": fresh, "clients": clients, "wans": wans, "ifaces": ifaces, "names": {i: x for i, x in names.items() if i not in used}}
+
+    @staticmethod
+    def _is_ip(s):
+        try:
+            return bool(ipaddress.ip_address(s))
+        except ValueError:
+            return False
+
+    def status(self):
+        s, src = self.syslog, {}
+        for name in SOURCES:
+            r = self.source(name)
+            src[name] = {"on": bool(r), "error": r.retry.error if r else None, "last": int(r.retry.last * 1000) if r and r.retry.last else None}
+        return {"sources": src, "alerts": self.alerts.active(), "disk": bool(self.store.error), "geo": self.geo.active, "seq": self.conf.seq, "version": VERSION,
+                "syslog": {"on": bool(s.senders), "last": int(s.last_event) * 1000 if s.last_event and s.last_event < 1e11 else s.last_event, "heard": bool(s.received),
+                           "rejected": s.rejected_from, "skew": bool(s.skew), "dropped": s.dropped, "unknown": s.unknown, "firewall": bool(s.firewall)}}
+
+    def parts(self):
+        """Parties de la page, calculées et mises en forme une fois pour tous les écrans ouverts."""
+        with self.lock:
+            now = time.monotonic()
+            if now - self.cache_t >= .9 or not self.cache:
+                net = self.net()
+                hide = {c["ip"] for c in net["clients"] if c["hidden"] and c["ip"]}
+                for k, v in (("net", net), ("panels", self.store.panels(hide)), ("status", self.status()), ("slow", self.slow_data)):
+                    s = dumps(v)
+                    if self.cache.get(k, (0, None))[1] != s:
+                        self.cache[k] = (self.cache.get(k, (0,))[0] + 1, s)
+                self.cache_t = now
+            return dict(self.cache)
+
+    def slow(self):
+        """Lectures longues de l'historique, hors du chemin de l'affichage."""
+        lan = {c["ip"]: c for c in self.net()["clients"] if c["lan"] and c["ip"]}
+        out = {"outgoing": self.store.outgoing(lan)}
+        for r in out["outgoing"]:
+            if not r["b"]:
+                self.last_seen[lan[r["ip"]]["id"]] = r["t"]
+        if self.streams or not self.slow_data.get("hours"):
+            out.update(hours=[[r["h"], r["k"], r["a"], r["b"]] for r in self.store.hours()], opened=self.store.opened(), used=self.store.used() >> 20)
+            self.slow_data, self.slow_t = out, time.monotonic()
+        else:
+            self.slow_data = {**self.slow_data, **out}
+
+    def watch(self):
+        """Mesures et alertes, toutes les 5 secondes, même sans écran ouvert."""
+        n, now = self.net(), time.time()
+        ok = n["fresh"]
+        src = self.source("unifi") or self.source("ha")
+        if ok and src and src.retry.last != self.measured:
+            self.measured = src.retry.last
+            self.store.measure(measures({**n, "gateway": n["gateway"] or {}}))
+        new = set(self.store.first_seen([c["id"] for c in n["clients"] if c["on"]])) if ok else ()
+        out = []
+        for c in n["clients"]:
+            t = self.last_seen.get(c["id"], 0)
+            if c["lan"] and t > self.out_seen.get(c["id"], self.t0 * 1000):
+                self.out_seen[c["id"]] = t
+                out.append({"id": c["id"], "name": c["name"] or c["ip"]})
+        k0 = int(now // 5) - 12
+        burst = sum(v[1] for k, w in self.store.bins().items() if int(k) >= k0 for s, v in w.items() if s != "dns")
+        self.alerts.check({
+            "wans": n["wans"] if ok and n["wans"] else None, "aps": n["aps"] + n["switches"] if ok else None, "gateway": n["gateway"] if ok else None,
+            "new": [{"id": c["id"], "name": c["name"] or c.get("oui") or c["id"], "ip": c["ip"]} for c in n["clients"] if c["id"] in new],
+            "lan_out": out, "burst": burst, "silent": now - max(self.syslog.last or 0, self.t0) if self.syslog.senders else 0,
+            "sources": {"UniFi" if k == "unifi" else "AdGuard Home" if k == "adguard" else "Home Assistant": s[1].retry.error for k, s in list(self.run.items())},
+            "disk": bool(self.store.error)})
+
+    # --- lecture ---
+    def message(self, v, seen, bins):
+        """Ce qui a changé depuis la version v ; seen et bins retiennent ce que cet écran a déjà reçu."""
+        out = []
+        rows = None
+        if v is not None:
+            v, rows = self.store.since(v)
+        if rows is None:
+            v, rows = self.store.snapshot(200)
+            out.append('"reset":true')
+            seen.clear()
+            bins.clear()
+        elif len(rows) > SAMPLE:
+            out.append(f'"omitted":{len(rows) - SAMPLE}')
+            keep = sorted(range(len(rows)), key=lambda i: (rows[i]["b"], i))[-SAMPLE:]     # les refus d'abord, puis les plus récents
+            rows = [rows[i] for i in sorted(keep)]
+        if rows:
+            out.append('"rows":' + dumps(rows))
+        elif out:
+            out.append('"rows":[]')
+        b = self.store.bins()
+        diff = {k: x for k, x in b.items() if bins.get(k) != x}
+        if diff or not bins:
+            out.append('"bins":' + dumps(diff))
+        bins.clear()
+        bins.update(b)
+        for k, (n, s) in self.parts().items():
+            if seen.get(k) != n:
+                seen[k] = n
+                out.append(f'"{k}":{s}')
+        if out:
+            out.append(f'"now":{int(time.time() * 1000)}')
+        return v, "{" + ",".join(out) + "}" if out else ""
+
+    def search(self, p, limit):
+        g = lambda k: p.get(k, [""])[0][:200]
+        net = self.net()
+        byid = {c["id"]: c["ip"] for c in net["clients"]}
+        dev = [byid.get(d.lower(), d) for d in g("dev").split(",") if d]
+        q, wan = g("q").strip(), ()
+        if g("wan"):
+            wan = [i for i, w in net["ifaces"].items() if w == g("wan")] or ["?"]
+        names = {**net["names"], **{c["ip"]: c["name"] for c in net["clients"] if c["ip"]}}
+        ips = [i for i, x in names.items() if q and q.lower() in x.lower()]
+        hide = () if g("hidden") == "1" else {c["ip"] for c in net["clients"] if c["hidden"] and c["ip"]} - set(dev)
+        return self.store.search(q, {"0": 0, "1": 1}.get(g("b")), g("s"), dev, ips, limit, wan, hide), names
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version, server_version, sys_version, timeout = "HTTP/1.1", "NetStat", "", 30
+    app: App
+
+    def log_message(self, *_):
+        pass
+
+    # --- réponses ---
+    def _heads(self, kind, cache="no-store"):
+        text = kind.startswith("text/") or kind.endswith("json")
+        for k, v in (("Content-Type", kind + ("; charset=utf-8" if text else "")), ("Cache-Control", cache), ("Content-Security-Policy", CSP),
+                     ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"), ("X-Frame-Options", "DENY")):
+            self.send_header(k, v)
+
+    def _send(self, status, body=b"", kind="application/json", head=(), cache="no-store"):
+        if not isinstance(body, bytes):
+            body = dumps(body).encode()
+            if len(body) > 2000 and self._gzip():
+                body, head = gzip.compress(body, 5), [*head, ("Content-Encoding", "gzip")]
+        self.send_response(status)
+        self._heads(kind, cache)
+        for k, v in head:
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _gzip(self):
+        return "gzip" in self.headers.get("Accept-Encoding", "")
+
+    # --- contrôles d'accès ---
+    def _host(self):
+        """Sans mot de passe, seule une adresse IP ou un nom déclaré est accepté : un site piégé ne peut pas se faire passer pour la page."""
+        if self.app.auth.mode == "password":
+            return True
+        try:
+            h = urlsplit("//" + self.headers.get("Host", "")).hostname or ""
+            if h == "localhost" or h in [x.lower() for x in self.app.conf["hosts"]]:
+                return True
+            return bool(ipaddress.ip_address(h))
+        except ValueError:
+            return False
+
+    def _ok(self):
+        a = self.app.auth
+        if a.mode == "open":
+            return True
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", "")).get("netstat")
+        except CookieError:
+            return False
+        return bool(c) and a.valid(c.value)
+
+    def _cookie(self, tok, age=SESSION):
+        safe = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+        return [("Set-Cookie", f"netstat={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{safe}")]
+
+    # --- lecture ---
+    def do_GET(self):
+        try:
+            self._get()
+        except (BrokenPipeError, ConnectionError, TimeoutError):
+            self.close_connection = True
+        except (ValueError, KeyError):
+            self._send(400, {"error": "invalid"})
+        except sqlite3.Error:
+            self._send(503, {"error": "busy"})
+
+    def _get(self):
+        app, u = self.app, urlsplit(self.path)
+        if u.path == "/healthz":
+            return self._send(200, {"ok": True})
+        if not self._host():
+            return self._send(403, {"error": "host"})
+        f = app.files.get("/" if re.fullmatch(r"/v/[a-z0-9][a-z0-9-]{0,39}", u.path) else u.path)
+        if f:
+            kind, raw, small, tag = f
+            if self.headers.get("If-None-Match") == tag:
+                return self._send(304, head=[("ETag", tag)], kind=kind, cache="no-cache")
+            z = self._gzip() and len(small) < len(raw)
+            return self._send(200, small if z else raw, kind, [("ETag", tag), ("Vary", "Accept-Encoding")] + ([("Content-Encoding", "gzip")] if z else []), "no-cache")
+        if u.path == "/api/boot":
+            mode = app.auth.mode
+            return self._send(200, {"need": "setup" if not mode else "" if self._ok() else "login", "mode": mode, "lang": app.conf["lang"],
+                                    "theme": app.conf["theme"], "version": VERSION})
+        if not u.path.startswith("/api/"):
+            return self._send(404, {"error": "not_found"})
+        if not self._ok():
+            return self._send(401, {"error": "login"})
+        p = parse_qs(u.query)
+        num = lambda k, d, lo, hi: max(lo, min(hi, int(p.get(k, [d])[0])))
+        if u.path == "/api/stream":
+            return self._stream(num("every", app.conf["refresh"]["ui"], 1, 60))
+        if u.path == "/api/search":
+            return self._send(200, app.search(p, num("limit", 300, 1, 1000))[0])
+        if u.path == "/api/export.csv":
+            return self._csv(*app.search(p, 20000))
+        if u.path == "/api/settings":
+            return self._send(200, {"conf": app.conf.public(), "rules": app.alerts.rules(), "errors": app.notifier.errors, "syslog_port": app.sysport})
+        if u.path == "/api/series":
+            keys = [k for k in p.get("k", [""])[0].split(",") if re.fullmatch(r"[a-z]{2,10}(:WAN[2-8]?)?", k)][:16]
+            s, n = num("s", 3600, 300, 35 * 86400), num("n", 120, 10, 500)
+            return self._send(200, {k: app.store.series(k, s, n) for k in keys})
+        if u.path == "/api/alerts":
+            return self._send(200, {"rows": app.store.alerts(200)})
+        if u.path == "/api/device":
+            ips = [i for i in p.get("ip", [""])[0].split(",") if App._is_ip(i)][:8]
+            return self._send(200, app.store.device(ips)) if ips else self._send(400, {"error": "invalid", "field": "ip"})
+        self._send(404, {"error": "not_found"})
+
+    def _csv(self, r, names):
+        f = io.StringIO()
+        w = csv.writer(f)
+        w.writerow([n for _, n in CSV] + ["from_name", "to_name"])
+        # un tableur exécuterait une cellule commençant par = + - @ : on la neutralise
+        safe = lambda x: "'" + x if isinstance(x, str) and x[:1] in ("=", "+", "-", "@", "\t", "\r") else x
+        for e in r["rows"]:
+            e = {**e, "t": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(e["t"] / 1000))}
+            w.writerow([safe(e.get(k, "")) for k, _ in CSV] + [safe(names.get(e.get("src"), "")), safe(names.get(e.get("dst"), ""))])
+        self._send(200, ("\ufeff" + f.getvalue()).encode(), "text/csv", [("Content-Disposition", f'attachment; filename="netstat-{time.strftime("%Y%m%d-%H%M")}.csv"')])
+
+    def _stream(self, every):
+        app = self.app
+        with app.lock:
+            full = app.streams >= MAX_STREAMS
+            if not full:
+                app.streams += 1
+        if full:
+            return self._send(503, {"error": "streams"})
+        try:
+            if time.monotonic() - app.slow_t > 30:
+                app.wake.set()
+            last = self.headers.get("Last-Event-ID", "")
+            v, seen, bins, quiet = int(last) if last.isdigit() and len(last) < 18 else None, {}, {}, 0
+            self.close_connection = True
+            self.send_response(200)
+            self._heads("text/event-stream")
+            self.send_header("Connection", "close")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            while not app.stop.is_set() and self._ok():
+                try:
+                    v, m = app.message(v, seen, bins)
+                except sqlite3.Error:
+                    m = ""
+                quiet = 0 if m else quiet + every
+                if m:
+                    self.wfile.write(f"id: {v}\ndata: {m}\n\n".encode())
+                elif quiet >= 15:       # signe de vie : révèle aussi une page fermée sans prévenir
+                    self.wfile.write(b": \n\n")
+                    quiet = 0
+                app.stop.wait(every)
+        except OSError:                 # page fermée
+            pass
+        finally:
+            with app.lock:
+                app.streams -= 1
+
+    # --- écriture ---
+    def do_POST(self):
+        try:
+            self._post()
+        except Bad as x:
+            self._send(400, {"error": x.args[0], "field": x.args[1]})
+        except (BrokenPipeError, ConnectionError, TimeoutError):
+            self.close_connection = True
+        except OSError:
+            self._send(500, {"error": "disk"})
+
+    def _post(self):
+        app, path = self.app, urlsplit(self.path).path
+        size = self.headers.get("Content-Length", "")
+        if not size.isdigit() or int(size) > BODY:
+            self.close_connection = True
+            return self._send(413 if size.isdigit() else 411, {"error": "size"})
+        raw = self.rfile.read(int(size))
+        origin = self.headers.get("Origin")
+        # en-tête propre à notre page : un autre site ne peut pas l'envoyer
+        if not self._host() or self.headers.get("X-NetStat") != "1" or origin and urlsplit(origin).netloc != self.headers.get("Host"):
+            return self._send(403, {"error": "host"})
+        try:
+            b = json.loads(raw)
+            if not isinstance(b, dict):
+                raise ValueError
+        except (ValueError, RecursionError):
+            return self._send(400, {"error": "invalid"})
+        ip = self.client_address[0]
+        if path == "/api/login":
+            if not isinstance(b.get("password"), str):
+                return self._send(400, {"error": "invalid"})
+            s = app.auth.attempt(ip, b["password"])
+            return self._send(s, {"ok": s == 200} if s == 200 else {"error": "password" if s == 403 else "attempts"}, head=self._cookie(app.auth.token()) if s == 200 else ())
+        if path == "/api/setup":
+            with app.setup_lock:
+                if app.auth.mode:
+                    return self._send(409, {"error": "done"})
+                return self._access(b)
+        if not self._ok():
+            return self._send(401, {"error": "login"})
+        if path == "/api/settings":
+            app.update(b)
+            return self._send(200, {"ok": True, "conf": app.conf.public()})
+        if path == "/api/test":
+            return self._send(200, app.test(b))
+        if path == "/api/trust":
+            if b.get("src") not in SOURCES:
+                raise Bad("invalid", "src")
+            app.trust(b["src"])
+            return self._send(200, {"ok": True})
+        if path == "/api/logout":
+            return self._send(200, {"ok": True}, head=self._cookie("", 0))
+        if path == "/api/access":
+            if app.auth.mode == "password":
+                s = app.auth.attempt(ip, b["current"] if isinstance(b.get("current"), str) else "")
+                if s != 200:
+                    return self._send(s, {"error": "password" if s == 403 else "attempts", "field": "current"})
+            return self._access(b)
+        self._send(404, {"error": "not_found"})
+
+    def _access(self, b):
+        if b.get("mode") == "open":
+            self.app.conf.set_open()
+            return self._send(200, {"ok": True})
+        if b.get("mode") != "password":
+            raise Bad("invalid", "mode")
+        self.app.conf.set_password(b.get("password"))
+        self._send(200, {"ok": True}, head=self._cookie(self.app.auth.token()))
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads, request_queue_size = True, 32
+
+    def handle_error(self, request, client_address):
+        pass
+
+
+def make(app, host="0.0.0.0", port=None):
+    return Server((host, app.port if port is None else port), type("H", (Handler,), {"app": app}))
+
+
+def main():
+    app = App(os.environ, os.environ.get("DATA_DIR", "/data"))
+    srv = make(app)
+    app.start()
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, lambda *_: threading.Thread(target=srv.shutdown).start())
+    print(f"NetStat Ubi {VERSION} : page {app.port}, journal UDP {app.sysport}, accès {app.auth.mode or 'à choisir au premier démarrage'}, "
+          f"sources {', '.join(app.run) or 'à régler dans la page'}", flush=True)
+    srv.serve_forever()
+    app.close()
+
+
+if __name__ == "__main__":
+    main()

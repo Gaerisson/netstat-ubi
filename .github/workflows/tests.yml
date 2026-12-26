@@ -1,0 +1,24 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m unittest discover -s tests -t .
+      - run: find app/static/js -name '*.js' -print0 | xargs -0 -n1 node --check
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build --wait --wait-timeout 90
+      - run: curl -fsS http://127.0.0.1:8095/healthz
+      - run: curl -fsS http://127.0.0.1:8095/ | grep -q "NetStat Ubi"
+      - if: always()
+        run: docker compose logs --tail 50

@@ -1,0 +1,419 @@
+"""Mémoire récente, historique SQLite et compteurs. Toutes les méthodes sont sûres entre fils."""
+import heapq
+import json
+import sqlite3
+import threading
+import time
+from collections import OrderedDict, deque
+
+COLS = "i t r k s b src sp dst p pr rule z redir dom sure ms cc n w".split()
+SCHEMA = """
+create table if not exists ev(i integer primary key,t int,r int,k text,s text,b int,src text,sp int,dst text,p int,pr text,
+ rule text,z text,redir int,dom text,sure int,ms real,cc text,n int,w text);
+create index if not exists ev_t on ev(t);
+create index if not exists ev_src on ev(src,t);
+create index if not exists ev_dst on ev(dst,t);
+create index if not exists ev_open on ev(t) where s='in' and b=0;
+create table if not exists hour(h int,k text,b int,n int,primary key(h,k,b)) without rowid;
+create table if not exists metric(k text,t int,v real,primary key(k,t)) without rowid;
+create table if not exists alert(i integer primary key,kind text,sev text,dev text,data text,t int,end int);
+create table if not exists known(id text primary key,t int) without rowid;
+"""
+GROUP, HOLD, SETTLE, BIN = 2.0, 5.0, 3.0, 5   # HOLD : au-delà, une connexion qui insiste reprend une ligne en tête
+DAY = 86400
+WINDOW = 15            # minutes couvertes par les classements
+METRIC_DAYS = 35
+BUDGET = 2.5           # secondes accordées au décompte exact d'une recherche
+
+
+def _like(q):
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+class Store:
+    def __init__(self, path, clock=time.time, max_bytes=1 << 30, memory=900, log_max=30000):
+        self.path, self.clock, self.max_bytes, self.memory, self.log_max = path, clock, max_bytes, memory, log_max
+        self.lock, self.dblock = threading.RLock(), threading.RLock()
+        self.log = deque()              # (version, événement) : un événement regroupé y revient avec son nouveau compteur
+        self.groups = OrderedDict()     # clé -> (dernier reçu, événement)
+        self.nodom = {}                 # (source, destination) -> événements récents sans domaine
+        self.pending = OrderedDict()    # événements pas encore écrits
+        self.pending_max = 30000
+        self.hour = {}
+        self.keep = DAY                 # durée de conservation des événements, en secondes
+        self.agg, self.bydev, self.mins = {}, {}, {}    # classements : total par clé, et part de chaque minute pour pouvoir la retirer
+        self.meas = {}                  # (mesure, minute) -> [somme, nombre], écrit une fois la minute finie
+        self.counts = {}                # tranche de 5 s -> sens -> [autorisé, bloqué]
+        self.error, self.unsaved = None, 0
+        self.db = sqlite3.connect(path, check_same_thread=False, timeout=10)
+        self.db.executescript("pragma journal_mode=wal;pragma synchronous=normal;pragma temp_store=memory;" + SCHEMA)
+        if "w" not in [c[1] for c in self.db.execute("pragma table_info(ev)")]:
+            self.db.execute("alter table ev add column w text")
+        now = clock()
+        top = self.db.execute("select coalesce(max(i),0) from ev").fetchone()[0]
+        # Numérotation calée sur l'horloge : elle reste croissante après un redémarrage, même sans relire le disque.
+        self.last_i = self.v = max(top, int(now * 1000))
+        self.floor = self.v
+        rows = self.db.execute(f"select {','.join(COLS)} from ev where t>? order by i desc limit 5000", ((now - memory) * 1000,)).fetchall()
+        for r in reversed(rows):
+            e = dict(zip(COLS, r))
+            self._count(e, e["n"])
+            self._push(e)
+        self.floor = self.v
+
+    # --- écriture ---
+    def _push(self, e):
+        self.v += 1
+        e["v"] = self.v
+        self.log.append((self.v, e))
+        old = (self.clock() - self.memory) * 1000
+        while len(self.log) > self.log_max or (self.log and self.log[0][1]["r"] < old):
+            self.floor = self.log.popleft()[0]
+
+    def _count(self, e, n):
+        c = self.counts.setdefault(e["t"] // (BIN * 1000), {}).setdefault(e["s"], [0, 0])
+        c[1 if e["b"] else 0] += n
+        self._tally(e, n)
+
+    @staticmethod
+    def _keys(e):
+        b, dev = e["b"], e["dst"] if e["s"] == "in" else e["src"]
+        if e["s"] == "in":
+            yield "att", e["src"], dev
+            if e["cc"]:
+                yield "geo", e["cc"], dev
+        else:
+            yield "dst", e["dom"] or e["dst"], dev
+            yield "dev", dev, dev
+        if b:
+            yield "why", e["rule"], dev
+        if e["k"] == "dns":
+            yield "dns", "", dev
+            if b:
+                yield "ads", e["dom"], dev
+        elif e["p"]:
+            yield "port", f"{e['p']}/{e['pr']}", dev
+
+    def _bump(self, minute, key, b, n, ms=None):
+        mins = self.mins.setdefault(minute, {})
+        for d, k in ((self.agg, key[:2]), (self.bydev.setdefault(key[2], {}), key[:2]), (mins, key)):
+            c = d.get(k)
+            if c is None:
+                c = d[k] = [0, 0, 0., 0]
+            c[b] += n
+            if ms is not None:
+                c[2] += ms
+                c[3] += 1
+            if c[0] + c[1] <= 0:
+                del d[k]
+
+    def _expire(self, now):
+        for m in [m for m in self.mins if m <= now - WINDOW]:
+            for (kind, key, dev), c in self.mins.pop(m).items():
+                own = self.bydev.get(dev, {})
+                for d in (self.agg, own):
+                    a = d[kind, key]
+                    for i in range(4):
+                        a[i] -= c[i]
+                    if a[0] + a[1] <= 0:
+                        del d[kind, key]
+                if not own:
+                    self.bydev.pop(dev, None)
+
+    def _tally(self, e, n):
+        m = e["t"] // 60000
+        for key in self._keys(e):
+            self._bump(m, key, 1 if e["b"] else 0, n, e["ms"] if key[0] == "dns" else None)
+
+    def panels(self, hide=(), top=8):
+        """Classements des 15 dernières minutes : [clé, autorisés, bloqués]."""
+        with self.lock:
+            now = int(self.clock() // 60)
+            self._expire(now)
+            out = {}
+            for (kind, key), c in self.agg.items():
+                out.setdefault(kind, {})[key] = c
+            for dev in hide:                    # les appareils masqués sont retranchés, le total n'est pas recalculé
+                for (kind, key), c in self.bydev.get(dev, {}).items():
+                    a = out[kind][key]
+                    out[kind][key] = [x - y for x, y in zip(a, c)]
+            dns = out.get("dns", {}).get("", [0, 0, 0., 0])
+            last = sum(c[0] + c[1] for (kind, _, dev), c in self.mins.get(now - 1, {}).items() if kind == "dns" and dev not in hide)
+            first = min(self.mins, default=now)
+        best = lambda d: [[k, c[0], c[1]] for k, c in heapq.nlargest(top, d.items(), key=lambda x: x[1][0] + x[1][1]) if c[0] + c[1] > 0]
+        return {"min": max(1, now - first), **{k: best(out.get(k, {})) for k in ("dst", "why", "geo", "ads", "att", "dev", "port")},
+                "dns": {"a": dns[0], "b": dns[1], "ms": round(dns[2] / dns[3], 1) if dns[3] else None, "last": last}}
+
+    def add(self, e):
+        with self.lock:
+            now = self.clock()
+            e["t"] = min(e["t"], int(now * 1000) + 1000)
+            for f in ("dom", "cc", "w"):
+                e.setdefault(f, "")
+            e.setdefault("sure", 0)
+            e.setdefault("ms", None)
+            self._count(e, 1)
+            h = (e["t"] // 3600000, e["k"], e["b"])
+            self.hour[h] = self.hour.get(h, 0) + 1
+            key = (e["k"], e["src"], e["dst"], e["p"], e["pr"], e["b"], e["rule"], e["dom"] if e["k"] == "dns" else "")
+            g = self.groups.get(key)
+            if g and now - g[0] <= GROUP and now - g[1]["r"] / 1000 <= HOLD:
+                g[1]["n"] += 1
+                self.groups[key] = (now, g[1])
+                self.groups.move_to_end(key)
+                g[1]["last"] = now
+                if g[1]["i"] not in self.pending:
+                    self.pending[g[1]["i"]] = g[1]
+                self._push(g[1])
+                return g[1]
+            self.last_i += 1
+            e["i"], e["n"], e["last"] = self.last_i, 1, now
+            self.groups[key] = (now, e)
+            while self.groups:
+                k, (t, _) = next(iter(self.groups.items()))
+                if now - t <= GROUP and len(self.groups) < 20000:
+                    break
+                del self.groups[k]
+            if e["k"] == "fw" and e["s"] == "out" and not e["dom"]:
+                self.nodom.setdefault((e["src"], e["dst"]), []).append(e)
+            self.pending[e["i"]] = e
+            while len(self.pending) > self.pending_max:
+                self.pending.popitem(last=False)
+                self.unsaved += 1
+            self._push(e)
+            return e
+
+    def name_domain(self, src, ip, dom):
+        """La réponse DNS peut être lue après la connexion qu'elle explique : on complète les 10 dernières secondes."""
+        with self.lock:
+            now = self.clock()
+            for e in self.nodom.pop((src, ip), []):
+                if now - e["r"] / 1000 < 10:
+                    m, dev = e["t"] // 60000, e["src"]
+                    if m in self.mins:
+                        self._bump(m, ("dst", e["dst"], dev), e["b"], -e["n"])
+                        self._bump(m, ("dst", dom, dev), e["b"], e["n"])
+                    e["dom"], e["last"] = dom, now
+                    self.pending[e["i"]] = e
+                    self._push(e)
+
+    # --- lecture en mémoire ---
+    @staticmethod
+    def _out(e):
+        return {k: e[k] for k in COLS if e.get(k) not in (None, "")}
+
+    def since(self, v):
+        with self.lock:
+            if v < self.floor or v > self.v:
+                return self.v, None
+            seen = OrderedDict()
+            for w, e in reversed(self.log):
+                if w <= v:
+                    break
+                seen.setdefault(e["i"], e)
+            return self.v, [self._out(e) for e in reversed(seen.values())]
+
+    def snapshot(self, n):
+        with self.lock:
+            seen = OrderedDict()
+            for _, e in reversed(self.log):
+                seen.setdefault(e["i"], e)
+                if len(seen) >= n:
+                    break
+            return self.v, [self._out(e) for e in reversed(seen.values())]
+
+    def bins(self, last=181):
+        with self.lock:
+            k0 = int(self.clock() // BIN) - last
+            for k in [k for k in self.counts if k < k0]:
+                del self.counts[k]
+            return {str(k): {s: list(c) for s, c in w.items()} for k, w in self.counts.items()}
+
+    def last_dns(self):
+        with self.lock:
+            m = max((e["t"] for _, e in self.log if e["k"] == "dns"), default=0)
+            return m
+
+    # --- disque ---
+    def flush(self, everything=False):
+        with self.lock:
+            now = self.clock()
+            done = [e for e in self.pending.values() if everything or now - e["last"] > SETTLE]
+            rows = [tuple(e.get(c) for c in COLS) for e in done]
+            vers = [(e["i"], e["last"]) for e in done]
+            hour, self.hour = self.hour, {}
+            minute = int(now // 60)
+            meas = [(k, t, c[0] / c[1]) for (k, t), c in self.meas.items() if everything or t < minute]
+            for k in [k for k, l in self.nodom.items() if now - l[-1]["r"] / 1000 > 10]:
+                del self.nodom[k]
+        if not (rows or hour or meas or self.error):
+            return
+        try:
+            with self.dblock, self.db:
+                self.db.executemany(f"insert or replace into ev({','.join(COLS)}) values({','.join('?' * len(COLS))})", rows)
+                self.db.executemany("insert into hour values(?,?,?,?) on conflict do update set n=n+excluded.n",
+                                    [(*k, n) for k, n in hour.items()])
+                self.db.executemany("insert or replace into metric values(?,?,?)", meas)
+            with self.lock:
+                self.error = None
+                for k, t, _ in meas:
+                    if t < minute:
+                        self.meas.pop((k, t), None)
+                for i, last in vers:
+                    e = self.pending.get(i)
+                    if e and e["last"] == last:
+                        del self.pending[i]
+        except sqlite3.Error as x:
+            with self.lock:
+                self.error = str(x)[:120]
+                for k, n in hour.items():
+                    self.hour[k] = self.hour.get(k, 0) + n
+
+    def used(self):
+        with self.dblock:
+            p = lambda n: self.db.execute("pragma " + n).fetchone()[0]
+            return (p("page_count") - p("freelist_count")) * p("page_size")
+
+    def purge(self):
+        try:
+            now = self.clock()
+            with self.dblock:
+                with self.db:
+                    self.db.execute("delete from ev where t<?", (int((now - self.keep) * 1000),))
+                    self.db.execute("delete from metric where t<?", (int(now // 60) - METRIC_DAYS * 1440,))
+                    self.db.execute("delete from alert where t<?", (int((now - 90 * DAY) * 1000),))
+                    self.db.execute("delete from hour where h<?", (int(now // 3600) - 720,))
+                while self.used() > self.max_bytes:
+                    with self.db:
+                        n = self.db.execute("delete from ev where i in (select i from ev order by t limit max(500,(select count(*)/20 from ev)))").rowcount
+                    if not n:
+                        break
+        except sqlite3.Error as x:
+            self.error = str(x)[:120]
+
+    def _read(self, sql, args=(), budget=None):
+        """Lecture sur une connexion à part : elle n'attend jamais l'écriture en cours."""
+        c = sqlite3.connect(self.path, timeout=5)
+        try:
+            c.row_factory = sqlite3.Row
+            if budget:
+                end = time.monotonic() + budget
+                c.set_progress_handler(lambda: time.monotonic() > end, 20000)
+            return [dict(r) for r in c.execute(sql, args)]
+        finally:
+            c.close()
+
+    def search(self, q, b=None, s="", dev="", ips=(), limit=300, wan=(), hide=()):
+        """Recherche dans l'historique. « total » vaut None si le décompte dépasse le temps accordé."""
+        w, a = ["t>?"], [int((self.clock() - self.keep) * 1000)]
+        marks = lambda l: ",".join("?" * len(l))
+        if b is not None:
+            w.append("b=?"); a.append(int(b))
+        if s == "fw":
+            w.append("s<>'dns'")
+        elif s:
+            w.append("s=?"); a.append(s)
+        devs = [d for d in (dev.split(",") if isinstance(dev, str) else dev) if d][:100]
+        if devs:
+            w.append(f"(src in ({marks(devs)}) or dst in ({marks(devs)}))"); a += devs * 2
+        if wan:
+            w.append(f"w in ({marks(wan)})"); a += wan
+        hide = list(hide)[:300]
+        if hide:
+            w.append(f"src not in ({marks(hide)}) and dst not in ({marks(hide)})"); a += hide * 2
+        if q.lower().startswith(("pays:", "country:")):
+            w.append("cc=?"); a.append(q.split(":", 1)[1].strip().upper())
+        elif q:
+            cols = ["src", "dst", "rule", "dom"] + (["p"] if q.isdigit() else [])
+            cond = [f"{c} like ? escape '\\'" for c in cols]
+            a += [_like(q)] * len(cols)
+            ips = list(ips)[:100]
+            if ips:
+                cond.append(f"src in ({marks(ips)}) or dst in ({marks(ips)})"); a += ips * 2
+            w.append("(" + " or ".join(cond) + ")")
+        where = " and ".join(w)
+        # une recherche de texte lit la table dans l'ordre d'arrivée : bien plus rapide qu'un aller-retour par l'index
+        src, by = ("ev not indexed", "i") if q and not devs else ("ev", "t")
+        rows = self._read(f"select {','.join(COLS)} from {src} where {where} order by {by} desc limit ?", [*a, limit])
+        rows.sort(key=lambda r: -r["t"])
+        if len(rows) < limit:
+            tot = {"c": len(rows), "n": sum(r["n"] for r in rows)}
+        else:
+            try:
+                tot = self._read(f"select count(*) c,coalesce(sum(n),0) n from {src} where {where}", a, BUDGET)[0]
+            except sqlite3.OperationalError:
+                tot = {"c": None, "n": None}
+        return {"total": tot["c"], "n": tot["n"], "rows": [self._out(r) for r in rows]}
+
+    # --- mesures, alertes, appareils connus ---
+    def measure(self, values):
+        with self.lock:
+            m = int(self.clock() // 60)
+            for k, v in values.items():
+                if v is not None:
+                    c = self.meas.setdefault((k, m), [0., 0])
+                    c[0] += v
+                    c[1] += 1
+
+    def series(self, k, seconds, points):
+        now = self.clock()
+        t0 = int((now - min(seconds, METRIC_DAYS * DAY)) // 60)
+        step = max(1, -(-int(seconds) // 60 // points))
+        d = {r["t"]: r["v"] for r in self._read("select t,v from metric where k=? and t>=?", (k, t0))}
+        with self.lock:
+            d.update({t: c[0] / c[1] for (n, t), c in self.meas.items() if n == k and t >= t0})
+        g = {}
+        for t, v in d.items():
+            g.setdefault(t // step, []).append(v)
+        return {"step": step * 60000, "points": [[t * step * 60000, round(sum(l) / len(l), 3), round(max(l), 3)] for t, l in sorted(g.items())]}
+
+    def alert_open(self, kind, sev, dev, data):
+        with self.dblock, self.db:
+            return self.db.execute("insert into alert(kind,sev,dev,data,t) values(?,?,?,?,?)",
+                                   (kind, sev, dev, json.dumps(data, ensure_ascii=False), int(self.clock() * 1000))).lastrowid
+
+    def alert_close(self, i):
+        with self.dblock, self.db:
+            self.db.execute("update alert set end=? where i=? and end is null", (int(self.clock() * 1000), i))
+
+    def alerts(self, limit=200):
+        rows = self._read("select * from alert order by i desc limit ?", (limit,))
+        return [{**r, "data": json.loads(r["data"])} for r in rows]
+
+    def first_seen(self, ids):
+        """Appareils jamais vus. Au tout premier appel, tout le monde est considéré comme connu."""
+        ids = [i for i in dict.fromkeys(ids) if i]
+        with self.dblock, self.db:
+            known = {r[0] for r in self.db.execute("select id from known")}
+            new = [i for i in ids if i not in known]
+            self.db.executemany("insert into known values(?,?)", [(i, int(self.clock() * 1000)) for i in new])
+        return new if known else []
+
+    def hours(self):
+        return self._read("select h,k,sum(case b when 0 then n else 0 end) a,sum(case b when 1 then n else 0 end) b from hour group by h,k order by h,k")
+
+    def opened(self):
+        return self._read("select rule,p,sum(n) n,count(distinct src) ips,max(t) t from ev where t>? and s='in' and b=0 group by rule,p order by n desc limit 30",
+                          (int((self.clock() - DAY) * 1000),))
+
+    def outgoing(self, ips):
+        ips = list(ips)
+        if not ips:
+            return []
+        return self._read(f"select src ip,b,sum(n) n,max(t) t from ev where src in ({','.join('?' * len(ips))}) and t>? and s='out' group by src,b order by n desc",
+                          [*ips, int((self.clock() - DAY) * 1000)])
+
+    def device(self, ips, top=12):
+        """Fiche d'un appareil sur 24 h : destinations, services et activité par heure, [clé, autorisés, bloqués]."""
+        t0 = int((self.clock() - DAY) * 1000)
+        a = "sum(case b when 0 then n else 0 end) a,sum(case b when 1 then n else 0 end) b"
+        w = f"from ev where src in ({','.join('?' * len(ips))}) and t>?"
+        get = lambda key, more="", end=f"order by sum(n) desc limit {int(top)}": [[r["name"], r["a"], r["b"]] for r in self._read(f"select {key} name,{a} {w} {more} group by name {end}", [*ips, t0])]
+        return {"dst": get("coalesce(nullif(dom,''),dst)"), "port": get("p||'/'||pr", "and k='fw' and p>0"), "hours": get("t/3600000", end="order by name")}
+
+    def close(self):
+        self.flush(True)
+        try:
+            self.db.close()
+        except sqlite3.Error:
+            pass

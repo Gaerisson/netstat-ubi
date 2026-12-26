@@ -1,0 +1,79 @@
+import { h, icon, fill, text, toast } from "./dom.js";
+import { S, on, api, loadConf, connect, stop, alertData } from "./state.js";
+import { L, pick, alertText, fault } from "./i18n.js";
+import { login, setup } from "./pages/setup.js";
+import overview from "./pages/overview.js";
+import live from "./pages/live.js";
+import devices from "./pages/devices.js";
+import network from "./pages/network.js";
+import alerts from "./pages/alerts.js";
+import settings from "./pages/settings.js";
+import view from "./pages/view.js";
+
+const app = document.getElementById("app"), PAGES = { overview, live, devices, network, alerts, settings };
+const label = k => ({ overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), devices: L("Appareils", "Devices"), network: L("Réseau", "Network"), alerts: L("Alertes", "Alerts"), settings: L("Réglages", "Settings") })[k];
+let leave, gate, shell, seen, known;
+
+function frame() {
+  const nav = h("nav.rail", { "aria-label": L("Pages", "Pages") }), link = h("p.link", { role: "status" }), views = h("div.railviews"), main = h("main", { id: "main", tabindex: "-1" }), lost = h("p.lost", { role: "alert", hidden: true }, icon("warn"), L("Liaison perdue avec le serveur, nouvel essai en cours. Les chiffres affichés datent d'avant la coupure.", "Connection to the server lost, retrying. The figures shown date from before that."));
+  const badge = h("i.badge", { hidden: true });
+  fill(nav, h("a.brand", { href: "/#/overview" }, h("img", { src: "/icon.svg", alt: "", width: 34, height: 34 }), h("b", "NetStat Ubi")), Object.keys(PAGES).map(k => h("a", { href: "/#/" + k, "data-p": k }, icon(k), h("span", label(k)), k === "alerts" && badge)), views, link);
+  fill(app, h("a.skip", { href: "#main", onclick: e => { e.preventDefault(); main.focus(); } }, L("Aller au contenu", "Skip to content")), nav, h("div.body", lost, main));
+  const marks = () => fill(views, S.conf.views.slice(0, 6).map(v => h("a", { href: "/v/" + v.id, "aria-current": location.pathname === "/v/" + v.id && "page" }, icon("star"), h("span", v.name))));
+  const state = () => { link.className = "link " + S.link; fill(link, h("i"), h("span", S.link === "on" ? L("En direct", "Live") : S.link === "off" ? L("Hors ligne", "Offline") : L("Connexion…", "Connecting…"))); lost.hidden = S.link !== "off"; };
+  const n = () => { const x = (S.status?.alerts || []).filter(a => a.sev !== "info").length; badge.hidden = !x; text(badge, x); document.title = (x ? `(${x}) ` : "") + "NetStat Ubi"; };
+  marks(); state(); n();
+  const subs = [on("conf", marks), on("link", state), on("status", n)];
+  return { main, nav, marks, off: () => subs.forEach(f => f()) };
+}
+
+function route() {
+  if (gate || !shell) return;
+  const v = /^\/v\/([\w-]+)$/.exec(location.pathname)?.[1], [path, query] = location.hash.replace(/^#\/?/, "").split("?"), [p, sub] = path.split("/");
+  if (v && PAGES[p]) return location.replace("/" + location.hash);
+  const k = v ? "" : PAGES[p] ? p : "overview", key = v || k + "/" + (sub || "");
+  leave?.(); leave = null;
+  if (seen !== undefined && seen !== key) scrollTo(0, 0);
+  seen = key;
+  shell.main.replaceChildren();
+  shell.main.className = "page-" + (k || "view");
+  for (const a of shell.nav.querySelectorAll("[data-p]")) a.dataset.p === k ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  leave = v ? view(shell.main, null, v) : PAGES[k](shell.main, new URLSearchParams(query), sub);
+}
+
+let audio;
+addEventListener("pointerdown", () => { audio ||= new AudioContext(); }, { once: true });
+function beep() {
+  if (!S.conf.alerts.sound || !audio) return;
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+  o.connect(g).connect(audio.destination); o.frequency.setValueAtTime(660, t); o.frequency.setValueAtTime(880, t + .12);
+  g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.12, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .4); o.start(t); o.stop(t + .42);
+}
+/** Seules les alertes ouvertes depuis l'arrivée sur la page s'annoncent. */
+function watch() {
+  const now = new Map((S.status?.alerts || []).map(a => [a.kind + (a.dev || "") + a.t, a]));
+  if (known) { const l = [...now].filter(([k]) => !known.has(k)).map(x => x[1]); for (const a of l.slice(0, 3)) toast(alertText(a.kind, alertData(a)), a.sev === "crit" ? "bad" : "warn", 9000); if (l.length) beep(); }
+  known = new Set(now.keys());
+}
+
+function open() {
+  gate?.stop?.(); gate = null; leave?.(); leave = null; shell?.off(); shell = frame(); seen = undefined; route();
+}
+async function start() {
+  let b;
+  try { b = S.boot = await api("boot"); } catch (e) {
+    fill(app, h("main.gate", h("div.card", h("h1", L("Le serveur ne répond pas", "The server is not answering")), h("p", fault(e.code)), h("div.acts", h("button.pri", { onclick: start }, L("Réessayer", "Try again"))))));
+    return;
+  }
+  pick(b.lang); theme.base(b.theme || "auto");
+  if (b.need === "login") { stop(); gate = {}; login(app, start); return; }
+  if (b.need === "setup") { delete sessionStorage.step; gate = setup(app, open); return; }
+  await loadConf(); connect();
+  if (sessionStorage.step) { gate = setup(app, open); return; }
+  open();
+}
+on("status", watch);
+addEventListener("hashchange", route);
+addEventListener("login", () => { if (!gate) start(); });
+addEventListener("lang", () => { if (gate?.draw) gate.draw(); else if (gate) login(app, start); else open(); });
+start().catch(e => { console.error(e); toast(String(e.message || e), "bad", 60e3); });

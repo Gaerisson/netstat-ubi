@@ -1,0 +1,83 @@
+<p align="center"><img src="app/static/icon.svg" width="96" alt=""></p>
+<h1 align="center">NetStat Ubi</h1>
+<p align="center">Your UniFi network, live: who talks to whom, what gets through, what is blocked.<br><a href="README.md">Version française</a></p>
+
+![Overview](docs/images/overview.jpg)
+
+NetStat Ubi queries your UniFi gateway **directly** and receives its firewall log. Every allowed or blocked connection appears in real time. AdGuard Home and Home Assistant can add data, but neither is required.
+
+## What it shows
+
+| Page | Content |
+|---|---|
+| Overview | Animated traffic map, one or two Internet links, gateway, busiest devices, countries, rules, open ports |
+| Live | Table of connections and DNS queries, ready-made filters, history search, CSV export |
+| Devices | Every device with its own sheet: destinations, blocks, Wi-Fi signal, throughput; rename, hide, watch |
+| Network | ISP 1 and ISP 2, 7 days of throughput and latency, access points, switches |
+| Alerts | Internet down, latency, new device, burst of blocks and more |
+| Settings | Everything is set in the page, no file to edit |
+
+- French and English, six themes (four dark, two light), phone screens included.
+- Saved views opened by a `/v/name` link, with a full-screen mode for a wall display.
+- Alerts in the page, and to ntfy, Discord or any address you choose.
+- Plain Python, no library to install. No data leaves your home except the alerts you configure.
+
+## Try it without hardware
+
+With Python 3.12, an invented network runs on your machine:
+
+```
+python -m demo
+```
+
+Then open <http://localhost:8095>. `python -m demo --setup` shows the first-start wizard.
+
+## Install
+
+You need Docker with Compose on a machine that stays on, and a UniFi gateway running UniFi Network.
+
+```
+git clone https://github.com/Gaerisson/netstat-ubi.git
+cd netstat-ubi
+docker compose up -d --build
+```
+
+Open `http://MACHINE-ADDRESS:8095`. The wizard asks for:
+
+1. **Who may open the page**: with a password (recommended) or open on your network.
+2. **Your gateway**: its address and a key created in UniFi Network, Integrations, Create New API Key. The key has the rights of the account that creates it: use a view-only account.
+3. **The firewall log**: it provides the live connections. The UniFi settings are described below.
+4. **The options**: theme, AdGuard Home.
+
+Complete the wizard right after starting: until then, the first person to open the page chooses the access.
+
+### Set up the log in UniFi
+
+1. Settings, CyberSecure, Traffic Logging. For Activity Logging, choose **SIEM Server**.
+2. Enter the address of the Docker machine and port **5514**.
+3. In Contents, keep Gateway, Security Detections and Firewall Default Policy.
+4. Tick **Syslog Logging** on the blocking rules you want to see.
+5. To see allowed connections too: in Policy Engine, create an Internal to External rule, Allow, **New** state only, with Syslog Logging. Place it **after** your blocking rules: placed before them, it would let through what they block.
+
+Menu names may change between UniFi Network versions (checked on 11.1).
+
+### Nothing shows up in Live?
+
+- Settings, Log tells whether messages arrive. If they come from an unknown address, a button lets you accept it. Docker sometimes replaces the gateway address with its own.
+- Port 5514 must be open for **UDP** on the Docker machine.
+- A rule without Syslog Logging produces no line.
+
+## Update and back up
+
+```
+git pull
+docker compose up -d --build
+```
+
+Settings and history live in the `data` volume and are kept. This volume contains your UniFi key: treat its backups like a password. `docker compose down -v` erases it for good.
+
+## More
+
+The detailed documentation is in French: [configuration](docs/CONFIGURATION.md), [security](docs/SECURITE.md), [architecture](docs/ARCHITECTURE.md), and [INSTALL-IA.md](INSTALL-IA.md), a guide to hand to an AI assistant so it installs NetStat Ubi on another machine.
+
+Independent project, not affiliated with Ubiquiti Inc. UniFi is a trademark of Ubiquiti.
