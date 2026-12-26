@@ -366,6 +366,13 @@ class Modules(Topology):
         self.assertEqual(self.js("GET", "/api/modules"), (200, {}))
         self.assertEqual(self.js("GET", "/api/monitors"), (200, {"rows": []}))
 
+    def test_npm_certificates_carry_their_lifetime(self):
+        now = time.time()
+        h = lambda i, start: {"id": i, "domains": ["site.example"], "on": True, "cert": {"start": start, "end": now + 3 * 86400 + 60}}
+        self.app.source = lambda n: type("R", (), {"net": {"hosts": [h(1, now - 3 * 86400 + 60), h(2, None)]}})
+        a, b = self.app._certs()
+        self.assertEqual((a["days"], a["life"], b["days"], b["life"]), (3, 6, 3, None))
+
     def test_a_module_is_read_then_disappears_when_turned_off(self):
         s, r = self.js("POST", "/api/settings", {"kuma": {"enabled": True, "url": self.kuma().url, "key": "uk1_essai"}})
         self.assertEqual((s, r["conf"]["kuma"]["key"]), (200, True))

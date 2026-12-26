@@ -11,6 +11,7 @@ const why = c => c ? fault(c === "cert" ? "_cert" : c) : "";
 
 export const KIND = () => ({ ping: "Ping", tcp: L("Port TCP", "TCP port"), http: L("Page web", "Web page"), dns: L("Serveur DNS", "DNS server"), cert: L("Certificat", "Certificate") });
 export const STATE = () => ({ up: L("En ligne", "Up"), down: L("Hors ligne", "Down"), pending: L("À confirmer", "Checking"), pause: "Maintenance", unknown: L("Impossible à mesurer", "Cannot be measured"), off: L("Arrêtée", "Stopped"), wait: L("Première mesure…", "First check…") });
+export const ending = (days, life) => days != null && (days < 0 || days <= Math.min(14, life ? life / 4 : 14));   // même règle que l'alerte : le dernier quart d'un certificat court
 export const tone = s => ({ up: "good", down: "bad", pending: "warn", unknown: "warn" })[s] || "";
 export const pct = v => v == null ? "–" : num(v, v >= 99.995 || v < 10 ? 0 : 2) + " %";
 const BEAT = ["no", "ok", "wa", "ma"], BLANK = { name: "", kind: "ping", target: "", port: 0, every: 60, timeout: 5, retries: 2, on: true, pause: false, dev: "", expect: "" };

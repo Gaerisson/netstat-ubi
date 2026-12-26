@@ -98,6 +98,7 @@ export async function device(ip, known) {
         h("label.sw", hid, h("span", h("b", L("Masquer cet appareil", "Hide this device")), h("small", L("Il disparaît des listes et du direct. Ses connexions restent enregistrées.", "It leaves the lists and the live view. Its connections are still stored.")))),
         h("label.sw", lan, h("span", h("b", L("Doit rester en local", "Must stay local")), h("small", L("Vous êtes alerté s'il atteint Internet. NetStat Ubi observe, il ne bloque rien lui-même.", "You get an alert if it reaches the Internet. NetStat Ubi observes, it does not block anything itself.")))),
         h("button", { type: "button", onclick: () => { d.close(); go({ dev: c?.ip || ip }); } }, icon("live"), L("Suivre en direct", "Follow live")),
+        S.conf?.packets?.enabled && h("button", { type: "button", onclick: () => { d.close(); location.hash = "#/packets?dev=" + (c?.ip || ip); } }, icon("packets"), L("Capturer son trafic", "Capture its traffic")),
         h("button", { type: "button", onclick: async () => { const m = await import("./monitor.js"); d.close(); m.edit(null, { kind: "ping", target: c?.ip || ip, name: c?.name || "", dev: id }); } }, icon("pulse"), L("Surveiller", "Monitor")), deviceActs(c, () => d.close()))),
     h("div.duo", h("section", h("h3", L("Applications", "Apps")), apps, appn), h("section", h("h3", L("Types de communication", "Kinds of traffic")), talks)),
     h("div.duo", h("section", h("h3", L("Pays", "Countries")), lands), h("section", h("h3", L("Alertes", "Alerts")), al)),

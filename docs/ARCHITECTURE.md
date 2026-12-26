@@ -26,6 +26,9 @@ Home Assistant   <-- facultatif --------- sources.HomeAssistant     |          |
 | `app/modules/scan.py` | Recherche de switchs sur un réseau privé, lancée à la main |
 | `app/modules/monitor.py` | Sondes ping, TCP, HTTP, DNS et certificat, incidents, disponibilité |
 | `app/modules/kuma.py`, `proxmox.py`, `npm.py` | Lecture d'Uptime Kuma (`/metrics`), de Proxmox (`/api2/json`), de NPM et NPMplus (`/api`) |
+| `app/packets/reader.py`, `decode.py` | Lecture pcap et pcapng au fil de l'eau, décodage couche par couche |
+| `app/packets/flows.py`, `filter.py` | Conversations, points à regarder, échange suivi ; filtre de la liste |
+| `app/packets/capture.py` | Une capture à la fois : fichier ou direct, limites, jeton, effacement |
 | `app/alerts.py` | Règles, délais, messages FR/EN, envois |
 | `app/config.py` | Validation et enregistrement des réglages |
 | `app/server.py` | Page, API, flux en direct, accès |
@@ -39,6 +42,7 @@ Home Assistant   <-- facultatif --------- sources.HomeAssistant     |          |
 - **Une seule préparation par seconde**, partagée entre tous les navigateurs ouverts.
 - **Fichiers de la page lus au démarrage** : redémarrez le serveur après une modification.
 - **CSP stricte** : ni script ni style en ligne. Le contenu venu du réseau est toujours inséré comme texte.
+- **Paquets : l'équipement envoie, NetStat Ubi reçoit.** Le conteneur n'a ni privilège réseau ni accès SSH. Les paquets restent dans un fichier temporaire, seul un index est en mémoire.
 
 L'API UniFi utilisée est celle de l'application locale ; Ubiquiti peut la modifier. Les champs absents sont simplement masqués.
 
@@ -60,6 +64,10 @@ Toutes les adresses demandent une session si un mot de passe est réglé, sauf `
 | `GET /api/monitors`, `/api/monitor?id=&h=` | Sondes, mesures et incidents d'une sonde |
 | `GET /api/control` | DHCP, ouvertures de port, état du verrou, journal des actions |
 | `POST /api/act/{unlock,code,lock,forget,plan,do,undo}` | Verrou, aperçu, exécution et annulation d'une action |
+| `GET /api/capture` | État de la capture. Comme toutes les adresses suivantes, sauf l'envoi du flux : module allumé et code d'action saisi |
+| `GET /api/capture/{list,packet,flows,follow,file}` | Liste filtrée, détail d'un paquet, conversations, échange suivi, fichier |
+| `POST /api/capture/{open,arm,stop,clear}` | Ouverture d'un fichier, préparation du direct, arrêt, effacement |
+| `PUT /api/capture/in` | Flux du direct, avec le jeton à usage unique dans `X-Capture` |
 | `GET /healthz` | État du service |
 
 ## Développer

@@ -1,9 +1,9 @@
 """Démonstration sans matériel : python -m demo  puis http://localhost:8095
 
 Tout tourne sur cette machine avec un réseau inventé (voir fake.py). Rien n'est envoyé ailleurs."""
-import json, os, random, sys, tempfile, threading, time
+import io, json, os, random, sys, tempfile, threading, time
 from app.store import VOL
-from . import fake, modules, switch
+from . import fake, modules, packets, switch
 
 sys.stdout.reconfigure(encoding="utf-8")
 SETUP = "--setup" in sys.argv     # montre l'assistant de premier démarrage au lieu du réseau déjà réglé
@@ -74,6 +74,9 @@ def main():
         app.conf.update({"actions": {"enabled": True, "key": "cle-d-ecriture-de-demonstration"}})
         history(app, net)
         modules.start(app, stop)
+        app.conf.update({"packets": {"enabled": True}})
+        d = packets.scene(int((time.time() - 90) * 1e6))
+        app.capture.open(io.BytesIO(d).read, len(d), False, "demonstration.pcapng")
     app.reload()
     srv = make(app, "127.0.0.1")
     app.start()

@@ -150,7 +150,7 @@ RULE = {"on": _bool, "value": _num(0, 1e6, float), "hold": _num(0, 86400)}
 CHANNEL = {"on": _bool, "url": _hook}
 SCHEMA = {
     "lang": _one("auto", "fr", "en"), "theme": _match(r"[a-z]{2,16}"),
-    "actions": {"enabled": _bool, "key": _text(300)},
+    "actions": {"enabled": _bool, "key": _text(300)}, "packets": {"enabled": _bool},
     "unifi": {"enabled": _bool, "url": _url, "key": _text(300), "site": _match(r"[A-Za-z0-9_-]{1,40}")},
     "adguard": {"enabled": _bool, "url": _url, "user": _text(100), "password": _text(300)},
     "ha": {"enabled": _bool, "url": _url, "token": _text(1000), "gateway": _match(r"[a-z0-9_]{0,60}"),
@@ -198,6 +198,7 @@ def check(name, b):
 DEFAULT = {
     "setup": False, "lang": "auto", "theme": "auto", "auth": {"mode": "open", "hash": ""},
     "actions": {"enabled": False, "key": "", "code": ""},      # clé d'écriture à part ; empreinte du code
+    "packets": {"enabled": False},
     "unifi": {"enabled": False, "url": "", "key": "", "site": "default", "pin": ""},
     "adguard": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""},
     "ha": {"enabled": False, "url": "", "token": "", "pin": "", "gateway": "", "aps": [], "wifi": []},

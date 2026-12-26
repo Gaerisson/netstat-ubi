@@ -126,10 +126,36 @@ Tous sont facultatifs, éteints au départ et en lecture seule. Ils se règlent 
 | Nginx Proxy Manager, NPMplus | Adresse de l'administration, compte dédié | Domaines, destination, certificat, dans Services |
 
 - **Uptime Kuma** : dès la création d'une première clé, Uptime Kuma n'accepte plus l'identifiant et le mot de passe sur sa page `/metrics`. Vérifiez qu'aucun autre outil ne s'en sert. NetStat Ubi ne crée pas de sondes dans Uptime Kuma, qui n'a pas d'API officielle pour cela.
-- **NPM** : créez un utilisateur avec le droit Voir seulement sur les hôtes proxy et les certificats, la visibilité sur tous les éléments, et sans double authentification. NPM et NPMplus sont reconnus automatiquement.
+- **NPM** : créez un utilisateur avec le droit Voir seulement sur les hôtes proxy et les certificats, la visibilité sur tous les éléments, et sans double authentification. NPM et NPMplus sont reconnus automatiquement. NPM annonce la fin des certificats à son heure locale, sans durée : NetStat Ubi lit donc aussi le certificat servi sur le port 443 de la même adresse. Si ce port n'est pas joignable, la date annoncée est gardée et le seuil réglé s'applique tel quel.
 - **HTTPS** : l'empreinte du certificat est retenue à la première connexion, comme pour la passerelle.
 
 **Discord** : les alertes peuvent être envoyées dans un salon par un webhook (Réglages, Alertes), et le trafic Discord est reconnu dans Consommation. Le contenu des messages est chiffré et n'est pas visible.
+
+## Paquets
+
+Ce module montre le détail de chaque paquet, à partir d'un fichier ou d'une capture en direct. Il est éteint au départ : allumez-le dans Réglages. Il demande le code d'action, même si les actions UniFi sont éteintes.
+
+**Fichier** : bouton Ouvrir un fichier, ou glisser-déposer. Formats pcap et pcapng, ceux de Wireshark et de tcpdump.
+
+**Direct** : bouton Capture en direct. Choisissez l'équipement, son adresse et l'interface, puis collez la commande obtenue dans un terminal de votre ordinateur. L'équipement écoute avec tcpdump, votre ordinateur transmet, la page affiche. NetStat Ubi ne se connecte pas à l'équipement et ne voit pas son mot de passe.
+
+- Il faut un accès SSH à l'équipement et `tcpdump` dessus. Sous Windows avec Wireshark, la capture se fait sur l'ordinateur lui-même, sans SSH.
+- Le nom de l'interface dépend du modèle. Sur l'équipement, `tcpdump -D` en donne la liste.
+- La commande sert une seule fois, dans les deux minutes.
+- Une machine ne voit que le trafic qui la traverse. Deux appareils sur le même switch se parlent sans passer par la passerelle.
+
+**Filtre** : les mots s'additionnent, un `-` devant exclut.
+
+| Exemple | Résultat |
+|---|---|
+| `ip:192.168.1.20 port:443` | Trafic HTTPS de cet appareil |
+| `proto:dns -name:exemple.fr` | Requêtes DNS, sauf ce domaine |
+| `app:discord` | Trafic reconnu comme Discord |
+| `is:retrans`, `is:rst` | Retransmissions, connexions coupées |
+
+**À regarder** signale les connexions refusées ou sans réponse, les retransmissions, les échanges non chiffrés et les erreurs DNS. Un mot de passe en clair y est signalé sans être affiché ; il reste visible dans le détail du paquet.
+
+**Limites** : 100 Mo ou 300 000 paquets, une capture à la fois, dix minutes au plus en direct. Au-delà, la capture est coupée et la page l'indique. Elle est effacée par le bouton Effacer, au bout d'une heure, et à chaque démarrage. Le contenu chiffré n'est pas lisible. Pour aller plus loin, exportez le fichier et ouvrez-le dans Wireshark.
 
 ## Alertes
 
@@ -148,7 +174,7 @@ Tous sont facultatifs, éteints au départ et en lecture seule. Ils se règlent 
 | Source injoignable | après 2 min |
 | Disque plein | immédiat |
 | Service injoignable (sonde) | selon les essais de la sonde |
-| Certificat à renouveler | 14 jours avant |
+| Certificat à renouveler | 14 jours avant, ou dans le dernier quart de sa durée si elle est plus courte |
 
 Chacune se désactive ou se règle dans Réglages, Alertes. Envoi possible vers ntfy, Discord ou une adresse au choix, avec un bouton d'essai. L'adresse au choix reçoit :
 

@@ -4,6 +4,7 @@ import { S, on, api, now, client } from "../state.js";
 import { L, num, bytes, ago, date, hm, fault } from "../i18n.js";
 import { device } from "../table.js";
 import { A, load as loadPorts } from "../actions.js";
+import { ending } from "../monitor.js";
 
 const share = (a, b) => b > 0 && a != null ? Math.min(100, a / b * 100) : null;
 const up = s => s > 0 ? ago(s) : "–";
@@ -16,7 +17,8 @@ export function meter(label, v, note) {
   return h("div.level" + (v == null ? "" : v >= 90 ? ".hot" : v >= 75 ? ".mid" : ""), h("span", label), h("span.track", { css: { "--v": (v ?? 0) + "%" } }, h("i")), h("b", v == null ? "–" : num(v, v < 10 ? 1 : 0) + " %"), note && h("small", note));
 }
 
-export const certPill = c => { const d = days(c); return d == null ? null : h("span.pill" + (d < 14 ? ".no" : ""), icon("lock"), d < 0 ? L("Certificat expiré", "Certificate expired") : L(`${num(d)} jours`, `${num(d)} days`)); };
+const soonEnd = c => !!c && ending(days(c), c.start && (c.end - c.start) / 86400);
+export const certPill = c => { const d = days(c); return d == null ? null : h("span.pill" + (soonEnd(c) ? ".no" : ""), icon("lock"), d < 0 ? L("Certificat expiré", "Certificate expired") : L(`${num(d)} jour${d > 1 ? "s" : ""}`, `${num(d)} day${d === 1 ? "" : "s"}`)); };
 
 /** Port ouvert sur Internet qui mène à cette adresse, d'après les ouvertures UniFi. */
 const opened = ip => (A.d?.ports || []).filter(p => p.on && ip && p.to === ip);
@@ -40,7 +42,7 @@ function proxmox(m) {
 export const lastBackup = (list, vmid) => (list || []).filter(b => String(b.vmid) === String(vmid)).sort((a, b) => b.t - a.t)[0];
 
 function npm(m) {
-  const list = [...m.net.hosts].sort((a, b) => (a.ok === false ? 0 : 1) - (b.ok === false ? 0 : 1) || (a.domains[0] || "").localeCompare(b.domains[0] || "")), soon = list.filter(x => x.on && days(x.cert) != null && days(x.cert) < 14).length;
+  const list = [...m.net.hosts].sort((a, b) => (a.ok === false ? 0 : 1) - (b.ok === false ? 0 : 1) || (a.domains[0] || "").localeCompare(b.domains[0] || "")), soon = list.filter(x => x.on && soonEnd(x.cert)).length;
   return [
     h("dl.nfacts", [[L("Domaines publiés", "Published hosts"), num(list.filter(x => x.on).length)], [L("En erreur", "With errors"), num(list.filter(x => x.on && x.ok === false).length)], [L("Certificats à renouveler", "Certificates to renew"), num(soon)]].map(([k, v]) => h("div", h("dt", k), h("dd", v)))),
     list.length ? h("ul.hosts", list.map(x => {

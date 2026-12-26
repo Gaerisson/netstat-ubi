@@ -10,8 +10,10 @@ import json
 import mimetypes
 import os
 import re
+import select
 import secrets
 import signal
+import socket
 import sqlite3
 import threading
 import time
@@ -20,7 +22,7 @@ import zlib
 from collections import deque
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import VERSION
 from .alerts import Alerts, Notifier
@@ -35,6 +37,7 @@ from .modules.proxmox import Proxmox
 from .modules.scan import Scan
 from .modules.snmp import Agent, Switch
 from .net import Client, code
+from .packets.capture import Capture, No
 from .sources import AdGuard, Domains, Geo, HomeAssistant, Poller, Syslog
 from .store import Store
 from .topology import build
@@ -125,6 +128,7 @@ class App:
         self.monitors = Monitors(self.store, self.conf)
         self.unlock, self.every = Lock(self.conf), 2
         self.actions = Actions(os.path.join(data, "actions.json"), self._gate, self._vital)
+        self.capture = Capture(os.path.join(data, "captures"))
         self.tables, self.tables_lock = None, threading.Lock()
         self.files = self._files()
         self.reload()
@@ -172,6 +176,7 @@ class App:
         self.stop.set()
         self.wake.set()
         self.scan.stop()
+        self.capture.clear()
         for _, _, stop in list(self.run.values()):
             stop.set()
         self.monitors.close()
@@ -198,6 +203,7 @@ class App:
     def _closer(self):
         while not self.stop.wait(self.every):
             self._guard(self.actions.tick)
+            self._guard(self.capture.tick)
 
     def _slower(self):
         while not self.stop.is_set():
@@ -317,6 +323,8 @@ class App:
     def update(self, patch, fetch=None):
         self.fetch.update(fetch or {})
         self.conf.update(patch)
+        if not self.conf["packets"]["enabled"]:
+            self.capture.clear()
         self.reload()
 
     def trust(self, name):
@@ -503,7 +511,8 @@ class App:
     def _certs(self):
         """Certificats du proxy inverse qui servent à un domaine actif, en jours restants."""
         r, now = self.source("npm"), time.time()
-        return [{"id": f"npm:{h['id']}", "name": (h["domains"] or ["?"])[0], "days": int((h["cert"]["end"] - now) // 86400)}
+        return [{"id": f"npm:{h['id']}", "name": (h["domains"] or ["?"])[0], "days": int((h["cert"]["end"] - now) // 86400),
+                 "life": (h["cert"]["end"] - h["cert"]["start"]) / 86400 if h["cert"]["start"] else None}
                 for h in ((r.net or {}).get("hosts", ()) if r else ()) if h["on"] and h["cert"] and h["cert"]["end"]]
 
     def status(self):
@@ -700,6 +709,16 @@ class App:
                 out["traffic"] = [[self._app(n), n, v] for n, v in sorted(f.items(), key=lambda x: -x[1])[:12]]
         return out
 
+    def names(self):
+        """Nom connu de chaque adresse locale."""
+        return {c["ip"]: c.get("name") or "" for c in self.net()["clients"] if c.get("ip")}
+
+    def hosts(self, ips, names):
+        return {i: {"name": names.get(i, ""), "cc": self.geo.get(i) or ""} for i in ips if i}
+
+
+REFUSED = {"empty": 404, "format": 400, "size": 413, "space": 507, "expired": 403, "busy": 409}
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version, server_version, sys_version, timeout = "HTTP/1.1", "NetStat", "", 30
@@ -765,8 +784,12 @@ class Handler(BaseHTTPRequestHandler):
             self._get()
         except (BrokenPipeError, ConnectionError, TimeoutError):
             self.close_connection = True
+        except (Refus, No) as x:
+            self._refused(x)
         except (ValueError, KeyError):
             self._send(400, {"error": "invalid"})
+        except OSError:
+            self._send(500, {"error": "disk"})
         except sqlite3.Error:
             self._send(503, {"error": "busy"})
 
@@ -816,6 +839,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"rows": app.store.alerts(200)})
         if u.path == "/api/modules":
             return self._send(200, app.modules())
+        if u.path == "/api/capture" or u.path.startswith("/api/capture/"):
+            return self._capture(u.path[13:], p, num)
         if u.path == "/api/monitors":
             return self._send(200, {"rows": app.monitors.state()})
         if u.path == "/api/monitor":
@@ -825,6 +850,173 @@ class Handler(BaseHTTPRequestHandler):
             ips = [i for i in p.get("ip", [""])[0].split(",") if App._is_ip(i)][:8]
             return self._send(200, app.device(ips)) if ips else self._send(400, {"error": "invalid", "field": "ip"})
         self._send(404, {"error": "not_found"})
+
+    # --- captures réseau ---
+    def _refused(self, x):
+        why = x.args[0] if isinstance(x, No) else x.motif
+        self._send(REFUSED[why] if isinstance(x, No) else 403 if why == "locked" else 409, {"error": why})
+
+    def _may(self):
+        """Le contenu du réseau ne se lit qu'avec le code d'action, même quand les actions UniFi sont éteintes."""
+        if not self.app.conf["packets"]["enabled"]:
+            raise Refus("off")
+        if not self.app.unlock.left(self._read("netstat_act")):
+            raise Refus("locked")
+
+    def _capture(self, what, p, num):
+        self._may()
+        app, cap = self.app, self.app.capture
+        q = p.get("q", [""])[0][:500]
+        if what == "":
+            return self._send(200, cap.state())
+        if what == "file":
+            return self._export(cap.path(), cap.state())
+        if what == "packet":
+            return self._send(200, cap.packet(int(p["n"][0])))
+        names = app.names()
+        label = lambda ip: names.get(ip, "")
+        if what == "list":
+            r = cap.list(q, num("start", 0, -1000, 10 ** 9), num("n", 100, 1, 500), int(p["at"][0]) if "at" in p else None, int(p["flow"][0]) if "flow" in p else None, label)
+            ips = {x[k] for x in r["rows"] for k in ("src", "dst")}
+        elif what == "flows":
+            r = cap.flows(q, label)
+            ips = {x[k] for x in r["rows"] + r["points"] for k in ("a", "b")}
+        elif what == "follow":
+            r = cap.follow(int(p["id"][0]))
+            ips = {r["flow"]["a"], r["flow"]["b"]}
+        else:
+            return self._send(404, {"error": "not_found"})
+        self._send(200, r | {"hosts": app.hosts(ips, names)})
+
+    def _export(self, path, s):
+        with open(path, "rb") as f:
+            left = s["size"]
+            self.send_response(200)
+            self._heads("application/vnd.tcpdump.pcap")
+            name = time.strftime("netstat-%Y%m%d-%H%M%S", time.localtime(s["t0"] / 1e6 if s["t0"] < 4e15 else 0))
+            self.send_header("Content-Disposition", f'attachment; filename="{name}.{s["fmt"] or "pcap"}"')
+            self.send_header("Content-Length", str(left))
+            self.end_headers()
+            while left and (d := f.read(min(left, 65536))):
+                self.wfile.write(d)
+                left -= len(d)
+            if left:
+                self.close_connection = True
+
+    def _drain(self):
+        """Refus d'un envoi : la réponse part, puis on laisse l'expéditeur la lire avant de couper."""
+        self.close_connection = True
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(.5)
+            end = time.monotonic() + 2
+            while time.monotonic() < end and self.connection.recv(65536):
+                pass
+        except OSError:
+            pass
+
+    def _open(self):
+        """Fichier de capture envoyé par la page, lu au fil de l'eau."""
+        size, origin = self.headers.get("Content-Length", ""), self.headers.get("Origin")
+        read = False
+        try:
+            if not self._host() or self.headers.get("X-NetStat") != "1" or origin and urlsplit(origin).netloc != self.headers.get("Host"):
+                return self._send(403, {"error": "host"})
+            if not self._ok():
+                return self._send(401, {"error": "login"})
+            self._may()
+            if not size.isdigit() or len(size) > 12:
+                return self._send(411, {"error": "size"})
+            self.app.capture.open(self.rfile.read1, int(size), self.headers.get("X-Cut") == "1", unquote(self.headers.get("X-Name", "")[:400]))
+            read = True
+            self._send(200, self.app.capture.state())
+        except (Refus, No) as x:
+            self._refused(x)
+        finally:
+            if not read:
+                self._drain()
+
+    def do_PUT(self):
+        try:
+            self._receive()
+        except (Refus, No) as x:
+            self._refused(x)
+        except (BrokenPipeError, ConnectionError, TimeoutError):
+            pass
+        except OSError:
+            self._send(500, {"error": "disk"})
+        self._drain()
+
+    def _receive(self):
+        """Flux envoyé par la commande préparée dans la page : le jeton suffit, il ne sert qu'une fois."""
+        cap, sock = self.app.capture, self.connection
+        if urlsplit(self.path).path != "/api/capture/in":
+            return self._send(404, {"error": "not_found"})
+        if not self.app.conf["packets"]["enabled"]:
+            raise Refus("off")
+        if not self._host():
+            return self._send(403, {"error": "host"})
+        run, why = cap.accept(self.headers.get("X-Capture", "")), "lost"
+        self.close_connection = True
+        try:
+            for d in self._chunks(lambda: cap.taking(run)):
+                if not d:
+                    why = "end"
+                elif not cap.feed(d, run):
+                    break
+        except (OSError, ValueError):
+            pass
+        finally:
+            cap.finish(why, run)
+        sock.settimeout(10)
+        self._send(200, {"ok": True})
+
+    def _raw(self, alive):
+        """Octets reçus au fil de l'eau ; s'arrête si l'expéditeur part ou si la page met fin à la capture.
+        Un réseau calme n'envoie rien pendant longtemps : on regarde donc régulièrement si elle est voulue."""
+        sock = self.connection
+        sock.setblocking(False)
+        if d := self.rfile.read1(65536):    # déjà lu avec les en-têtes
+            yield d
+        while alive():
+            if select.select([sock], [], [], .5)[0]:
+                if not (d := sock.recv(65536)):
+                    return
+                yield d
+
+    def _chunks(self, alive):
+        """Corps de la requête par morceaux ; b"" quand la fin est annoncée, rien si l'expéditeur disparaît."""
+        raw, buf = self._raw(alive), b""
+        chunked = self.headers.get("Transfer-Encoding", "").lower() == "chunked"
+        left = 0 if chunked else int(self.headers.get("Content-Length", ""))
+        first = True
+        while True:
+            while left > 0:
+                if not buf and not (buf := next(raw, b"")):
+                    return
+                d, buf = buf[:left], buf[left:]
+                left -= len(d)
+                yield d
+            if not chunked:
+                yield b""
+                return
+            # fin du morceau précédent, puis taille du suivant
+            while (end := buf.find(b"\n", 0 if first else buf.find(b"\n") + 1 or len(buf))) < 0:
+                if len(buf) > 200 or not (d := next(raw, b"")):
+                    return
+                buf += d
+            head, buf = buf[:end], buf[end + 1:]
+            if not first:
+                gap, _, head = head.partition(b"\n")
+                if gap.strip():
+                    return
+            size, first = head.partition(b";")[0].strip(), False
+            if not re.fullmatch(rb"[0-9a-fA-F]{1,12}", size):
+                return
+            left = int(size, 16)
+            if not left:
+                yield b""
+                return
 
     def _csv(self, r, names):
         f = io.StringIO()
@@ -880,6 +1072,8 @@ class Handler(BaseHTTPRequestHandler):
             self._post()
         except Bad as x:
             self._send(400, {"error": x.args[0], "field": x.args[1]})
+        except No as x:
+            self._refused(x)
         except Refus as x:
             self._send(403 if x.motif == "locked" else 409, {"error": x.motif} | ({"field": x.champ} if x.champ else {}))
         except (BrokenPipeError, ConnectionError, TimeoutError):
@@ -935,6 +1129,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self):
         app, path = self.app, urlsplit(self.path).path
+        if path == "/api/capture/open":
+            return self._open()
         size = self.headers.get("Content-Length", "")
         if not size.isdigit() or int(size) > BODY:
             self.close_connection = True
@@ -965,6 +1161,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "login"})
         if path.startswith("/api/act/"):
             return self._act(path[9:], b, ip)
+        if path.startswith("/api/capture/"):
+            self._may()
+            what = path[13:]
+            if what == "arm":
+                if type(b.get("seconds")) is not int:
+                    raise Bad("invalid", "seconds")
+                return self._send(200, {"token": app.capture.arm(b["seconds"], b.get("name", ""))})
+            if what not in ("stop", "clear"):
+                return self._send(404, {"error": "not_found"})
+            getattr(app.capture, what)()
+            return self._send(200, app.capture.state())
         if path == "/api/settings":
             app.protect(b, self._read("netstat_act"))
             app.update(b)

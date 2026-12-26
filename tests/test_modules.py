@@ -1,5 +1,6 @@
 """Modules facultatifs : Uptime Kuma, Proxmox, NPM et NPMplus. Réponses recopiées de leurs formats, valeurs inventées."""
-import base64, json, threading, unittest
+import base64, json, os, ssl, subprocess, tempfile, threading, unittest
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from app.net import Client, HttpError, code
 from app.modules.kuma import Kuma, metrics
@@ -168,7 +169,7 @@ HOSTS = [{"id": 1, "domain_names": ["site.example"], "forward_scheme": "http", "
 
 
 class TestNpm(Base):
-    def npm(self, login, ok=lambda h: h.get("Authorization") == "Bearer jeton"):
+    def npm(self, login, ok=lambda h: h.get("Authorization") == "Bearer jeton", hosts=HOSTS, port=1):
         self.logins = 0
 
         def f(m, p, h, b):
@@ -176,8 +177,8 @@ class TestNpm(Base):
                 self.logins += 1
                 self.sent = json.loads(b)
                 return login()
-            return (200, HOSTS, []) if ok(h) and p == "/api/nginx/proxy-hosts?expand=certificate" else (401, {}, [])
-        return self.close(Npm(self.web(f), "lecture@site.example", "secret"))
+            return (200, hosts, []) if ok(h) and p == "/api/nginx/proxy-hosts?expand=certificate" else (401, {}, [])
+        return self.close(Npm(self.web(f), "lecture@site.example", "secret", port=port))
 
     def test_npm_with_a_token(self):
         n = self.npm(lambda: (200, {"token": "jeton", "expires": "2030-01-01T00:00:00Z"}, []))
@@ -188,6 +189,40 @@ class TestNpm(Base):
         self.assertFalse(n.net["plus"])
         self.assertEqual((a["domains"], a["host"], a["port"], a["on"], a["ok"], a["ssl"], a["cert"]["end"]), (["site.example"], "192.0.2.7", 8080, True, True, True, 1893553445))
         self.assertEqual((b["on"], b["ok"], b["err"], b["cert"], b["access"]), (False, False, "host not found", None, True))
+
+    def served(self, shift, name="*.site.example"):
+        """Un certificat de six jours servi en HTTPS, que NPM annonce avec « shift » secondes d'écart."""
+        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
+        crt, key = os.path.join(d.name, "c.pem"), os.path.join(d.name, "k.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "6", "-keyout", key, "-out", crt, "-subj", "//CN=demo.test" if os.name == "nt" else "/CN=demo.test"],
+                       check=True, capture_output=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
+        end = int(ssl.cert_time_to_seconds(subprocess.run(["openssl", "x509", "-noout", "-enddate", "-in", crt], check=True, capture_output=True, text=True).stdout.strip().split("=")[1]))
+        ctx, names = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), []
+        ctx.load_cert_chain(crt, key); ctx.sni_callback = lambda s, n, c: names.append(n)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+        threading.Thread(target=srv.serve_forever, args=(.05,), daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        row = {**HOSTS[0], "domain_names": [name], "certificate": {**HOSTS[0]["certificate"], "expires_on": datetime.fromtimestamp(end + shift, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")}}
+        n = self.npm(lambda: (200, {"token": "jeton"}, []), hosts=[row, {**row, "id": 5}], port=srv.server_port)
+        n.poll(); n.poll()
+        return [h["cert"] for h in n.net["hosts"]], end, names
+
+    def test_the_served_certificate_corrects_npm_local_time(self):
+        for shift in (3600, -5 * 3600, 0):
+            with self.subTest(shift):
+                (a, b), end, names = self.served(shift)
+                self.assertEqual((a["end"], b["end"], round((a["end"] - a["start"]) / 86400)), (end, end, 6))
+                self.assertEqual(names, ["www.site.example"])          # un seul essai par certificat, avec un nom valable
+
+    def test_another_certificate_is_not_mistaken_for_this_one(self):
+        (a, _), end, _ = self.served(3 * 86400)
+        self.assertEqual((a["end"], a["start"]), (end + 3 * 86400, None))
+
+    def test_without_https_the_announced_date_is_kept(self):
+        n = self.npm(lambda: (200, {"token": "jeton"}, []))
+        n.poll()
+        self.assertEqual((n.net["hosts"][0]["cert"]["end"], n.net["hosts"][0]["cert"]["start"]), (1893553445, None))
 
     def test_npmplus_with_a_cookie(self):
         n = self.npm(lambda: (200, {"expires": "2030-01-01T00:00:00Z"}, [("Set-Cookie", "__Host-Http-token=s%3Aabc.def; Path=/; Secure; HttpOnly")]),

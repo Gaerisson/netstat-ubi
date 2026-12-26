@@ -2,7 +2,7 @@ import os, shutil, socket, socketserver, ssl, struct, subprocess, tempfile, thre
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from app.config import Bad, Config
 from app.modules import monitor
-from app.modules.monitor import Monitors, not_after, probe
+from app.modules.monitor import Monitors, probe, validity
 from app.store import Store
 
 
@@ -147,9 +147,21 @@ class Certificate(unittest.TestCase):
         cls.srv.shutdown(); cls.srv.server_close(); cls.dir.cleanup()
 
     def test_days_left_even_when_self_signed(self):
-        ok, _, why, days = probe(fiche(kind="cert", port=self.port))
-        self.assertTrue(ok, why); self.assertIn(days, (19, 20))
-        self.assertIn(probe(fiche(kind="http", target=f"https://127.0.0.1:{self.port}/ok"))[3], (19, 20))
+        ok, _, why, (days, life) = probe(fiche(kind="cert", port=self.port))
+        self.assertTrue(ok, why); self.assertIn(days, (19, 20)); self.assertAlmostEqual(life, 20, 1)
+        self.assertIn(probe(fiche(kind="http", target=f"https://127.0.0.1:{self.port}/ok"))[3][0], (19, 20))
+
+    def test_the_lifetime_reaches_the_alerts(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(os.path.join(d, "t.db"))
+            m = Monitors(store, {"monitors": {"a": fiche(kind="cert", port=self.port)}}, clock=time.time)
+            m.start()
+            end = time.time() + 5
+            while not m.certs() and time.time() < end:
+                time.sleep(.05)
+            got = m.certs()
+            m.close(); store.close()
+            self.assertAlmostEqual(got[0]["life"], 20, 1)
 
     def test_expired_is_down(self):
         old, monitor.now = monitor.now, lambda: time.time() + 30 * 86400
@@ -159,7 +171,7 @@ class Certificate(unittest.TestCase):
             monitor.now = old
 
     def test_unreadable_certificate(self):
-        self.assertIsNone(not_after(b"\x30\x03abc")); self.assertIsNone(not_after(b""))
+        self.assertIsNone(validity(b"\x30\x03abc")); self.assertIsNone(validity(b""))
 
 
 class Loop(unittest.TestCase):

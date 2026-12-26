@@ -4,7 +4,7 @@ import { S, on, api, now, client } from "../state.js";
 import { L, num, ago, fault } from "../i18n.js";
 import { seg } from "../panels.js";
 import { tip } from "../charts.js";
-import { KIND, STATE, tone, pct, beats, open, edit } from "../monitor.js";
+import { KIND, STATE, ending, tone, pct, beats, open, edit } from "../monitor.js";
 
 const ORDER = ["down", "pending", "unknown", "wait", "up", "pause", "off"];
 
@@ -16,7 +16,7 @@ export default function (root) {
     beats(r.beats),
     h("span.mfig", h("b", r.state === "up" ? r.ms == null ? STATE().up : num(r.ms, r.ms < 10 ? 1 : 0) + " ms" : STATE()[r.state]), h("small", { title: r.state !== "up" && r.why ? fault(r.why) : null }, r.state === "up" ? L("réponse", "response") : r.why ? fault(r.why) : r.since ? ago(now() / 1000 - r.since) : "")),
     h("span.mfig", h("b", pct(r.up["24"])), h("small", "24 h")), h("span.mfig.m30", h("b", pct(r.up["720"])), h("small", L("30 jours", "30 days"))),
-    r.days != null && h("span.pill" + (r.days < 14 ? ".no" : ""), icon("lock"), L(`${num(r.days)} j`, `${num(r.days)} d`))));
+    r.days != null && h("span.pill" + (ending(r.days, r.life) ? ".no" : ""), icon("lock"), L(`${num(r.days)} j`, `${num(r.days)} d`))));
   const draw = () => {
     if (!rows) return;
     const sig = JSON.stringify([rows, kuma, only]) + Math.floor(Date.now() / 60000); if (sig === last) return; last = sig;

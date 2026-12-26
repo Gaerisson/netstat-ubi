@@ -147,6 +147,7 @@ const SECTIONS = {
   proxmox: [() => "Proxmox", "d-server", () => source("proxmox")],
   npm: [() => "Nginx Proxy Manager", "globe", () => source("npm")],
   kuma: [() => "Uptime Kuma", "pulse", () => source("kuma")],
+  packets: [() => L("Paquets", "Packets"), "packets", () => packets()],
   internet: [() => L("Accès Internet", "Internet connections"), "cable", () => {
     const w = S.net?.wans?.length ? S.net.wans : Object.keys(S.conf.wans).map(id => ({ id }));
     if (!w.length) return { el: h("p.empty", L("Les accès Internet apparaissent ici dès que la passerelle répond.", "Internet connections appear here as soon as the gateway answers.")) };
@@ -219,6 +220,16 @@ function actions() {
       location.protocol === "http:" && h("p.state.warn", icon("warn"), h("span", L("Cette page est en HTTP : le code circule en clair sur votre réseau local. Un accès HTTPS, par exemple derrière un reverse proxy, l'évite.", "This page uses HTTP: the code travels unencrypted on your local network. HTTPS access, for example behind a reverse proxy, avoids that."))),
       h("p.hint", L("Certaines actions passent par l'interface interne d'UniFi, qui peut changer lors d'une mise à jour. Une réponse inattendue bloque l'action, et un succès n'est affiché qu'après relecture de la passerelle.", "Some actions use UniFi's internal interface, which may change with an update. An unexpected answer blocks the action, and success is shown only after reading the gateway again.")));
   };
+  draw();
+  return { el };
+}
+/** Lecture des captures réseau : un interrupteur, et ce que le module montre. */
+function packets() {
+  const el = h("div"), draw = () => fill(el,
+    h("p.about", L("Ouvrez un fichier Wireshark ou tcpdump, ou recevez une capture en direct d'un équipement : chaque paquet détaillé, les conversations et les points à regarder. L'analyse se fait ici, rien n'est envoyé ailleurs.", "Open a Wireshark or tcpdump file, or receive a live capture from a device: every packet in detail, the conversations and what to look at. The analysis stays here, nothing is sent elsewhere.")),
+    form([field("packets.enabled", L("Activer le module Paquets", "Turn on the Packets module"), { type: "switch", help: L("Éteint, la page disparaît du menu et la capture ouverte est effacée.", "Off, the page leaves the menu and the open capture is erased.") })], draw),
+    h("p.about", L("Une capture montre ce qui circule en clair, parfois des mots de passe. La page demande donc toujours le code d'action.", "A capture shows whatever travels unencrypted, sometimes passwords. The page therefore always asks for the action code.")),
+    h("div.acts", !S.conf.actions?.code && h("a.btn", { href: "#/settings/actions" }, icon("lock"), L("Choisir le code d'action", "Choose the action code")), S.conf.packets?.enabled && h("a.btn", { href: "#/packets" }, icon("packets"), L("Ouvrir la page Paquets", "Open the Packets page"))));
   draw();
   return { el };
 }

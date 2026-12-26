@@ -12,14 +12,15 @@ import dhcp from "./pages/dhcp.js";
 import ports from "./pages/ports.js";
 import monitors from "./pages/monitors.js";
 import services from "./pages/services.js";
+import packets from "./pages/packets.js";
 import alerts from "./pages/alerts.js";
 import settings from "./pages/settings.js";
 import view from "./pages/view.js";
 
-const app = document.getElementById("app"), PAGES = { overview, live, usage, devices, topology, network, dhcp, ports, monitors, services, alerts, settings };
+const app = document.getElementById("app"), PAGES = { overview, live, usage, devices, topology, network, dhcp, ports, monitors, services, packets, alerts, settings };
 /** Nom court pour la barre du bas, sur téléphone. */
 const brief = k => ({ overview: L("Accueil", "Home"), usage: L("Conso", "Usage"), topology: L("Plan", "Map"), dhcp: "DHCP", ports: "Ports", monitors: L("Sondes", "Checks"), settings: L("Réglages", "Setup") })[k] || label(k);
-const label = k => ({ overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), usage: L("Consommation", "Usage"), devices: L("Appareils", "Devices"), topology: L("Topologie", "Topology"), network: L("Réseau", "Network"), dhcp: L("Adresses DHCP", "DHCP addresses"), ports: L("Ouvertures de ports", "Port openings"), monitors: L("Surveillance", "Monitoring"), services: "Services", alerts: L("Alertes", "Alerts"), settings: L("Réglages", "Settings") })[k];
+const label = k => ({ overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), usage: L("Consommation", "Usage"), devices: L("Appareils", "Devices"), topology: L("Topologie", "Topology"), network: L("Réseau", "Network"), dhcp: L("Adresses DHCP", "DHCP addresses"), ports: L("Ouvertures de ports", "Port openings"), monitors: L("Surveillance", "Monitoring"), services: "Services", packets: L("Paquets", "Packets"), alerts: L("Alertes", "Alerts"), settings: L("Réglages", "Settings") })[k];
 let leave, gate, shell, seen, known;
 
 function frame() {
@@ -28,7 +29,7 @@ function frame() {
   fill(nav, h("a.brand", { href: "/#/overview" }, h("img", { src: "/icon.svg", alt: "", width: 34, height: 34 }), h("b", "NetStat Ubi")), Object.keys(PAGES).map(k => h("a", { href: "/#/" + k, "data-p": k }, icon(k), h("span", { "data-s": brief(k) }, label(k)), k === "alerts" && badge)), views, link);
   fill(app, h("a.skip", { href: "#main", onclick: e => { e.preventDefault(); main.focus(); } }, L("Aller au contenu", "Skip to content")), nav, h("div.body", lost, main));
   const marks = () => fill(views, S.conf.views.slice(0, 6).map(v => h("a", { href: "/v/" + v.id, "aria-current": location.pathname === "/v/" + v.id && "page" }, icon("star"), h("span", v.name))));
-  const mods = () => { const a = nav.querySelector("[data-p=services]"); a.hidden = !S.conf.proxmox?.enabled && !S.conf.npm?.enabled; };
+  const mods = () => { const a = nav.querySelector("[data-p=services]"); a.hidden = !S.conf.proxmox?.enabled && !S.conf.npm?.enabled; nav.querySelector("[data-p=packets]").hidden = !S.conf.packets?.enabled; };
   const state = () => { link.className = "link " + S.link; fill(link, h("i"), h("span", S.link === "on" ? L("En direct", "Live") : S.link === "off" ? L("Hors ligne", "Offline") : L("Connexion…", "Connecting…"))); lost.hidden = S.link !== "off"; };
   const n = () => { const x = (S.status?.alerts || []).filter(a => a.sev !== "info").length; badge.hidden = !x; text(badge, x); document.title = (x ? `(${x}) ` : "") + "NetStat Ubi"; };
   marks(); mods(); state(); n();
@@ -42,7 +43,7 @@ function route() {
   if (v && PAGES[p]) return location.replace("/" + location.hash);
   const k = v ? "" : PAGES[p] ? p : "overview", key = v || k + "/" + (sub || "");
   leave?.(); leave = null;
-  if (seen !== undefined && seen !== key) scrollTo(0, 0);
+  if (seen !== undefined && seen !== key) { scrollTo(0, 0); document.querySelectorAll("dialog[open]").forEach(d => d.close()); }
   seen = key;
   shell.main.replaceChildren();
   shell.main.className = "page-" + (k || "view");

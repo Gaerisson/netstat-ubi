@@ -10,7 +10,7 @@ SAME = ("kind", "target", "port", "expect")
 MAX_RUN, BEATS, POINTS, HOPS, BODY = 16, 50, 300, 5, 1 << 20
 
 
-# --- essais : (True | False | None, durée en ms, motif, jours avant expiration) ; None = l'essai n'a pas pu être fait ---
+# --- essais : (True | False | None, durée en ms, motif, (jours avant expiration, durée de vie) ou None) ; None = l'essai n'a pas pu être fait ---
 
 def _where(m, port):
     t = m["target"]
@@ -35,8 +35,16 @@ def _item(d, i):
     return n, i, i + n
 
 
-def not_after(der):
-    """Date de fin d'un certificat DER, en secondes, ou None."""
+def _date(d, i):
+    _, a, b = _item(d, i)
+    s = d[a:b].decode("ascii")
+    if d[i] == 0x17:
+        s = ("19" if s[:2] >= "50" else "20") + s
+    return datetime.strptime(s, "%Y%m%d%H%M%SZ").replace(tzinfo=timezone.utc).timestamp(), b
+
+
+def validity(der):
+    """Dates de début et de fin d'un certificat DER, en secondes, ou None."""
     try:
         _, i, _ = _item(der, 0)
         _, i, _ = _item(der, i)
@@ -45,19 +53,20 @@ def not_after(der):
         for _ in range(3):                   # numéro, algorithme, émetteur
             i = _item(der, i)[2]
         _, i, _ = _item(der, i)              # validité : début puis fin
-        i = _item(der, i)[2]
-        _, a, b = _item(der, i)
-        s = der[a:b].decode("ascii")
-        if der[i] == 0x17:
-            s = ("19" if s[:2] >= "50" else "20") + s
-        return datetime.strptime(s, "%Y%m%d%H%M%SZ").replace(tzinfo=timezone.utc).timestamp()
+        start, i = _date(der, i)
+        return start, _date(der, i)[0]
     except (ValueError, IndexError):
         return None
 
 
-def _days(sock):
-    end = not_after(sock.getpeercert(True) or b"")
-    return None if end is None else int((end - now()) // 86400)
+def served(host, port, name, timeout):
+    """Validité du certificat présenté pour ce nom, sans rien demander d'autre au serveur."""
+    with socket.create_connection((host, port), timeout) as s, _tls().wrap_socket(s, server_hostname=name) as w:
+        return validity(w.getpeercert(True) or b"")
+
+
+def _left(v):
+    return v and (int((v[1] - now()) // 86400), (v[1] - v[0]) / 86400)
 
 
 def _tcp(m):
@@ -69,13 +78,12 @@ def _tcp(m):
 def _cert(m):
     host, port = _where(m, 443)
     t = time.perf_counter()
-    with socket.create_connection((host, port), m["timeout"]) as s, _tls().wrap_socket(s, server_hostname=host) as w:
-        ms, days = _ms(t), _days(w)
-    return days is not None and days >= 0, ms, "cert" if days is None else "cert_end" if days < 0 else "", days
+    cert = _left(served(host, port, host, m["timeout"]))
+    return bool(cert) and cert[0] >= 0, _ms(t), "cert" if not cert else "cert_end" if cert[0] < 0 else "", cert
 
 
 def _http(m):
-    url, days, t = m["target"], None, time.perf_counter()
+    url, cert, t = m["target"], None, time.perf_counter()
     if "://" not in url:
         url = "http://" + url
     if m["port"] and not urlsplit(url).port:
@@ -85,14 +93,14 @@ def _http(m):
     for hop in range(HOPS + 1):
         u = urlsplit(url)
         if u.scheme not in ("http", "https") or not u.hostname:
-            return False, None, "redirect", days
+            return False, None, "redirect", cert
         left = max(.1, end - time.perf_counter())
         c = (http.client.HTTPSConnection(u.hostname, u.port, timeout=left, context=_tls()) if u.scheme == "https"
              else http.client.HTTPConnection(u.hostname, u.port, timeout=left))
         try:
             c.connect()
-            if u.scheme == "https" and days is None:
-                days = _days(c.sock)
+            if u.scheme == "https" and cert is None:
+                cert = _left(validity(c.sock.getpeercert(True) or b""))
             c.request("GET", (u.path or "/") + ("?" + u.query if u.query else ""), headers={"User-Agent": "monitor/1.0", "Accept": "*/*", "Connection": "close"})
             r = c.getresponse()
             ms = _ms(t)
@@ -100,7 +108,7 @@ def _http(m):
                 url = urljoin(url, r.getheader("Location"))
                 continue
             if r.status >= 400:
-                return False, ms, f"http:{r.status}", days
+                return False, ms, f"http:{r.status}", cert
             if m["expect"]:
                 body = b""
                 while len(body) < BODY and time.perf_counter() < end:
@@ -109,11 +117,11 @@ def _http(m):
                         break
                     body += part
                 if m["expect"].encode() not in body:
-                    return False, ms, "text", days
-            return True, ms, "", days
+                    return False, ms, "text", cert
+            return True, ms, "", cert
         finally:
             c.close()
-    return False, None, "redirect", days
+    return False, None, "redirect", cert
 
 
 def _dns(m):
@@ -212,7 +220,7 @@ class Monitors:
         self.items = {i: self._new(i, m) for i, m in dict(known).items()}
 
     def _new(self, i, m):
-        x = {"sig": [m[k] for k in SAME], "next": 0, "state": "wait", "since": int(self.clock()), "ms": None, "why": "", "days": None,
+        x = {"sig": [m[k] for k in SAME], "next": 0, "state": "wait", "since": int(self.clock()), "ms": None, "why": "", "days": None, "life": None,
              "bad": 0, "first": 0, "inc": None, "beats": deque(([b["s"], b["ms"], b["t"]] for b in self.store.beats(i, 0, BEATS)), BEATS)}
         o = self.left.pop(i, None)
         if o:
@@ -234,8 +242,10 @@ class Monitors:
         out.append((i, t, s, ms))
 
     def _result(self, i, x, m, r, out):
-        ok, ms, why, days = r
-        x.update(ms=ms, why=why, days=x["days"] if days is None else days)
+        ok, ms, why, cert = r
+        x.update(ms=ms, why=why)
+        if cert:
+            x["days"], x["life"] = cert
         if ok is None:                       # l'essai est impossible ici : on ne conclut rien
             self._end(x)
             self._set(x, "unknown")
@@ -278,7 +288,7 @@ class Monitors:
                 sig = [m[k] for k in SAME]
                 if x["sig"] != sig:
                     self._end(x)
-                    x.update(sig=sig, state="wait", since=int(t), ms=None, why="", days=None, next=0)
+                    x.update(sig=sig, state="wait", since=int(t), ms=None, why="", days=None, life=None, next=0)
                 idle = "off" if not m["on"] else "pause" if m["pause"] else ""
                 if idle:
                     if x["state"] != idle:
@@ -340,15 +350,15 @@ class Monitors:
         ups, out = self._ups(), []
         with self.lock:
             for i, m in dict(self.conf["monitors"]).items():
-                x = self.items.get(i) or {"state": "wait", "since": 0, "ms": None, "why": "", "days": None, "beats": []}
+                x = self.items.get(i) or {"state": "wait", "since": 0, "ms": None, "why": "", "days": None, "life": None, "beats": []}
                 out.append({"id": i, **{k: m[k] for k in ("name", "kind", "target", "port", "every", "dev", "on", "pause")},
-                            **{k: x[k] for k in ("state", "since", "ms", "why", "days")}, "beats": [list(b) for b in x["beats"]],
+                            **{k: x[k] for k in ("state", "since", "ms", "why", "days", "life")}, "beats": [list(b) for b in x["beats"]],
                             "up": ups.get(i, {}).get("up", {"24": None, "168": None, "720": None}), "avg": ups.get(i, {}).get("avg")})
         return out
 
     def _facts(self, keep):
         with self.lock:
-            return [{"id": i, "name": m["name"] or m["target"], "why": x["why"], "days": x["days"], "dev": m["dev"]}
+            return [{"id": i, "name": m["name"] or m["target"], "why": x["why"], "days": x["days"], "life": x["life"], "dev": m["dev"]}
                     for i, m in dict(self.conf["monitors"]).items() for x in [self.items.get(i)] if x and keep(m, x)]
 
     def down(self):

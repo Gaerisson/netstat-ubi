@@ -120,7 +120,8 @@ class Alerts:
         for x in m.get("down", ()):
             on["mon_down", x["id"]] = {"name": x["name"]}
         for x in m.get("certs", ()):
-            if x["days"] <= v("cert_exp"):
+            # un certificat court se renouvelle bien après le seuil habituel : on n'alerte que dans son dernier quart
+            if x["days"] <= min(v("cert_exp"), (x.get("life") or 1e9) / 4):
                 on["cert_exp", x["id"]] = {"name": x["name"], "value": x["days"]}
         return on, blind
 

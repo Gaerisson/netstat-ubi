@@ -29,6 +29,7 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 - Actions UniFi facultatives et éteintes au départ : clé d'écriture à part, code demandé, aperçu avant chaque changement, vérification sur la passerelle, annulation. Voir [la configuration](docs/CONFIGURATION.md#actions-unifi).
 - Switchs de toute marque lus par SNMP v2c ou v3, en lecture seule, s'ils respectent les tables standard.
 - Modules facultatifs, éteints au départ et en lecture seule : Uptime Kuma, Proxmox, Nginx Proxy Manager et NPMplus. Leurs informations apparaissent aussi dans la fiche des appareils concernés.
+- Module Paquets, éteint au départ : ouverture d'un fichier Wireshark ou capture en direct, détail de chaque paquet, conversations et anomalies. Voir [la configuration](docs/CONFIGURATION.md#paquets).
 - Alertes dans la page, et vers ntfy, Discord ou l'adresse de votre choix.
 - Python seul, sans aucune bibliothèque à installer. Aucune donnée ne sort de chez vous, sauf les alertes que vous configurez.
 
