@@ -1,13 +1,16 @@
 // Tous les widgets que l'on peut poser sur la vue d'ensemble ou sur une adresse d'affichage.
 // Une entrée : { name(), about?(), icon, w, h, make(el, filtre, options) → { on, draw, stop }, opts?() }.
 import { h, icon, fill, sync, text } from "./dom.js";
-import { S, isp, nameOf, wanColor, client } from "./state.js";
-import { L, num, rate, bytes, date, ago, country, rule, port, hm } from "./i18n.js";
-import { PANELS } from "./panels.js";
+import { S, isp, nameOf, wanColor, client, api } from "./state.js";
+import { L, num, rate, bytes, date, ago, country, rule, port, hm, fault, way } from "./i18n.js";
+import { PANELS, seg } from "./panels.js";
 import { events, device } from "./table.js";
 import { roll, stream } from "./canvas.js";
 import { world } from "./world.js";
 import { tip, key } from "./charts.js";
+import { flag } from "./flags.js";
+import { appName } from "./marks.js";
+import * as U from "./usage.js";
 
 const go = f => { location.hash = "#/live?" + new URLSearchParams(f); };
 const unifi = () => h("p.empty", L("Reliez votre passerelle UniFi pour voir ces mesures en direct.", "Connect your UniFi gateway to see these readings live."), " ", h("a", { href: "#/settings/unifi" }, L("Relier la passerelle", "Connect the gateway")));
@@ -82,19 +85,49 @@ const table = {
 // ── Pays ────────────────────────────────────────────────────────────────────
 const worldWidget = {
   name: () => L("Carte du monde", "World map"), about: () => L("Les pays qui vous parlent, en direct", "The countries talking to you, live"), icon: "globe", w: 8, h: 7,
-  opts: () => [{ k: "top", name: L("Afficher le classement des pays", "Show the country ranking"), d: true, type: "check" }],
+  opts: () => [{ k: "top", name: L("Afficher le classement des pays", "Show the country ranking"), d: true, type: "check" }, { k: "bar", name: L("Afficher les filtres de la carte", "Show the map filters"), d: true, type: "check" }],
   make(el, f, o) {
-    const box = h("div.world"), top = h("ol.wtop"), pick = cc => go({ q: "country:" + cc });
-    let seen = [];
-    fill(el, h("div.worldw", box, o.top !== false && top));
+    const box = h("div.world"), top = h("ol.wtop"), say = h("small.muted"), by = { s: "", dev: "", app: "" };
+    const pick = cc => go({ cc, ...Object.fromEntries(Object.entries(by).filter(e => e[1])) });
+    let seen = [], some = null, asked = 0, stopped = false;
+    const all = () => some || S.panels?.world || [];
+    // avec un appareil ou une application, les pays sont recomptés sur les mêmes 15 minutes
+    const count = async () => {
+      const n = ++asked; if (!by.dev && !by.app) { some = null; text(say, ""); return list(); }
+      try {
+        const d = await api("search?" + new URLSearchParams({ since: 900, limit: 1000, ...(by.dev && { dev: by.dev }), ...(by.app && { app: by.app }) })), sum = {};
+        if (stopped || n !== asked) return;
+        for (const r of d.rows) if (r.cc && (r.s === "in" || r.s === "out")) (sum[r.cc] ||= [r.cc, 0, 0, 0, 0])[(r.s === "in" ? 1 : 3) + (r.b ? 1 : 0)] += r.n || 1;
+        some = Object.values(sum); text(say, !some.length ? L("Aucun pays sur les 15 dernières minutes", "No country in the last 15 minutes") : d.total > d.rows.length ? L("Calculé sur les 1 000 connexions les plus récentes", "Based on the 1,000 most recent connections") : ""); list();
+      } catch (x) { if (n === asked) text(say, fault(x.code)); }
+    };
+    const only = () => m.only(by.s, r => (!by.dev || r.id === by.dev || r.src === by.dev || r.dst === by.dev) && (!by.app || r.a === by.app));
+    const choose = (k, name) => h("select", { "aria-label": name, onchange: e => { by[k] = e.target.value; only(); count(); } });
+    // les listes suivent le réseau : un appareil arrivé après l'ouverture de la page y figure aussi
+    const offer = (el, k, first, opts) => { const sig = JSON.stringify(opts); if (el.sig === sig) return; el.sig = sig; fill(el, h("option", { value: "" }, first), opts.map(([v, n]) => h("option", { value: v }, n))); el.value = by[k]; if (el.selectedIndex < 0) { by[k] = ""; el.value = ""; only(); count(); } };
+    const abc = (a, b) => a[1].localeCompare(b[1]);
+    const devs = choose("dev", L("Appareil", "Device")), apps = choose("app", L("Application", "App"));
+    const lists = () => {
+      offer(devs, "dev", L("Tous les appareils", "All devices"), (S.net?.clients || []).filter(c => !c.hidden && c.ip).map(c => [c.ip, nameOf(c.ip) || c.ip]).sort(abc));
+      offer(apps, "app", L("Toutes les applications", "All apps"), Object.keys(S.boot?.apps || {}).map(k => [k, appName(k)]).sort(abc));
+    };
+    const bar = o.bar !== false && h("div.wbar", seg([["", L("Tout", "All")], ["out", [icon("out"), way("out")]], ["in", [icon("in"), way("in")]]], "", v => { by.s = v; only(); list(); }),
+      devs, apps, say,
+      h("span.wkey", h("i.a"), L("autorisé", "allowed"), h("i.b"), L("bloqué", "blocked")));
+    fill(el, h("div.worldc", bar, h("div.worldw", box, o.top !== false && top)));
     const m = world(box, { onpick: pick });
-    return { on: "panels status rows", stop: m.stop, draw() {
-      if (seen[0] === S.panels && seen[1] === S.status) return m.rows();
-      seen = [S.panels, S.status]; m.draw();
-      const r = [...(S.panels?.world || [])].map(c => [c[0], c[1] + c[3], c[2] + c[4]]).sort((a, b) => b[1] + b[2] - a[1] - a[2]).slice(0, 12), max = r.length ? r[0][1] + r[0][2] : 1;
+    const timer = setInterval(() => some && !document.hidden && count(), 30000);
+    const list = () => {
+      m.draw(all());
+      const r = all().map(c => [c[0], (by.s !== "out" ? c[1] : 0) + (by.s !== "in" ? c[3] : 0), (by.s !== "out" ? c[2] : 0) + (by.s !== "in" ? c[4] : 0)]).filter(c => c[1] + c[2]).sort((a, b) => b[1] + b[2] - a[1] - a[2]).slice(0, 12), max = r.length ? r[0][1] + r[0][2] : 1;
       top.hidden = !r.length;
-      sync(top, r, c => c[0], c => { const e = h("li"); e.n = h("b"); e.x = h("span.bx"); e.a = h("i.a"); e.b = h("i.b"); e.append(h("button.bar", { type: "button", onclick: () => pick(c[0]) }, h("span.bn", h("abbr.cc", { title: country(c[0]) }, c[0]), " ", country(c[0])), e.n, h("span.bt", e.a, e.b), e.x)); return e; },
+      sync(top, r, c => c[0], c => { const e = h("li"); e.n = h("b"); e.x = h("span.bx"); e.a = h("i.a"); e.b = h("i.b"); e.append(h("button.bar", { type: "button", onclick: () => pick(c[0]) }, h("span.bn", flag(c[0], true), " ", country(c[0])), e.n, h("span.bt", e.a, e.b), e.x)); return e; },
         (e, c) => { text(e.n, num(c[1] + c[2])); text(e.x, c[2] ? L(`${num(c[2])} bloqué${c[2] > 1 ? "s" : ""}`, `${num(c[2])} blocked`) : ""); e.a.style.width = c[1] / max * 100 + "%"; e.b.style.width = c[2] / max * 100 + "%"; });
+    };
+    return { on: "panels status rows net", stop() { stopped = true; clearInterval(timer); m.stop(); }, draw() {
+      if (bar && seen[2] !== S.net) { seen[2] = S.net; lists(); }
+      if (seen[0] === S.panels && seen[1] === S.status) return m.rows();
+      seen = [S.panels, S.status, S.net]; list();
     } };
   },
 };
@@ -120,7 +153,7 @@ const inbound = {
       sync(body, r.slice(0, 80), x => [x.src, x.pr, x.p, x.dst, x.b].join("|"), x => {
         const e = h("tr" + (x.b ? ".b" : ".a")); e.n = h("b"); e.g = h("i"); e.t = h("td.c-t");
         e.append(h("td.c-v", h("span.tag" + (x.b ? ".no" : ".ok"), icon(x.b ? "stop" : "check"), x.b ? L("Bloquée", "Blocked") : L("Autorisée", "Allowed"))),
-          h("td.c-src", x.cc && h("abbr.cc", { title: country(x.cc) }, x.cc), x.cc && " ", h("button.lk", { type: "button", onclick: () => go({ q: x.src }) }, x.src), x.cc && h("span.n2", " " + country(x.cc))),
+          h("td.c-src", x.cc && flag(x.cc, true), x.cc && " ", h("button.lk", { type: "button", onclick: () => go({ q: x.src }) }, x.src), x.cc && h("span.n2", " " + country(x.cc))),
           h("td.c-svc", port(x.p, x.pr) || "–"), h("td.c-dst", client(x.dst) ? h("button.lk", { type: "button", onclick: () => device(x.dst) }, nameOf(x.dst) || x.dst) : nameOf(x.dst) || x.dst),
           h("td.c-why", rule(x.rule) || "–"), h("td.c-n", h("span.meter", e.g), e.n), e.t);
         return e;
@@ -177,7 +210,7 @@ const KPI = {
 };
 const kn = k => typeof KPI[k][0] === "function" ? KPI[k][0]() : KPI[k][0];
 const kpi = {
-  name: () => L("Indicateurs", "Key figures"), about: () => L("Les chiffres clés, à cocher selon vos besoins", "The key figures, tick the ones you want"), icon: "table", w: 12, h: 4,
+  name: () => L("Indicateurs", "Key figures"), about: () => L("Les chiffres clés, à cocher selon vos besoins", "The key figures, tick the ones you want"), icon: "table", w: 12, h: 5,
   opts: () => Object.keys(KPI).map(k => ({ k, name: kn(k), d: !["mem", "up", "maj"].includes(k), type: "check" })),
   make(el, f, o) {
     const box = h("div.kpis");
@@ -185,6 +218,7 @@ const kpi = {
       const on = Object.keys(KPI).filter(k => o[k] ?? !["mem", "up", "maj"].includes(k)).map(k => [k, KPI[k][1]()]).filter(x => x[1] != null);
       if (!on.length) { box._e = 1; return fill(el, unifi()); }
       if (!box.isConnected || box._e) { box._e = 0; fill(el, box); }
+      el.closest(".wg")?.style.setProperty("--k", Math.ceil((Math.ceil(on.length / 2) * 95 + 82) / 56));   // hauteur utile sur téléphone, deux par ligne
       sync(box, on, x => x[0], ([k]) => { const e = h("div.kpi", h("span.kn", icon(KPI[k][4]), kn(k))); e.v = h("b"); e.s = h("span.n2"); e.append(e.v, e.s); return e; },
         (e, [k, v]) => { const d = KPI[k]; roll(e.v, v, d[2]); text(e.s, d[5]?.() || ""); e.className = "kpi " + (d[3]?.(v) || ""); });
     } };
@@ -224,10 +258,36 @@ const volume = {
   },
 };
 
-export const WIDGETS = { isp: ispWidget, kpi, table, world: worldWidget, inbound, aps, clients, volume, ...PANELS };
+/* Blocs de consommation : ils partagent une même requête et se relisent toutes les 30 secondes. */
+const SPAN = [{ k: "s", name: () => L("Période", "Period"), d: "86400", pick: () => [["3600", "1 h"], ["86400", "24 h"], ["604800", L("7 jours", "7 days")]] }];
+const period = () => SPAN.map(o => ({ ...o, name: o.name(), pick: o.pick() }));
+const used = (build, live) => (el, f, o = {}) => {
+  const span = +(o.s || 86400), b = build(el, f, span); let dead = false;
+  const load = async () => { try { const d = await U.usage(span); if (!dead) b.set(d); } catch (e) { if (!dead) { console.error(e); b.fail?.(); } } };
+  load(); const t = setInterval(load, 30e3);
+  return { on: live ? "net" : "", draw() { b.live?.(); }, stop() { dead = true; clearInterval(t); } };
+};
+const top = {
+  name: () => L("Gros consommateurs", "Top devices"), about: () => L("Volumes reçus et envoyés par appareil", "Data received and sent by device"), icon: "usage", w: 6, h: 9, opts: period,
+  make: used(el => { const box = h("div"); fill(el, U.legend(), box); return U.ranking(box, { limit: 12, open: device }); }, true),
+};
+const appsWidget = {
+  name: () => L("Applications", "Apps"), about: () => L("Les services les plus utilisés", "The most used services"), icon: "apps", w: 4, h: 7, opts: period,
+  make: used((el, f, span) => { const box = h("div"), note = h("p.hint"); fill(el, box, note); return { set: d => U.apps(box, note, d, { limit: 10, go: app => go({ app, since: span }) }) }; }),
+};
+const talksWidget = {
+  name: () => L("Types de communication", "Kinds of traffic"), about: () => L("Web, visio, jeu, courrier, objets connectés", "Web, calls, games, mail, smart home"), icon: "filter", w: 4, h: 7, opts: period,
+  make: used((el, f, span) => { const box = h("div"); fill(el, box); return { set: d => U.talks(box, d.types, { limit: 10, go: type => go({ type, since: span }) }) }; }),
+};
+const lands = {
+  name: () => L("Pays, sortant et entrant", "Countries, out and in"), about: () => L("Où vont et d'où viennent les connexions", "Where connections go and come from"), icon: "world", w: 4, h: 7, opts: period,
+  make: used((el, f, span) => { const box = h("div"); fill(el, box); return { set: d => U.countries(box, d.countries, { limit: 10, go: (cc, s) => go({ cc, s, since: span }) }) }; }),
+};
+
+export const WIDGETS = { isp: ispWidget, kpi, table, world: worldWidget, inbound, aps, clients, volume, top, apps: appsWidget, talks: talksWidget, lands, ...PANELS };
 /** Disposition de départ, celle que « Remettre d'origine » rétablit. */
 export const LAYOUT = [
   { id: "kpi", w: 12, h: 5 }, { id: "flow", w: 6, h: 9 }, { id: "isp", w: 6, h: 9 }, { id: "table", w: 12, h: 7 },
-  { id: "world", w: 7, h: 8 }, { id: "clients", w: 5, h: 8 }, { id: "inbound", w: 12, h: 7 }, { id: "pulse", w: 12, h: 4 },
+  { id: "top", w: 7, h: 9 }, { id: "apps", w: 5, h: 9 }, { id: "world", w: 7, h: 9 }, { id: "clients", w: 5, h: 9 }, { id: "inbound", w: 12, h: 7 }, { id: "pulse", w: 12, h: 4 },
   { id: "aps", w: 7, h: 11 }, { id: "volume", w: 5, h: 6 }, { id: "alerts", w: 5, h: 5 }, { id: "dst", w: 3, h: 6 }, { id: "att", w: 3, h: 6 }, { id: "why", w: 3, h: 6 }, { id: "ads", w: 3, h: 6 },
 ];

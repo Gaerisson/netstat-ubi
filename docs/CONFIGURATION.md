@@ -36,11 +36,19 @@ Un second accès apparaît tout seul si la passerelle en a un. Réglages, Intern
 
 Chaque fiche permet de renommer l'appareil, de le **masquer** (il disparaît des tableaux et classements, mais ses connexions restent enregistrées) ou d'indiquer qu'il doit **rester en local** : une alerte part s'il atteint Internet. NetStat Ubi observe seulement ; pour bloquer, créez une règle dans UniFi.
 
+## Consommation
+
+Les volumes viennent des compteurs de la passerelle. Ils sont comptés à partir de l'installation de la version 1.2.0 : l'historique antérieur n'existe pas. Un arrêt de NetStat Ubi de plus de 15 minutes laisse un trou, sans estimation.
+
+Les applications sont reconnues d'après les noms de domaine demandés. Elles sont donc classées en **nombre de connexions et de requêtes**, pas en octets, sauf si la passerelle fournit elle-même le volume par application. Un appareil qui utilise un autre DNS, ou un DNS chiffré, peut ne montrer aucune application.
+
 ## Tableaux de bord
 
 La vue d'ensemble est faite de widgets : indicateurs, carte en direct, Internet en direct, tableau des connexions, carte du monde, connexions entrantes, bornes Wi-Fi, etc. **Personnaliser** permet d'en ajouter, de les retirer, de les déplacer (souris ou flèches du clavier), de les redimensionner par le coin et de régler leur contenu. Rien n'est gardé avant Enregistrer ; Disposition d'origine revient au départ.
 
 La disposition est commune à tous les appareils. Sur un écran étroit, les widgets se rangent les uns sous les autres.
+
+**Modèles** remplace la disposition par un ensemble prêt à l'emploi : vue générale, consommation, sécurité, Wi-Fi, accès Internet. La disposition précédente reste proposée dans la même fenêtre. Écran mural crée une vue à part.
 
 ## Vues par lien
 

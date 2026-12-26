@@ -4,20 +4,23 @@ import { L, pick, alertText, fault } from "./i18n.js";
 import { login, setup } from "./pages/setup.js";
 import overview from "./pages/overview.js";
 import live from "./pages/live.js";
+import usage from "./pages/usage.js";
 import devices from "./pages/devices.js";
 import network from "./pages/network.js";
 import alerts from "./pages/alerts.js";
 import settings from "./pages/settings.js";
 import view from "./pages/view.js";
 
-const app = document.getElementById("app"), PAGES = { overview, live, devices, network, alerts, settings };
-const label = k => ({ overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), devices: L("Appareils", "Devices"), network: L("Réseau", "Network"), alerts: L("Alertes", "Alerts"), settings: L("Réglages", "Settings") })[k];
+const app = document.getElementById("app"), PAGES = { overview, live, usage, devices, network, alerts, settings };
+/** Nom court pour la barre du bas, sur téléphone. */
+const brief = k => ({ overview: L("Accueil", "Home"), usage: L("Conso", "Usage"), settings: L("Réglages", "Setup") })[k] || label(k);
+const label = k => ({ overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), usage: L("Consommation", "Usage"), devices: L("Appareils", "Devices"), network: L("Réseau", "Network"), alerts: L("Alertes", "Alerts"), settings: L("Réglages", "Settings") })[k];
 let leave, gate, shell, seen, known;
 
 function frame() {
   const nav = h("nav.rail", { "aria-label": L("Pages", "Pages") }), link = h("p.link", { role: "status" }), views = h("div.railviews"), main = h("main", { id: "main", tabindex: "-1" }), lost = h("p.lost", { role: "alert", hidden: true }, icon("warn"), L("Liaison perdue avec le serveur, nouvel essai en cours. Les chiffres affichés datent d'avant la coupure.", "Connection to the server lost, retrying. The figures shown date from before that."));
   const badge = h("i.badge", { hidden: true });
-  fill(nav, h("a.brand", { href: "/#/overview" }, h("img", { src: "/icon.svg", alt: "", width: 34, height: 34 }), h("b", "NetStat Ubi")), Object.keys(PAGES).map(k => h("a", { href: "/#/" + k, "data-p": k }, icon(k), h("span", label(k)), k === "alerts" && badge)), views, link);
+  fill(nav, h("a.brand", { href: "/#/overview" }, h("img", { src: "/icon.svg", alt: "", width: 34, height: 34 }), h("b", "NetStat Ubi")), Object.keys(PAGES).map(k => h("a", { href: "/#/" + k, "data-p": k }, icon(k), h("span", { "data-s": brief(k) }, label(k)), k === "alerts" && badge)), views, link);
   fill(app, h("a.skip", { href: "#main", onclick: e => { e.preventDefault(); main.focus(); } }, L("Aller au contenu", "Skip to content")), nav, h("div.body", lost, main));
   const marks = () => fill(views, S.conf.views.slice(0, 6).map(v => h("a", { href: "/v/" + v.id, "aria-current": location.pathname === "/v/" + v.id && "page" }, icon("star"), h("span", v.name))));
   const state = () => { link.className = "link " + S.link; fill(link, h("i"), h("span", S.link === "on" ? L("En direct", "Live") : S.link === "off" ? L("Hors ligne", "Offline") : L("Connexion…", "Connecting…"))); lost.hidden = S.link !== "off"; };

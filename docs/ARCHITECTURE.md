@@ -17,6 +17,8 @@ Home Assistant   <-- facultatif --------- sources.HomeAssistant     |          |
 | `app/store.py` | 15 minutes en mémoire pour le direct, historique SQLite, mesures, alertes |
 | `app/net.py` | Client HTTP : connexion gardée, pas de redirection, certificat contrôlé avant l'envoi d'un secret |
 | `app/unifi.py` | Lecture de `/proxy/network/api/s/<site>/stat/{device,sta,health}` |
+| `app/usage.py` | Volumes par appareil, calculés par différence entre deux relevés des compteurs UniFi |
+| `app/apps.py`, `app/kinds.py` | Application et type de communication d'après le domaine et le port ; type d'appareil |
 | `app/sources.py` | Syslog, AdGuard Home, Home Assistant, pays |
 | `app/alerts.py` | Règles, délais, messages FR/EN, envois |
 | `app/config.py` | Validation et enregistrement des réglages |
@@ -41,7 +43,8 @@ Toutes les adresses demandent une session si un mot de passe est réglé, sauf `
 | Adresse | Contenu |
 |---|---|
 | `GET /api/stream?every=N` | Flux en direct (SSE) |
-| `GET /api/search` | Historique : `q`, `b` (0/1), `s` (in, out, lan, dns, fw), `dev`, `wan`, `hidden=1`, `limit` |
+| `GET /api/search` | Historique : `q`, `b` (0/1), `s` (in, out, lan, dns, fw), `dev`, `wan`, `app`, `type`, `cc`, `pr`, `port`, `since` (secondes), `hidden=1`, `limit` |
+| `GET /api/usage?s=` | Volumes par appareil, applications, types et pays sur la période |
 | `GET /api/export.csv` | Même recherche, 20 000 lignes au plus |
 | `GET /api/series`, `/api/device?ip=`, `/api/alerts` | Courbes, fiche d'un appareil, alertes |
 | `GET` ou `POST /api/settings` | Réglages, secrets masqués |

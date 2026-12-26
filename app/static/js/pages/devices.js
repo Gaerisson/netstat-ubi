@@ -3,6 +3,7 @@ import { S, on } from "../state.js";
 import { L, num, rate, bytes, ago } from "../i18n.js";
 import { device, sig } from "../table.js";
 import { spark } from "../charts.js";
+import { devIcon, typeName } from "../marks.js";
 import { seg } from "../panels.js";
 
 const ipn = ip => (ip || "").split(".").reduce((a, b) => a * 256 + +b, 0);
@@ -14,11 +15,12 @@ export default function (root) {
   const heads = () => fill(hr, cols.map(([k, n]) => h("th.d-" + k, { "aria-sort": k === sort ? dir > 0 ? "ascending" : "descending" : null }, h("button", { onclick: () => { dir = k === sort ? -dir : k === "name" || k === "ip" || k === "link" ? 1 : -1; sort = localStorage.devSort = k; localStorage.devDir = dir; heads(); draw(); } }, n))));
   const make = c => {
     const e = h("tr", { tabindex: 0, onclick: () => device(c.ip || c.id), onkeydown: x => x.key === "Enter" && device(c.ip || c.id) }), td = k => { const t = h("td.d-" + k); e.append(t); return t; };
-    const n = td("name"); e.n = h("span.n1"); e.o = h("span.n2"); e.f = h("span.flags"); n.append(h("span.who", e.n, e.o), e.f);
+    const n = td("name"); e.n = h("span.n1"); e.o = h("span.n2"); e.f = h("span.flags"); e.i = h("span.di"); n.append(e.i, h("span.who", e.n, e.o), e.f);
     e.ip = td("ip"); e.l = td("link"); e.s = td("sig"); const r = td("rate"); e.sp = h("span.sp"); e.r = h("b"); r.append(e.r, e.sp); e.x = td("rx"); e.u = td("up");
     return e;
   };
   const up = (e, c) => {
+    if (e._ty !== c.type + c.on) { e._ty = c.type + c.on; fill(e.i, devIcon(c)); }
     text(e.n, c.name || c.ip || c.id); text(e.o, c.oui || ""); text(e.ip, c.ip || "–"); e.classList.toggle("off", c.on === false);
     const f = `${c.hidden}${c.lan}${c.guest}${c.blocked}`; if (e._f !== f) { e._f = f; fill(e.f, c.lan && h("span.tag", icon("lock"), L("local", "local")), c.hidden && h("span.tag", icon("hide"), L("masqué", "hidden")), c.guest && h("span.tag", L("invité", "guest")), c.blocked && h("span.tag.bad", icon("stop"), L("bloqué", "blocked"))); }
     const l = c.wired ? `${c.sw || L("câble", "wired")}|${c.port ? "port " + c.port : ""}${c.link ? ", " + num(c.link) + " Mbit/s" : ""}` : `${c.ssid || "Wi-Fi"}|${[c.ap, c.band && c.band + " GHz", c.ch && L("canal ", "ch. ") + c.ch].filter(Boolean).join(", ")}`; if (e._l !== l) { e._l = l; const [a, b] = l.split("|"); fill(e.l, icon(c.wired ? "cable" : "wifi"), h("span.who", h("span.n1", a), h("span.n2", b))); }

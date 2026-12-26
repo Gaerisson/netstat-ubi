@@ -1,6 +1,6 @@
 /* Couleurs de séries vérifiées par thème : contraste sur la surface et écart pour les daltonismes courants.
    ok = autorisé, no = bloqué, dns = requête DNS, w1 et w2 = accès Internet 1 et 2. */
-:root{--r:14px;--r2:9px;color-scheme:dark}
+:root{--r:14px;--r2:9px;color-scheme:dark;--in:#d97b2b;--out:#3f8fe0;--lan:#1fa37a}
 [data-theme=abysse]{--bg:#071822;--deep:#05121a;--sf:#0c2130;--sf2:#133044;--ln:#1c4058;--ink:#e6f3f8;--ink2:#a3bfcc;--ink3:#7d9dac;--ac:#4cc3e6;--on:#04202c;
  --ok:#25b586;--no:#de5648;--dns:#8b7cf0;--w1:#2f95d8;--w2:#c98a1b;--warn:#e3a92f;
  --sky:radial-gradient(90% 60% at 62% -8%,#12465f 0,#0b2a3b 38%,transparent 72%),linear-gradient(#071822,#05121a)}
@@ -13,9 +13,9 @@
 [data-theme=braise]{--bg:#1e1310;--deep:#170d0b;--sf:#2a1c18;--sf2:#3b2822;--ln:#553a31;--ink:#fbeee6;--ink2:#d6bbad;--ink3:#b09384;--ac:#ffb35c;--on:#311a05;
  --ok:#5fb07a;--no:#d8452c;--dns:#5b8fd6;--w1:#d9822b;--w2:#1f9fb5;--warn:#f0c04a;--r:10px;--r2:7px;
  --sky:radial-gradient(80% 42% at 50% 106%,#7a2c14 0,transparent 76%),radial-gradient(60% 40% at 90% -10%,#4c2417 0,transparent 74%),#1e1310}
-[data-theme=givre]{color-scheme:light;--bg:#e8f0f7;--deep:#dbe7f1;--sf:#ffffff;--sf2:#edf3f9;--ln:#c9d8e6;--ink:#10283c;--ink2:#415c72;--ink3:#5c7489;--ac:#0b69a8;--on:#ffffff;
+[data-theme=givre]{color-scheme:light;--in:#c2600a;--out:#1f6fc4;--lan:#0f8a68;--bg:#e8f0f7;--deep:#dbe7f1;--sf:#ffffff;--sf2:#edf3f9;--ln:#c9d8e6;--ink:#10283c;--ink2:#415c72;--ink3:#5c7489;--ac:#0b69a8;--on:#ffffff;
  --ok:#12875f;--no:#cf3f34;--dns:#6a55d0;--w1:#1f74c4;--w2:#b5700a;--warn:#a86a00;--r:16px;--r2:10px;
  --sky:radial-gradient(70% 50% at 80% -10%,#ffffff 0,transparent 75%),linear-gradient(165deg,#d3e4f3,#e8f0f7 45%)}
-[data-theme=prairie]{color-scheme:light;--bg:#e6efd9;--deep:#d9e6c7;--sf:#fbfdf4;--sf2:#eef4e0;--ln:#c6d6ae;--ink:#1f2f17;--ink2:#495d3b;--ink3:#61744f;--ac:#2f6f2a;--on:#ffffff;
+[data-theme=prairie]{color-scheme:light;--in:#c2600a;--out:#1f6fc4;--lan:#0f8a68;--bg:#e6efd9;--deep:#d9e6c7;--sf:#fbfdf4;--sf2:#eef4e0;--ln:#c6d6ae;--ink:#1f2f17;--ink2:#495d3b;--ink3:#61744f;--ac:#2f6f2a;--on:#ffffff;
  --ok:#12855a;--no:#c23a2b;--dns:#5a63c4;--w1:#0a86a8;--w2:#b06a10;--warn:#9a6600;--r:22px;--r2:13px;
  --sky:radial-gradient(60% 40% at 12% -6%,#f6f3c4 0,transparent 76%),radial-gradient(60% 44% at 90% 104%,#bcd79c 0,transparent 76%),#e6efd9}

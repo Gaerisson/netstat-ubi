@@ -11,7 +11,7 @@ export function colors() {
   const root = document.documentElement, k = root.dataset.theme + "";
   if (k !== palKey || !pal) {
     const g = getComputedStyle(root);
-    pal = Object.fromEntries(["ok", "no", "dns", "w1", "w2", "ink", "ink2", "ink3", "sf", "sf2", "ln", "warn", "ac", "deep"].map(n => [n, g.getPropertyValue("--" + n).trim()]));
+    pal = Object.fromEntries(["ok", "no", "dns", "w1", "w2", "ink", "ink2", "ink3", "sf", "sf2", "ln", "warn", "ac", "deep", "in", "out", "lan"].map(n => [n, g.getPropertyValue("--" + n).trim()]));
     palKey = k;
   }
   return pal;

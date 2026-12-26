@@ -58,7 +58,7 @@ export function board(root, { items, def = [], f = null, on, save, enter = true 
         ev.preventDefault(); glide(grid, () => { it.w = clamp(it.w + d[0], 2, 12); it.h = clamp(it.h + d[1], 2, 12); size(c); }); told(c);
       } });
       fill(e, h("h2", move, h("span", t), h("span.ed", h("button", { type: "button", "aria-label": L(`Réglages de ${t}`, `Settings for ${t}`), title: L("Réglages", "Settings"), onclick: () => tune(c) }, icon("settings")), h("button", { type: "button", "aria-label": L(`Retirer ${t}`, `Remove ${t}`), title: L("Retirer", "Remove"), onclick: () => drop(c) }, icon("close")))), body, hold);
-      const x = p.make(body, f, it.o), a = x.on && on(x.on, x.draw);
+      const x = p.make(body, f, it.o), a = x.on ? on(x.on, x.draw) : null;
       x.draw?.();
       c.off = () => { a?.(); x.stop?.(); c.off = null; };
     };

@@ -10,9 +10,10 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 
 | Page | Contenu |
 |---|---|
-| Vue d'ensemble | Tableau de bord à composer soi-même : indicateurs, carte animée du trafic, accès Internet en direct, connexions, carte du monde, connexions entrantes, bornes Wi-Fi, etc. |
-| Direct | Tableau des connexions et des requêtes DNS, filtres prêts à l'emploi, recherche dans l'historique, export CSV |
-| Appareils | Chaque appareil avec sa fiche : destinations, blocages, signal Wi-Fi, débit ; renommer, masquer, surveiller |
+| Vue d'ensemble | Tableau de bord à composer soi-même : indicateurs, carte animée du trafic, accès Internet en direct, connexions, carte du monde, connexions entrantes, gros consommateurs, applications, bornes Wi-Fi, etc. Six modèles prêts à l'emploi |
+| Direct | Tableau des connexions et des requêtes DNS, panneau de filtres (période, appareil, application, pays, port, etc.), recherche dans l'historique, export CSV |
+| Consommation | Volume reçu et envoyé par appareil sur 1 h, 24 h ou 7 jours, applications, types de communication, pays |
+| Appareils | Chaque appareil avec son icône et sa fiche : volumes, applications, destinations, pays, blocages, signal Wi-Fi, débit ; renommer, masquer, surveiller |
 | Réseau | Accès ISP 1 et ISP 2, débit et latence sur 7 jours, bornes, switchs |
 | Alertes | Coupure Internet, latence, nouvel appareil, rafale de blocages, etc. |
 | Réglages | Tout se règle dans la page, sans fichier à modifier |
@@ -22,6 +23,8 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 - Pays des adresses et carte du monde, à partir d'un fichier local facultatif.
 - Alertes dans la page, et vers ntfy, Discord ou l'adresse de votre choix.
 - Python seul, sans aucune bibliothèque à installer. Aucune donnée ne sort de chez vous, sauf les alertes que vous configurez.
+
+![Consommation](docs/images/usage.jpg)
 
 ![Direct](docs/images/live.jpg)
 

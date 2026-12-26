@@ -40,7 +40,7 @@ export function sync(box, items, key, make, update) {
   for (const e of old.values()) e.remove();
 }
 
-const P = {
+export const P = {
   move: "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3", globe: "M12 3a9 9 0 1 0 .01 0M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18", speed: "M4 18a9 9 0 1 1 16 0M12 14l4-5M12 14h.01",
   overview: "M3 12h4l3-8 4 16 3-8h4", live: "M4 6h16M4 12h10M4 18h13", devices: "M3 5h13v9H3zM7 18h5M18 9h3v10h-5v-3", network: "M4 14h16v6H4zM8 17h.01M12 17h.01M12 14V9M7 7a7 7 0 0 1 10 0M9.5 9.5a3.5 3.5 0 0 1 5 0",
   alerts: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4", settings: "M4 7h9M17 7h3M4 17h3M11 17h9M13 4v6M7 14v6", check: "M4 12.5l5 5L20 6.5", stop: "M5.5 5.5l13 13M12 3a9 9 0 1 0 .01 0", dns: "M10.5 4a6.5 6.5 0 1 0 .01 0M15.5 15.5L21 21",

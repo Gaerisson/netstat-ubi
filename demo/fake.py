@@ -1,6 +1,7 @@
 """Réseau entièrement inventé : une passerelle UniFi à deux accès Internet, un AdGuard Home et un journal de pare-feu.
 
-Aucune adresse ici n'existe sur Internet : elles viennent des plages réservées à la documentation (RFC 5737)."""
+Aucune adresse ici n'existe sur Internet : elles viennent des plages réservées à la documentation (RFC 5737).
+Quelques noms de domaine connus servent à montrer la reconnaissance des applications ; rien ne leur est demandé."""
 import json, math, random, socket, threading, time
 from collections import deque
 from datetime import datetime, timezone
@@ -20,10 +21,11 @@ DEVICES = [
     ("Aspirateur", "Roborock", "Objets", 0, 0, 1), ("Enceinte cuisine", "Sonos", "Maison", 0, 1, 2), ("Invité 1", "Google", "Invités", 0, 2, 2),
     ("Portable travail", "Dell", "Maison", 0, 15, 6), ("Montre", "Garmin", "Maison", 0, 0, 1)]
 LOCAL = {f"192.0.2.{10 + i}" for i, d in enumerate(DEVICES) if d[1] in ("Brother", "Tuya", "Signify")}     # réservés au réseau local
-SITES = ["video.example", "cdn.video.example", "mail.example", "photos.example", "musique.example", "api.meteo.example", "jeux.example", "maj.systeme.example",
-         "forum.example", "docs.example", "boutique.example", "carte.example", "actus.example", "sauvegarde.example", "chat.example", "visio.example"]
+SITES = ["www.youtube.com", "r3.googlevideo.com", "www.netflix.com", "api.spotify.com", "gateway.discord.gg", "web.whatsapp.com", "zoom.us", "www.instagram.com", "www.reddit.com",
+         "cdn.steamstatic.com", "www.playstation.com", "mail.google.com", "outlook.office365.com", "github.com", "www.twitch.tv", "teams.microsoft.com", "www.tiktok.com",
+         "api.meteo.example", "forum.example", "docs.example", "boutique.example", "actus.example", "sauvegarde.example"]
 ADS = ["pub.regie.example", "suivi.mesure.example", "telemetrie.objets.example", "ads.reseau.example", "pixel.social.example"]
-ADDR = {s: f"203.0.113.{20 + i}" for i, s in enumerate(SITES)}
+ADDR = {s: f"203.0.113.{10 + 8 * i}" for i, s in enumerate(SITES)}
 SCAN = [f"198.51.100.{i}" for i in range(3, 240, 7)]
 # découpage inventé, au format de la base de pays DB-IP
 GEO = "\n".join(f"{net}.{i * 32},{net}.{i * 32 + 31},{cc}" for net, l in
@@ -54,18 +56,19 @@ class Net:
             c = {"mac": MAC(1, i), "ip": f"192.0.2.{10 + i}", "name": name, "oui": oui, "network": net, "is_wired": bool(wired), "is_guest": net == "Invités",
                  "uptime": int(t - self.t0) + 86400 * (1 + i % 9), "satisfaction": 99 - i % 7, "use_fixedip": i % 3 == 0}
             if wired:
-                c |= {"wired-tx_bytes-r": down, "wired-rx_bytes-r": down * (4 if "Portier" in name else .09), "wired-tx_bytes": 9e9 * (i + 1), "wired-rx_bytes": 8e8 * (i + 1),
+                c |= {"wired-tx_bytes-r": down, "wired-rx_bytes-r": down * (4 if "Portier" in name else .09),
                       "last_uplink_name": "Switch baie" if i % 2 else "Switch bureau", "sw_port": 2 + i % 12, "wired_rate_mbps": 2500 if i == 0 else 1000}
             else:
                 far = i % 4 * 9
-                c |= {"tx_bytes-r": down, "rx_bytes-r": down * .1, "tx_bytes": 2e9 * (i + 1), "rx_bytes": 2e8 * (i + 1), "essid": {"Objets": "Atelier-IoT", "Invités": "Atelier-Invités"}.get(net, "Atelier"),
+                c |= {"tx_bytes-r": down, "rx_bytes-r": down * .1, "essid": {"Objets": "Atelier-IoT", "Invités": "Atelier-Invités"}.get(net, "Atelier"),
                       "ap_mac": AP1 if i % 2 else AP2, "radio": "ng" if net == "Objets" else "6e" if i == 2 else "na", "channel": 6 if net == "Objets" else 37 if i == 2 else 44,
                       "signal": int(-46 - far - 3 * wave(i, t, 9)), "tx_rate": 1200000 - far * 30000, "wifi_tx_retries_percentage": 1 + far / 5}
-            yield c
+            n = self.count(MAC(1, i), t, down, down * (4 if "Portier" in name else .09), 9e11 / (1 + i), 8e10 / (1 + i))
+            yield c | {("wired-" if wired else "") + k: v for k, v in (("tx_bytes", n["rx_bytes"]), ("rx_bytes", n["tx_bytes"]))}
 
-    def count(self, i, t, down, up):
+    def count(self, i, t, down, up, a0=0, b0=0):
         """Compteurs d'octets qui montent au rythme du débit affiché, comme ceux d'une vraie passerelle."""
-        a = self.acc.setdefault(i, [t, 4.1e12 / (1 + 4 * i), 6e11 / (1 + 4 * i)])
+        a = self.acc.setdefault(i, [t, a0 or 4.1e12 / (1 + 4 * i), b0 or 6e11 / (1 + 4 * i)])
         dt, a[0] = max(0, t - a[0]), t
         a[1] += down * dt * (.7 + .6 * R.random())
         a[2] += up * dt * (.7 + .6 * R.random())

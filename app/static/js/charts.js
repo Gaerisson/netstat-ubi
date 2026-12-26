@@ -1,6 +1,7 @@
 // Graphiques en SVG, sans bibliothèque. Les couleurs viennent du thème, donc un changement de thème n'oblige pas à redessiner.
 import { h, s, fill, sync, text } from "./dom.js";
 import { L, num, hm, date, time, country } from "./i18n.js";
+import { flag } from "./flags.js";
 import { now } from "./state.js";
 
 let tipBox;
@@ -79,10 +80,11 @@ export function pulse(box, get, H0 = 170) {
 
 /** Courbes sur un axe unique. Une série « neg » est dessinée sous la ligne de base (envoi, sous la réception). */
 export function lines(box, H0 = 190) {
-  let H = H0, W = 0, series = [], fmt = num, cfg = {};
+  let H = H0, W = 0, series = null, fmt = num, cfg = {};
   const draw = w => {
     W = w || W;
     if (!W) return;
+    if (!series) return fill(box, h("p.empty", L("Lecture des mesures…", "Reading measurements…")));
     H = tall(box, H0);
     const all = series.flatMap(x => x.points), up = Math.max(0, ...series.filter(x => !x.neg).flatMap(x => x.points.map(p => p[1] || 0))), dn = Math.max(0, ...series.filter(x => x.neg).flatMap(x => x.points.map(p => p[1] || 0)));
     if (all.length < 2) return fill(box, h("p.empty", L("Pas encore assez de mesures. La courbe se remplit minute après minute.", "Not enough readings yet. The chart fills in minute by minute.")));
@@ -148,10 +150,10 @@ export function spark(e, values, color = "var(--w1)") {
 }
 
 /** Classement : longueur = total, part bloquée en bout de barre. rows : [clé, autorisé, bloqué] */
-export function bars(box, rows, { label = k => k, sub, cc, onpick, empty, only, title } = {}) {
+export function bars(box, rows, { label = k => k, sub, cc, icon: mark, fmt, onpick, empty, only, title } = {}) {
   if (!rows?.length) return fill(box, h("p.empty", empty || L("Rien sur les 15 dernières minutes.", "Nothing in the last 15 minutes.")));
   let ol = box.firstElementChild;
-  if (!ol?.classList.contains("bars")) fill(box, ol = h("ol.bars"));
+  if (!ol?.classList.contains("bars")) fill(box, ol = h("ol.bars" + (fmt ? ".wide" : "")));
   const max = Math.max(...rows.map(r => r[1] + r[2]));
   sync(ol, rows, r => r[0], r => {
     const name = h("span.bn"), val = h("b.bv"), no = h("span.bx"), a = h("i.a"), b = h("i.b"), e = h("li", h(onpick ? "button.bar" : "div.bar", { type: onpick && "button", onclick: onpick && (() => onpick(r[0])) }, name, val, h("span.bt", a, b), no));
@@ -160,9 +162,9 @@ export function bars(box, rows, { label = k => k, sub, cc, onpick, empty, only, 
   }, (e, r) => {
     const t = [label(r[0]), sub?.(r[0])].filter(Boolean).join(" ");
     const c = cc?.(r[0]) || "", v = c + t;
-    if (e._n !== v) { e._n = v; fill(e.name, c && h("abbr.cc", { title: country(c) }, c), c && " ", t); }
+    if (e._n !== v) { e._n = v; fill(e.name, mark?.(r[0]), c && flag(c), t); }
     e.name.title = [title ? title(r[0]) : t, c && country(c)].filter(Boolean).join(", ");
-    text(e.val, num(r[1] + r[2])); text(e.no, !only && r[2] ? L(`${num(r[2])} bloqué${r[2] > 1 ? "s" : ""}`, `${num(r[2])} blocked`) : ""); e.classList.toggle("only", !!only);
+    text(e.val, fmt ? fmt(r[1] + r[2]) : num(r[1] + r[2])); text(e.no, !only && r[2] ? L(`${num(r[2])} bloqué${r[2] > 1 ? "s" : ""}`, `${num(r[2])} blocked`) : ""); e.classList.toggle("only", !!only);
     e.a.style.width = r[1] / max * 100 + "%"; e.b.style.width = r[2] / max * 100 + "%";
   });
 }

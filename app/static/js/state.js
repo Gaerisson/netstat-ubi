@@ -94,6 +94,12 @@ export function match(r, f) {
   if (f.wan && wanOf(r) !== f.wan) return false;
   if (f.dev && r.src !== f.dev && r.dst !== f.dev) return false;
   if (!f.hidden && (client(r.src)?.hidden || client(r.dst)?.hidden)) return false;
+  if (f.app && r.a !== f.app) return false;
+  if (f.type && r.y !== f.type) return false;
+  if (f.cc && String(r.cc || "").toUpperCase() !== String(f.cc).toUpperCase()) return false;
+  if (f.pr && String(r.pr || "").toUpperCase() !== String(f.pr).toUpperCase()) return false;
+  if (f.port && +r.p !== +f.port) return false;
+  if (f.since && r.t < now() - f.since * 1000) return false;
   if (f.q) {
     const m = /^(?:pays|country):([a-z]{2})$/i.exec(f.q.trim());
     if (m) return (r.cc || "").toUpperCase() === m[1].toUpperCase();

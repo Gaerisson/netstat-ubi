@@ -2,6 +2,7 @@
 
 Tout tourne sur cette machine avec un réseau inventé (voir fake.py). Rien n'est envoyé ailleurs."""
 import json, os, random, sys, tempfile, threading, time
+from app.store import VOL
 from . import fake
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -28,6 +29,10 @@ def history(app, net, hours=24):
         t, w = now - i * 3600, fake.wave(2, now - i * 3600)
         for k, b, n in (("fw", 0, 420), ("fw", 1, 160), ("dns", 0, 340), ("dns", 1, 70)):
             app.store.hour[(int(t // 3600), k, b)] = int(n * w * R.uniform(.6, 1.4)) + 3
+    for m in range(int(now - 7 * 86400) // VOL, int(now) // VOL):       # volumes des 7 derniers jours
+        for i, d in enumerate(fake.DEVICES):
+            n = d[4] * fake.wave(i, m * VOL, 3) * 125000 * VOL * R.uniform(.05, .5)
+            app.store._vol((m, fake.MAC(1, i)), int(n), int(n * (4 if "Portier" in d[0] else .09)))
     app.store.flush(True)
     past = [("new_dev", "info", 61, 0, {"name": "Aspirateur", "ip": "192.0.2.25"}), ("wan_lat", "warn", 30, 7, {"name": "ISP 2", "value": 142}), ("wan_down", "bad", 9, 4, {"name": "ISP 1"}),
             ("wan_switch", "warn", 8.98, 0, {"name": "ISP 2"}), ("burst", "warn", 3, 2, {"value": 812})]

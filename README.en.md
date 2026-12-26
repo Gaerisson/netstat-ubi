@@ -10,9 +10,10 @@ NetStat Ubi queries your UniFi gateway **directly** and receives its firewall lo
 
 | Page | Content |
 |---|---|
-| Overview | Animated traffic map, one or two Internet links, gateway, busiest devices, countries, rules, open ports |
-| Live | Table of connections and DNS queries, ready-made filters, history search, CSV export |
-| Devices | Every device with its own sheet: destinations, blocks, Wi-Fi signal, throughput; rename, hide, watch |
+| Overview | A dashboard you compose: key figures, animated traffic map, live Internet links, connections, world map, top consumers, apps, access points and more. Six ready-made templates |
+| Live | Table of connections and DNS queries, filter panel (period, device, app, country, port and more), history search, CSV export |
+| Usage | Volume received and sent per device over 1 h, 24 h or 7 days, apps, kinds of traffic, countries |
+| Devices | Every device with its icon and its own sheet: volumes, apps, destinations, countries, blocks, Wi-Fi signal, throughput; rename, hide, watch |
 | Network | ISP 1 and ISP 2, 7 days of throughput and latency, access points, switches |
 | Alerts | Internet down, latency, new device, burst of blocks and more |
 | Settings | Everything is set in the page, no file to edit |

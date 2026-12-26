@@ -1,5 +1,5 @@
 // Mappemonde des connexions : continents en points, arcs entre la maison et les pays, une comète par connexion réelle.
-import { h, fill, text } from "./dom.js";
+import { h, fill, icon } from "./dom.js";
 import { L, num, country } from "./i18n.js";
 import { S } from "./state.js";
 import { canvas, colors, calm } from "./canvas.js";
@@ -24,30 +24,49 @@ const inside = (p, lon, lat) => { let r = false; for (let i = 0, j = p.length - 
 const T = 80, B = -56, miller = d => 1.25 * Math.log(Math.tan(Math.PI / 4 + .4 * d * Math.PI / 180)), yT = miller(T), yB = miller(B);
 const lonAt = u => u * 360 - 170, latAt = v => (Math.atan(Math.exp((yT - v * (yT - yB)) / 1.25)) - Math.PI / 4) / .4 * 180 / Math.PI;
 
+const ZOOM = 10, SHOWN = 40;
 export function world(box, { home = homeCountry(), onpick } = {}) {
   const HOME = AT[home] || AT.FR, land = document.createElement("canvas"), note = h("p.wnote", { hidden: true }), shots = [];
-  let M = { x: 0, y: 0, w: 1, h: 1 }, rows = [], theme = "", hot = null, marks = [];
+  // B : la carte entière ; M : la carte telle qu'affichée ; D : celle pour laquelle les continents ont été dessinés
+  let B = { x: 0, y: 0, w: 1, h: 1 }, M = B, D = B, z = 1, rows = [], way = "", want = null, theme = "", hot = null, marks = [], late = 0, held = null, last = [1, 1];
   const pos = ([lon, lat]) => [M.x + ((lon + 170 + 360) % 360) / 360 * M.w, M.y + (yT - miller(lat)) / (yT - yB) * M.h];
   const dots = () => {
-    const [W, H] = cv.size, d = Math.min(2, devicePixelRatio || 1), C = colors(), step = Math.max(4.2, Math.min(7.5, M.w / 150)), r = step * .3;
-    land.width = W * d; land.height = H * d;
+    const [W, H] = cv.size, d = Math.min(2, devicePixelRatio || 1), C = colors(), step = Math.max(4.2, Math.min(7.5, M.w / 150)), r = step * .3, dy = step * .87;
+    land.width = W * d; land.height = H * d; D = M;
     const x = land.getContext("2d"); x.scale(d, d); x.fillStyle = C.ink3; x.globalAlpha = .5; x.beginPath();
-    for (let j = 0, py = M.y + step / 2; py < M.y + M.h; py += step * .87, j++) for (let px = M.x + (j % 2 ? step : step / 2); px < M.x + M.w; px += step) {
-      const lon = lonAt((px - M.x) / M.w), lat = latAt((py - M.y) / M.h), l = lon > 180 ? lon - 360 : lon;
-      if (LAND.some(p => inside(p, l, lat)) && !inside(SEA, l, lat)) { x.moveTo(px + r, py); x.arc(px, py, r, 0, 7); }
+    // seule la partie visible est dessinée, quel que soit le grossissement
+    for (let j = Math.max(0, Math.floor((-M.y - step / 2) / dy)); ; j++) {
+      const py = M.y + step / 2 + j * dy; if (py > Math.min(H, M.y + M.h)) break;
+      const x0 = M.x + (j % 2 ? step : step / 2);
+      for (let px = x0 + Math.max(0, Math.floor(-x0 / step)) * step; px < Math.min(W, M.x + M.w); px += step) {
+        const lon = lonAt((px - M.x) / M.w), lat = latAt((py - M.y) / M.h), l = lon > 180 ? lon - 360 : lon;
+        if (LAND.some(p => inside(p, l, lat)) && !inside(SEA, l, lat)) { x.moveTo(px + r, py); x.arc(px, py, r, 0, 7); }
+      }
     }
     x.fill(); theme = document.documentElement.dataset.theme;
   };
-  const arc = (a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1; return [(a[0] + b[0]) / 2, Math.max(4, (a[1] + b[1]) / 2 - n * .28 - 8)]; };
+  // sortant : l'arc passe au-dessus ; entrant : il passe au-dessous. Les deux sens ne se recouvrent jamais.
+  const arc = (a, b, inb) => { const n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, y = (a[1] + b[1]) / 2; return [(a[0] + b[0]) / 2, inb ? y + n * .2 + 6 : z > 1 ? y - n * .28 - 8 : Math.max(4, y - n * .28 - 8)]; };
   const at = (a, m, b, t) => [(1 - t) ** 2 * a[0] + 2 * (1 - t) * t * m[0] + t * t * b[0], (1 - t) ** 2 * a[1] + 2 * (1 - t) * t * m[1] + t * t * b[1]];
+  const head = (x, a, m, b, inb, size) => {
+    const p = at(a, m, b, .56), q = at(a, m, b, .53);
+    x.save(); x.translate(...p); x.rotate(Math.atan2(p[1] - q[1], p[0] - q[0])); x.beginPath();
+    if (inb) { x.moveTo(-size, -size); x.lineTo(size * .5, 0); x.lineTo(-size, size); x.lineWidth = 2; x.stroke(); }
+    else { x.moveTo(-size, -size); x.lineTo(size, 0); x.lineTo(-size, size); x.closePath(); x.fill(); }
+    x.restore();
+  };
   const cv = canvas(box, (x, W, H, t, dt) => {
-    const C = colors(), H0 = pos(HOME);
+    const C = colors(), H0 = pos(HOME), s0 = M.w / D.w;
     if (theme !== document.documentElement.dataset.theme) dots();
-    x.drawImage(land, 0, 0, W, H);
+    x.drawImage(land, M.x - D.x * s0, M.y - D.y * s0, W * s0, H * s0);
     for (const m of marks) {
       const [px, py] = m.p, bad = m.b > m.a;
-      x.strokeStyle = bad ? C.no : C.ok; x.globalAlpha = hot === m ? .95 : .3; x.lineWidth = hot === m ? 2 : 1 + m.k;
-      x.beginPath(); x.moveTo(...H0); x.quadraticCurveTo(...m.m, px, py); x.stroke();
+      for (const w of m.ways) {
+        const c = arc(H0, m.p, w.inb), on = hot === m;
+        x.strokeStyle = x.fillStyle = w.inb ? C.in : C.out; x.globalAlpha = on ? 1 : .42; x.lineWidth = on ? 2.4 : 1 + 1.4 * w.k;
+        x.beginPath(); x.moveTo(...H0); x.quadraticCurveTo(...c, px, py); x.stroke();
+        if (Math.hypot(px - H0[0], py - H0[1]) > 34) { x.globalAlpha = on ? 1 : .85; head(x, ...(w.inb ? [m.p, c, H0] : [H0, c, m.p]), w.inb, on ? 5 : 3.6); }
+      }
       // le disque est partagé : part autorisée et part bloquée
       const r = 3 + 6 * m.k, q = m.b / (m.a + m.b || 1) * Math.PI * 2;
       x.globalAlpha = .22; x.fillStyle = bad ? C.no : C.ok; x.beginPath(); x.arc(px, py, r + 4 + (calm.matches ? 0 : 2 * Math.sin(t / 600 + px)), 0, 7); x.fill();
@@ -57,46 +76,92 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
     }
     x.font = "600 11px system-ui, sans-serif"; x.textAlign = "center"; x.lineJoin = "round";
     const used = [];
-    for (const m of marks.slice(0, W < 500 ? 5 : 12)) { const y = m.p[1] - 13 - 5 * m.k; if (used.some(u => Math.abs(u[0] - m.p[0]) < 24 && Math.abs(u[1] - y) < 13)) continue; used.push([m.p[0], y]); x.lineWidth = 3; x.strokeStyle = C.sf; x.strokeText(m.cc, m.p[0], y); x.fillStyle = C.ink; x.fillText(m.cc, m.p[0], y); }
+    for (const m of marks.slice(0, z > 1 ? SHOWN : W < 500 ? 5 : 12)) {
+      const y = m.p[1] - 13 - 5 * m.k, n = z >= 2.5 ? country(m.cc) : m.cc, half = z >= 2.5 ? n.length * 3.4 : 12;
+      if (used.some(u => Math.abs(u[0] - m.p[0]) < half + u[2] && Math.abs(u[1] - y) < 13)) continue;
+      used.push([m.p[0], y, half]); x.lineWidth = 3; x.strokeStyle = C.sf; x.strokeText(n, m.p[0], y); x.fillStyle = C.ink; x.fillText(n, m.p[0], y);
+    }
     x.textAlign = "start";
     for (let i = shots.length - 1; i >= 0; i--) {
       const o = shots[i]; o.t += dt / o.d;
       if (o.t >= 1.25) { shots.splice(i, 1); continue; }
       if (o.t < 0) continue;
-      const far = pos(AT[o.cc]), a = o.inb ? far : H0, b = o.inb ? H0 : far, m = arc(a, b);
-      x.fillStyle = x.strokeStyle = o.b ? C.no : C.ok;
-      if (o.t < 1) for (let n = 0; n < 12; n++) { const u = o.t - n * .014; if (u < 0) break; const p = at(a, m, b, u); x.globalAlpha = 1 - n / 12; x.beginPath(); x.arc(p[0], p[1], 2.6 - n * .15, 0, 7); x.fill(); }
-      else { x.globalAlpha = 1 - (o.t - 1) * 4; x.lineWidth = 2; x.beginPath(); x.arc(b[0], b[1], (o.t - 1) * 70, 0, 7); x.stroke(); }
+      const far = pos(AT[o.cc]), a = o.inb ? far : H0, b = o.inb ? H0 : far, m = arc(a, b, o.inb);
+      x.fillStyle = o.inb ? C.in : C.out;
+      if (o.t < 1) for (let n = 0; n < 12; n++) { const u = o.t - n * .014; if (u < 0) break; const p = at(a, m, b, u); x.globalAlpha = 1 - n / 12; x.beginPath(); x.arc(p[0], p[1], 2.8 - n * .16, 0, 7); x.fill(); }
+      else {
+        // à l'arrivée : un anneau vert si la connexion passe, une croix rouge si elle est bloquée
+        x.globalAlpha = 1 - (o.t - 1) * 4; x.lineWidth = 2.4; x.strokeStyle = o.b ? C.no : C.ok; x.beginPath();
+        if (o.b) { const r = 7; x.moveTo(b[0] - r, b[1] - r); x.lineTo(b[0] + r, b[1] + r); x.moveTo(b[0] + r, b[1] - r); x.lineTo(b[0] - r, b[1] + r); } else x.arc(b[0], b[1], (o.t - 1) * 70, 0, 7);
+        x.stroke();
+      }
       x.globalAlpha = 1;
     }
     const s = calm.matches ? .4 : (t / 1800) % 1;
     x.strokeStyle = C.ac; x.lineWidth = 2; x.globalAlpha = 1 - s; x.beginPath(); x.arc(...H0, 6 + s * 16, 0, 7); x.stroke(); x.globalAlpha = 1;
     x.fillStyle = C.ink; x.beginPath(); x.arc(...H0, 5, 0, 7); x.fill(); x.fillStyle = C.ac; x.beginPath(); x.arc(...H0, 3, 0, 7); x.fill();
   }, { label: L("Carte du monde des connexions des 15 dernières minutes", "World map of the connections of the last 15 minutes"), resize(W, H) {
-    const k = 2 * Math.PI / (yT - yB), w = Math.min(W, H * k); M = { w, h: w / k, x: (W - w) / 2, y: (H - w / k) / 2 }; dots(); place();
+    const k = 2 * Math.PI / (yT - yB), w = Math.min(W, H * k); // le grossissement et le point au centre survivent à un changement de taille
+    const cx = (last[0] / 2 - M.x) / M.w, cy = (last[1] / 2 - M.y) / M.h; last = [W, H];
+    B = M = { w, h: w / k, x: (W - w) / 2, y: (H - w / k) / 2 };
+    if (z > 1) M = put(W / 2 - cx * w * z, H / 2 - cy * w / k * z, W, H);
+    shown(); dots(); place();
   } });
   const place = () => {
-    const max = Math.max(1, ...rows.map(r => r[1] + r[2] + r[3] + r[4]));
-    marks = rows.filter(r => AT[r[0]] && r[0] !== home).map(r => { const a = r[1] + r[3], b = r[2] + r[4], p = pos(AT[r[0]]); return { cc: r[0], a, b, r, p, m: arc(pos(HOME), p), k: Math.sqrt((a + b) / max) }; }).sort((u, v) => v.a + v.b - u.a - u.b).slice(0, 40);
+    const sum = r => (way !== "out" ? r[1] + r[2] : 0) + (way !== "in" ? r[3] + r[4] : 0), max = Math.max(1, ...rows.map(sum));
+    marks = rows.filter(r => AT[r[0]] && r[0] !== home && sum(r)).map(r => {
+      const [cc, ia, ib, oa, ob] = r, i = way !== "out", o = way !== "in", k = n => Math.sqrt(n / max);
+      return { cc, r, a: (i && ia) + (o && oa), b: (i && ib) + (o && ob), p: pos(AT[cc]), k: k(sum(r)), ways: [o && oa + ob && { inb: false, k: k(oa + ob) }, i && ia + ib && { inb: true, k: k(ia + ib) }].filter(Boolean) };
+    }).sort((u, v) => v.a + v.b - u.a - u.b).slice(0, SHOWN);
     hot = hot && marks.find(m => m.cc === hot.cc) || null;
   };
-  box.append(note);
+
+  // ── Grossissement et déplacement
+  const zin = h("button", { type: "button", onclick: () => zoom(1.6) }, icon("plus", L("Agrandir la carte", "Zoom in"))), zout = h("button", { type: "button", onclick: () => zoom(1 / 1.6) }, icon("minus", L("Réduire la carte", "Zoom out"))),
+    zero = h("button", { type: "button", onclick: () => zoom(0) }, icon("home", L("Revoir le monde entier", "Show the whole world")));
+  function shown() { box.classList.toggle("zoomed", z > 1); zout.disabled = zero.disabled = z <= 1; zin.disabled = z >= ZOOM; };
+  function put(x, y, W, H) {
+    const w = B.w * z, ht = B.h * z, fit = (v, size, room) => size <= room ? (room - size) / 2 : Math.min(0, Math.max(room - size, v));
+    return { w, h: ht, x: fit(x, w, W), y: fit(y, ht, H) };
+  }
+  const move = (x, y) => {
+    M = put(x, y, ...cv.size); place(); cv.kick();
+    clearTimeout(late); late = setTimeout(() => { dots(); cv.kick(); }, 120);
+  };
+  function zoom(by, x, y) {
+    // sans pointeur, on grossit autour de la maison : c'est de là que partent les connexions
+    if (x == null) [x, y] = z > 1 ? cv.size.map(v => v / 2) : pos(HOME);
+    const n = by ? Math.min(ZOOM, Math.max(1, z * by)) : 1, k = n / z; z = n; tip.hide(); shown();
+    move(x - (x - M.x) * k, y - (y - M.y) * k);
+  }
+  box.classList.add("wmap"); box.append(note, h("div.wzoom", zin, zout, zero)); shown();
   const near = e => { let best = null, d = 20; for (const m of marks) { const n = Math.hypot(m.p[0] - e.offsetX, m.p[1] - e.offsetY); if (n < d) { d = n; best = m; } } return best; };
+  cv.c.addEventListener("wheel", e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); zoom(Math.exp(-e.deltaY / 300), e.offsetX, e.offsetY); }, { passive: false });
+  cv.c.addEventListener("dblclick", e => { if (!near(e)) zoom(2, e.offsetX, e.offsetY); });
+  cv.c.addEventListener("pointerdown", e => { held = { x: e.clientX, y: e.clientY, mx: M.x, my: M.y, moved: false }; });
   cv.c.addEventListener("pointermove", e => {
+    if (held && e.buttons && z > 1) {
+      const dx = e.clientX - held.x, dy = e.clientY - held.y;
+      if (!held.moved && Math.hypot(dx, dy) > 4) { held.moved = true; cv.c.setPointerCapture(e.pointerId); tip.hide(); }
+      if (held.moved) { cv.c.style.cursor = "grabbing"; return move(held.mx + dx, held.my + dy); }
+    }
     hot = near(e); cv.c.style.cursor = hot ? "pointer" : ""; cv.kick();
     if (!hot) return tip.hide();
     const [, ia, ib, oa, ob] = hot.r, line = (n, a, b) => a + b > 0 && h("div.tk", h("span", n), h("b", L(`${num(a)} autorisées, ${num(b)} bloquées`, `${num(a)} allowed, ${num(b)} blocked`)));
-    tip.show(e, h("strong", country(hot.cc)), line(L("Vers ce pays", "To this country"), oa, ob), line(L("Venues de ce pays", "From this country"), ia, ib));
+    tip.show(e, h("strong", country(hot.cc)), way !== "in" && line(L("Vers ce pays", "To this country"), oa, ob), way !== "out" && line(L("Venues de ce pays", "From this country"), ia, ib));
   });
   cv.c.addEventListener("pointerleave", () => { hot = null; tip.hide(); cv.kick(); });
-  cv.c.addEventListener("click", e => { const m = near(e); if (m) { tip.hide(); onpick?.(m.cc); } });
+  cv.c.addEventListener("click", e => { cv.c.style.cursor = ""; if (held?.moved) { held = null; return; } held = null; const m = near(e); if (m) { tip.hide(); onpick?.(m.cc); } });
   return {
-    draw() { rows = S.panels?.world || []; place(); note.hidden = !!S.status?.geo || !S.status; if (!note.hidden && !note.firstChild) fill(note, L("Le fichier des pays n'est pas installé : la carte ne peut pas placer les adresses. ", "The country file is not installed: the map cannot place addresses. "), h("a", { href: "#/settings/data" }, L("L'ajouter dans les réglages", "Add it in settings"))); cv.kick(); },
+    /** `list` : [pays, entrantes autorisées, entrantes bloquées, sortantes autorisées, sortantes bloquées]. */
+    draw(list = S.panels?.world || []) { rows = list; place(); note.hidden = !!S.status?.geo || !S.status; if (!note.hidden && !note.firstChild) fill(note, L("Le fichier des pays n'est pas installé : la carte ne peut pas placer les adresses. ", "The country file is not installed: the map cannot place addresses. "), h("a", { href: "#/settings/data" }, L("L'ajouter dans les réglages", "Add it in settings"))); cv.kick(); },
+    /** `s` : sens affiché ; `test` : connexions à animer. */
+    only(s, test) { way = s; want = test; shots.length = 0; place(); cv.kick(); },
     rows() {
       if (calm.matches || document.hidden) return;
-      const f = S.fresh.filter(r => r.cc && AT[r.cc] && r.cc !== home).slice(0, 14);
+      const f = S.fresh.filter(r => r.cc && AT[r.cc] && r.cc !== home && (!way || r.s === way) && (!want || want(r))).slice(0, 14);
       f.forEach((r, i) => { if (shots.length < 60) shots.push({ cc: r.cc, b: r.b, inb: r.s === "in", t: -i / f.length * .7, d: 1500 }); });
     },
-    stop: cv.stop,
+    stop() { clearTimeout(late); cv.stop(); },
   };
 }

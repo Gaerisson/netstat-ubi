@@ -3,6 +3,7 @@ import time
 from urllib.parse import quote
 from .net import Client, HttpError
 
+RETRY = 3600    # une information facultative refusée n'est redemandée qu'une heure plus tard
 STILL = 10      # secondes sans changement des compteurs avant de conclure « aucun trafic »
 GATEWAYS = ("udm", "uxg", "ucg", "ugw", "usg")
 BANDS = {"ng": "2.4", "na": "5", "6e": "6", "ad": "60"}
@@ -50,6 +51,9 @@ class Unifi:
         # liaison à part pour la lecture rapide des ISP : elle n'attend jamais le grand relevé
         self.quick = fetch or Client(url.rstrip("/") + "/proxy/network", {"X-API-KEY": key, "Accept": "application/json"}, timeout=4, pin=pin)
         self.gw, self.base = "", {}
+        # et une pour les gros tableaux facultatifs (noms des modèles, volumes par application)
+        self.aside = fetch or Client(url.rstrip("/") + "/proxy/network", {"X-API-KEY": key, "Accept": "application/json"}, pin=pin)
+        self.prints, self.prints_t, self.labels = None, -RETRY, {}
 
     def _get(self, what, fetch=None):
         r = (fetch or self.fetch)(f"/api/s/{self.site}/stat/{what}")
@@ -67,7 +71,7 @@ class Unifi:
         aps = [self._ap(d) for d in devs if d.get("type") == "uap"]
         names = {d.get("mac"): _s(d.get("name") or d.get("model")) for d in devs}
         wifi = {}
-        clients = [self._client(c, names) for c in stas if c.get("mac")]
+        clients = [{**self._client(c, names), **self._print(c)} for c in stas if c.get("mac")]
         for c in clients:
             if c["ssid"]:
                 wifi[c["ssid"]] = wifi.get(c["ssid"], 0) + 1
@@ -75,6 +79,50 @@ class Unifi:
                     "clients": clients, "wifi": wifi,
                     "vpn": next((whole(h.get("remote_user_num_active")) for h in health if h.get("subsystem") == "vpn"), None),
                     "health": {_s(h.get("subsystem")): _s(h.get("status")) for h in health if h.get("subsystem")}}
+
+    def _print(self, c):
+        """Modèle, famille et marque reconnus par UniFi. Vides si la passerelle ne les donne pas."""
+        if self.prints is None and time.monotonic() - self.prints_t >= RETRY and any(c.get(k) for k in ("dev_id", "dev_cat", "dev_vendor")):
+            self.prints_t = time.monotonic()
+            try:
+                r = self.aside("/v2/api/fingerprint_devices/0")
+                self.prints = {"dev_id": {k: _s(_d(v).get("name")) for k, v in r["dev_ids"].items()}, "dev_cat": {k: _s(v) for k, v in r["dev_type_ids"].items()},
+                               "dev_vendor": {k: _s(v) for k, v in r["vendor_ids"].items()}}
+            except Exception:       # facultatif : le relevé continue sans
+                pass
+        t = self.prints or {}
+        g = lambda k: t.get(k, {}).get(str(c.get(k)), "")
+        return {"model": g("dev_id"), "family": g("dev_cat"), "brand": g("dev_vendor")}
+
+    def traffic(self, start, end):
+        """Octets par appareil et par application entre deux instants (ms), « » pour le trafic non reconnu ; None si la passerelle ne les donne pas."""
+        try:
+            use = _l(self.aside(f"/v2/api/site/{self.site}/traffic?start={int(start)}&end={int(end)}&includeUnidentified=true")["client_usage_by_app"])
+            if not use:
+                return None
+            if not self.labels:
+                got, off = {}, 0
+                while off < 10000:
+                    r = self.aside(f"/integration/v1/dpi/applications?offset={off}&limit=200")
+                    l = _l(r["data"])
+                    got.update({whole(x.get("id")): _s(x.get("name")) for x in l})
+                    off += len(l)
+                    if not l or off >= (whole(r.get("totalCount")) or 0):
+                        break
+                self.labels = got
+            out = {}
+            for u in use:
+                mac = _s(_d(u.get("client")).get("mac")).lower()
+                for x in _l(u.get("usage_by_app")):
+                    a, n = whole(x.get("application")), whole(x.get("total_bytes"))
+                    if mac and a is not None and n and n > 0:
+                        # UniFi numérote une application à l'intérieur de sa catégorie
+                        name = self.labels.get(a if a > 65535 else ((whole(x.get("category")) or 0) << 16) + a, "")
+                        d = out.setdefault(mac, {})
+                        d[name] = d.get(name, 0) + n
+            return out or None
+        except Exception:           # interface non documentée : absente ou différente selon la version
+            return None
 
     def fast(self, now=None):
         """Lecture rapide des ISP seuls : débit tiré des compteurs d'octets entre deux lectures."""
@@ -170,7 +218,8 @@ class Unifi:
         wired = bool(c.get("is_wired"))
         pre = "wired-" if wired else ""
         g = lambda k: c.get(pre + k, c.get(k))
-        return {"id": _s(c.get("mac")), "ip": _s(c.get("ip") or c.get("last_ip") or c.get("fixed_ip"), 45), "name": _s(c.get("name") or c.get("hostname")), "oui": _s(c.get("oui"), 40),
+        return {"id": _s(c.get("mac")), "ip": _s(c.get("ip") or c.get("last_ip") or c.get("fixed_ip"), 45), "name": _s(c.get("name") or c.get("hostname")), "host": _s(c.get("hostname")), "os": _s(c.get("os_name")) if isinstance(c.get("os_name"), str) else "",
+                "first": whole(c.get("first_seen")), "seen": whole(c.get("last_seen")), "oui": _s(c.get("oui"), 40),
                 "wired": wired, "guest": bool(c.get("is_guest")), "net": _s(c.get("network"), 40), "ssid": "" if wired else _s(c.get("essid"), 40),
                 "ap": "" if wired else names.get(c.get("ap_mac"), ""), "ch": whole(c.get("channel")), "band": "" if wired else BANDS.get(c.get("radio"), ""),
                 "sig": None if wired else whole(c.get("signal")), "sat": score(c.get("satisfaction")), "uptime": whole(c.get("uptime")),

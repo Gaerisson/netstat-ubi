@@ -188,6 +188,38 @@ class Open(Web):
         self.assertEqual(self.req("GET", "/api/series?k=cpu&s=abc")[0].status, 400)
         self.assertEqual(self.js("GET", "/api/device?ip=192.168.1.2")[1]["dst"][0][0], "a.example")
 
+    def test_usage_by_device(self):
+        self.link(); self.app.update({"devices": {"aa:03": {"hidden": True}, "aa:02": {"type": "nas"}}})
+        now = time.time(); self.app.store.volume_add([("aa:02", 3000, 1000), ("aa:03", 9, 9), ("aa:99", 1000, 0)])
+        for d in ("a.youtube.com", "b.youtube.com", "netflix.com"): self.app.store.add(ev(now, src="192.168.1.2", dom=d))
+        self.app.store.add(ev(now, src="192.168.1.3", dom="netflix.com")); self.app.store.flush(True)
+        st, u = self.js("GET", "/api/usage?s=86400"); self.assertEqual(st, 200)
+        self.assertEqual([(d["id"], d["rx"], d["tx"]) for d in u["devices"]], [("aa:02", 3000, 1000), ("aa:99", 1000, 0)]); self.assertEqual(u["total"], [4000, 1000])
+        self.assertEqual((u["devices"][0]["ip"], u["devices"][0]["apps"]), ("192.168.1.2", ["youtube", "netflix"])); self.assertEqual([x[:2] for x in u["apps"]], [["youtube", 2], ["netflix", 1]])
+        self.assertIsNone(u["traffic"]); self.assertTrue(u["since"]); self.assertEqual(sum(p[1] for p in u["series"]["points"]), 4000)
+        c = {x["id"]: x for x in self.app.net()["clients"]}; self.assertEqual((c["aa:02"]["type"], c["aa:02"]["kind"], c["aa:03"]["type"]), ("nas", "manual", "tv"))
+        d = self.js("GET", "/api/device?ip=192.168.1.2")[1]; self.assertEqual((d["vol"]["86400"], d["apps"][0][:2]), ([3000, 1000], ["youtube", 2]))
+        self.assertEqual(self.js("GET", "/api/usage?s=5")[0], 400)
+
+    def test_counters_become_volumes(self):
+        self.link(); g = self.app.source("unifi"); c = g.net["clients"][0]
+        c.update(rx=1000, tx=100, uptime=50); self.app.measured = None; self.app.watch()
+        m = self.app.meter; m.at -= 10; m.last = {k: (t - 10, *v) for k, (t, *v) in m.last.items()}  # relevé précédent vieux de 10 s, comme en service
+        c.update(rx=6000, tx=300, uptime=60); self.app.measured = None; self.app.watch(); self.app.watch()
+        self.assertEqual(self.app.store.volumes(3600), {"aa:02": [5000, 200]})
+
+    def test_volume_by_application_when_the_gateway_gives_it(self):
+        self.link(); self.app.source("unifi").traffic = lambda a, b: {"aa:02": {"YouTube": 900, "Truc": 50, "": 5}, "aa:03": {"YouTube": 7}}
+        self.app.update({"devices": {"aa:03": {"hidden": True}}}); t = self.js("GET", "/api/usage?s=3600")[1]["traffic"]
+        self.assertEqual(t["apps"], [["youtube", "YouTube", 900, 1], ["", "Truc", 50, 1], ["", "", 5, 1]]); self.assertEqual(t["by"]["aa:02"][0], ["youtube", "YouTube", 900])
+
+    def test_filters_of_the_side_panel(self):
+        now = time.time(); self.app.store.add(ev(now, dom="www.youtube.com")); self.app.store.add(ev(now, dom="a.example")); self.app.store.flush(True)
+        self.assertEqual(self.js("GET", "/api/search?app=youtube")[1]["total"], 1)
+        self.assertEqual(self.js("GET", "/api/search?since=3600&app=youtube&cc=FR")[1]["total"], 0)
+        for bad in ("app=nope", "type=x", "cc=fr1", "port=99999", "port=a", "since=5", "pr=%27"): self.assertEqual(self.req("GET", "/api/search?" + bad)[0].status, 400, bad)
+        self.assertEqual(self.js("GET", "/api/boot")[1]["apps"]["youtube"][0], "YouTube")
+
     def link(self):
         self.app.update({"unifi": {"enabled": True, "url": "https://127.0.0.1:1", "key": "k"}}, fetch={"unifi": unifi}); time.sleep(.4)
 

@@ -5,16 +5,19 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict, deque
+from .apps import app_of, talk
 
-COLS = "i t r k s b src sp dst p pr rule z redir dom sure ms cc n w".split()
+COLS = "i t r k s b src sp dst p pr rule z redir dom sure ms cc n w a y".split()
 SCHEMA = """
 create table if not exists ev(i integer primary key,t int,r int,k text,s text,b int,src text,sp int,dst text,p int,pr text,
- rule text,z text,redir int,dom text,sure int,ms real,cc text,n int,w text);
+ rule text,z text,redir int,dom text,sure int,ms real,cc text,n int,w text,a text,y text);
 create index if not exists ev_t on ev(t);
 create index if not exists ev_src on ev(src,t);
 create index if not exists ev_dst on ev(dst,t);
 create index if not exists ev_open on ev(t) where s='in' and b=0;
 create table if not exists hour(h int,k text,b int,n int,primary key(h,k,b)) without rowid;
+create table if not exists vol(m int,id text,rx int,tx int,primary key(m,id)) without rowid;
+create table if not exists roll(h int,dev text,k text,key text,b int,n int,primary key(h,dev,k,key,b)) without rowid;
 create table if not exists metric(k text,t int,v real,primary key(k,t)) without rowid;
 create table if not exists alert(i integer primary key,kind text,sev text,dev text,data text,t int,end int);
 create table if not exists known(id text primary key,t int) without rowid;
@@ -23,6 +26,8 @@ GROUP, HOLD, SETTLE, BIN = 2.0, 5.0, 3.0, 5   # HOLD : au-delà, une connexion q
 DAY = 86400
 WINDOW = 15            # minutes couvertes par les classements
 METRIC_DAYS = 35
+VOL = 600              # tranches des volumes par appareil, en secondes
+ROLL_DAYS = 8          # cumuls par application, type de communication et pays
 BUDGET = 2.5           # secondes accordées au décompte exact d'une recherche
 
 
@@ -40,6 +45,7 @@ class Store:
         self.pending = OrderedDict()    # événements pas encore écrits
         self.pending_max = 30000
         self.hour = {}
+        self.vol, self.roll = {}, {}    # pas encore écrits : (tranche, appareil) -> [reçu, envoyé] ; (heure, appareil, k, clé, b) -> nombre
         self.keep = DAY                 # durée de conservation des événements, en secondes
         self.agg, self.bydev, self.mins = {}, {}, {}    # classements : total par clé, et part de chaque minute pour pouvoir la retirer
         self.meas = {}                  # (mesure, minute) -> [somme, nombre], écrit une fois la minute finie
@@ -47,8 +53,10 @@ class Store:
         self.error, self.unsaved = None, 0
         self.db = sqlite3.connect(path, check_same_thread=False, timeout=10)
         self.db.executescript("pragma journal_mode=wal;pragma synchronous=normal;pragma temp_store=memory;" + SCHEMA)
-        if "w" not in [c[1] for c in self.db.execute("pragma table_info(ev)")]:
-            self.db.execute("alter table ev add column w text")
+        have = [c[1] for c in self.db.execute("pragma table_info(ev)")]
+        for c in ("w", "a", "y"):
+            if c not in have:
+                self.db.execute(f"alter table ev add column {c} text")
         now = clock()
         top = self.db.execute("select coalesce(max(i),0) from ev").fetchone()[0]
         # Numérotation calée sur l'horloge : elle reste croissante après un redémarrage, même sans relire le disque.
@@ -62,6 +70,19 @@ class Store:
         self.floor = self.v
 
     # --- écriture ---
+    @staticmethod
+    def _tag(e):
+        """Application (a) d'après le domaine, type de communication (y) d'après le port puis l'application."""
+        e["a"] = app_of(e["dom"])
+        e["y"] = "dns" if e["k"] == "dns" else talk(e["p"], e["pr"], e["a"])
+
+    def _roll(self, e, n):
+        h, b, dev = e["t"] // 3600000, 1 if e["b"] else 0, e["dst"] if e["s"] == "in" else e["src"]
+        for k, key in (("a", e["a"]), ("y", e["y"] if e["k"] == "fw" else ""), ("c", ("i" if e["s"] == "in" else "o") + e["cc"] if e["cc"] else "")):
+            if key:
+                i = (h, dev, k, key, b)
+                self.roll[i] = self.roll.get(i, 0) + n
+
     def _push(self, e):
         self.v += 1
         e["v"] = self.v
@@ -158,7 +179,9 @@ class Store:
                 e.setdefault(f, "")
             e.setdefault("sure", 0)
             e.setdefault("ms", None)
+            self._tag(e)
             self._count(e, 1)
+            self._roll(e, 1)
             h = (e["t"] // 3600000, e["k"], e["b"])
             self.hour[h] = self.hour.get(h, 0) + 1
             key = (e["k"], e["src"], e["dst"], e["p"], e["pr"], e["b"], e["rule"], e["dom"] if e["k"] == "dns" else "")
@@ -199,7 +222,10 @@ class Store:
                     if m in self.mins:
                         self._bump(m, ("dst", e["dst"], dev), e["b"], -e["n"])
                         self._bump(m, ("dst", dom, dev), e["b"], e["n"])
+                    self._roll(e, -e["n"])
                     e["dom"], e["last"] = dom, now
+                    self._tag(e)
+                    self._roll(e, e["n"])
                     self.pending[e["i"]] = e
                     self._push(e)
 
@@ -248,17 +274,22 @@ class Store:
             rows = [tuple(e.get(c) for c in COLS) for e in done]
             vers = [(e["i"], e["last"]) for e in done]
             hour, self.hour = self.hour, {}
+            roll, self.roll = self.roll, {}
+            vol, self.vol = self.vol, {}
             minute = int(now // 60)
             meas = [(k, t, c[0] / c[1]) for (k, t), c in self.meas.items() if everything or t < minute]
             for k in [k for k, l in self.nodom.items() if now - l[-1]["r"] / 1000 > 10]:
                 del self.nodom[k]
-        if not (rows or hour or meas or self.error):
+        if not (rows or hour or roll or vol or meas or self.error):
             return
         try:
             with self.dblock, self.db:
                 self.db.executemany(f"insert or replace into ev({','.join(COLS)}) values({','.join('?' * len(COLS))})", rows)
                 self.db.executemany("insert into hour values(?,?,?,?) on conflict do update set n=n+excluded.n",
                                     [(*k, n) for k, n in hour.items()])
+                self.db.executemany("insert into roll values(?,?,?,?,?,?) on conflict do update set n=n+excluded.n", [(*k, n) for k, n in roll.items() if n])
+                self.db.executemany("insert into vol values(?,?,?,?) on conflict do update set rx=rx+excluded.rx,tx=tx+excluded.tx",
+                                    [(*k, *v) for k, v in vol.items()])
                 self.db.executemany("insert or replace into metric values(?,?,?)", meas)
             with self.lock:
                 self.error = None
@@ -274,6 +305,10 @@ class Store:
                 self.error = str(x)[:120]
                 for k, n in hour.items():
                     self.hour[k] = self.hour.get(k, 0) + n
+                for k, n in roll.items():
+                    self.roll[k] = self.roll.get(k, 0) + n
+                for k, v in vol.items():
+                    self._vol(k, *v)
 
     def used(self):
         with self.dblock:
@@ -288,6 +323,8 @@ class Store:
                     self.db.execute("delete from ev where t<?", (int((now - self.keep) * 1000),))
                     self.db.execute("delete from metric where t<?", (int(now // 60) - METRIC_DAYS * 1440,))
                     self.db.execute("delete from alert where t<?", (int((now - 90 * DAY) * 1000),))
+                    self.db.execute("delete from vol where m<?", (int(now - METRIC_DAYS * DAY) // VOL,))
+                    self.db.execute("delete from roll where h<?", (int(now - ROLL_DAYS * DAY) // 3600,))
                     self.db.execute("delete from hour where h<?", (int(now // 3600) - 720,))
                 while self.used() > self.max_bytes:
                     with self.db:
@@ -309,9 +346,9 @@ class Store:
         finally:
             c.close()
 
-    def search(self, q, b=None, s="", dev="", ips=(), limit=300, wan=(), hide=()):
-        """Recherche dans l'historique. « total » vaut None si le décompte dépasse le temps accordé."""
-        w, a = ["t>?"], [int((self.clock() - self.keep) * 1000)]
+    def search(self, q, b=None, s="", dev="", ips=(), limit=300, wan=(), hide=(), app="", talk="", cc="", pr="", port=None, since=None):
+        """Recherche dans l'historique ; since en secondes. « total » vaut None si le décompte dépasse le temps accordé."""
+        w, a = ["t>?"], [int((self.clock() - min(since or self.keep, self.keep)) * 1000)]
         marks = lambda l: ",".join("?" * len(l))
         if b is not None:
             w.append("b=?"); a.append(int(b))
@@ -324,6 +361,9 @@ class Store:
             w.append(f"(src in ({marks(devs)}) or dst in ({marks(devs)}))"); a += devs * 2
         if wan:
             w.append(f"w in ({marks(wan)})"); a += wan
+        exact = [(c, v) for c, v in (("a", app), ("y", talk), ("cc", cc.upper()), ("pr", pr.upper()), ("p", port)) if v]
+        for c, v in exact:
+            w.append(f"{c}=?"); a.append(v)
         hide = list(hide)[:300]
         if hide:
             w.append(f"src not in ({marks(hide)}) and dst not in ({marks(hide)})"); a += hide * 2
@@ -339,7 +379,7 @@ class Store:
             w.append("(" + " or ".join(cond) + ")")
         where = " and ".join(w)
         # une recherche de texte lit la table dans l'ordre d'arrivée : bien plus rapide qu'un aller-retour par l'index
-        src, by = ("ev not indexed", "i") if q and not devs else ("ev", "t")
+        src, by = ("ev not indexed", "i") if (q or exact) and not devs and not since else ("ev", "t")
         rows = self._read(f"select {','.join(COLS)} from {src} where {where} order by {by} desc limit ?", [*a, limit])
         rows.sort(key=lambda r: -r["t"])
         if len(rows) < limit:
@@ -350,6 +390,79 @@ class Store:
             except sqlite3.OperationalError:
                 tot = {"c": None, "n": None}
         return {"total": tot["c"], "n": tot["n"], "rows": [self._out(r) for r in rows]}
+
+    # --- consommation, applications, types de communication, pays ---
+    def _vol(self, key, rx, tx):
+        c = self.vol.setdefault(key, [0, 0])
+        c[0] += rx
+        c[1] += tx
+
+    def volume_add(self, rows):
+        with self.lock:
+            m = int(self.clock() // VOL)
+            for i, rx, tx in rows:
+                self._vol((m, i), rx, tx)
+
+    def _vols(self, seconds, i=""):
+        """Tranches entièrement comprises dans la période, disque et mémoire réunis."""
+        m = int((self.clock() - seconds) // VOL)
+        rows = [((r["m"], r["id"]), r["rx"], r["tx"]) for r in self._read("select * from vol where m>?" + (" and id=?" if i else ""), (m, i) if i else (m,))]
+        with self.lock:
+            return rows + [(k, *v) for k, v in self.vol.items() if k[0] > m and i in ("", k[1])]
+
+    def volumes(self, seconds):
+        """Octets par appareil sur la période : {appareil: [reçus, envoyés]}."""
+        out = {}
+        for (_, i), rx, tx in self._vols(seconds):
+            c = out.setdefault(i, [0, 0])
+            c[0] += rx
+            c[1] += tx
+        return out
+
+    def volume_since(self):
+        """Début de l'historique des volumes, en ms, ou None."""
+        with self.lock:
+            m = min((k[0] for k in self.vol), default=None)
+        d = self._read("select min(m) m from vol")[0]["m"]
+        m = min((x for x in (m, d) if x is not None), default=None)
+        return None if m is None else m * VOL * 1000
+
+    def volume_series(self, i, seconds, points, hide=()):
+        step, g = max(1, -(-int(seconds) // VOL // points)), {}
+        for (m, k), rx, tx in self._vols(seconds, i):
+            if k not in hide:
+                c = g.setdefault(m // step, [0, 0])
+                c[0] += rx
+                c[1] += tx
+        return {"step": step * VOL * 1000, "points": [[t * step * VOL * 1000, *c] for t, c in sorted(g.items())]}
+
+    def _rolls(self, k, seconds, devs=()):
+        h, devs = int((self.clock() - seconds) // 3600), list(devs)[:100]
+        got = {(r["dev"], r["key"], r["b"]): r["n"] for r in self._read(
+            f"select dev,key,b,sum(n) n from roll where h>=? and k=? {'and dev in (' + ','.join('?' * len(devs)) + ')' if devs else ''} group by dev,key,b", [h, k, *devs])}
+        with self.lock:
+            for (t, dev, kind, key, b), n in self.roll.items():
+                if t >= h and kind == k and (not devs or dev in devs):
+                    got[dev, key, b] = got.get((dev, key, b), 0) + n
+        return {x: n for x, n in got.items() if n > 0}
+
+    def tops(self, k, seconds, devs=(), hide=(), top=40):
+        """Classement par application (a), type (y) ou sens + pays (c) : [clé, autorisés, bloqués, appareils]. Compté par heure entière."""
+        out = {}
+        for (dev, key, b), n in self._rolls(k, seconds, devs).items():
+            if dev not in hide:
+                c = out.setdefault(key, [0, 0, set()])
+                c[b] += n
+                c[2].add(dev)
+        return [[key, c[0], c[1], len(c[2])] for key, c in heapq.nlargest(top, out.items(), key=lambda x: x[1][0] + x[1][1])]
+
+    def main(self, k, seconds, top=4):
+        """Clés principales de chaque appareil : {appareil: [clé, …]}."""
+        out = {}
+        for (dev, key, _), n in self._rolls(k, seconds).items():
+            d = out.setdefault(dev, {})
+            d[key] = d.get(key, 0) + n
+        return {dev: heapq.nlargest(top, d, key=d.get) for dev, d in out.items()}
 
     # --- mesures, alertes, appareils connus ---
     def measure(self, values):

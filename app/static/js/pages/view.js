@@ -1,12 +1,13 @@
 import { h, icon, fill, toast } from "../dom.js";
 import { S, on } from "../state.js";
-import { L, rule, way } from "../i18n.js";
+import { L, rule, way, country } from "../i18n.js";
+import { appName, talkName } from "../marks.js";
 import { board } from "../board.js";
 import { events } from "../table.js";
 import { nameOf, wanName, save } from "../state.js";
 import { editView } from "./live.js";
 
-export const describe = f => [f.b === "" || f.b == null ? "" : +f.b ? L("bloqué", "blocked") : L("autorisé", "allowed"), f.s === "fw" ? L("pare-feu", "firewall") : f.s && way(f.s).toLowerCase(), f.dev && (nameOf(f.dev) || f.dev), f.wan && wanName(f.wan), f.q && `« ${rule(f.q)} »`].filter(Boolean).join(", ") || L("toutes les connexions", "all connections");
+export const describe = f => [f.b === "" || f.b == null ? "" : +f.b ? L("bloqué", "blocked") : L("autorisé", "allowed"), f.s === "fw" ? L("pare-feu", "firewall") : f.s && way(f.s).toLowerCase(), f.dev && (nameOf(f.dev) || f.dev), f.wan && wanName(f.wan), f.app && appName(f.app), f.type && talkName(f.type), f.cc && (country(f.cc) || f.cc), f.pr, f.port && "port " + f.port, f.since && (f.since >= 172800 ? L(`${Math.round(f.since / 86400)} derniers jours`, `last ${Math.round(f.since / 86400)} days`) : L(`${Math.round(f.since / 3600)} dernières heures`, `last ${Math.round(f.since / 3600)} hours`)), f.q && `« ${rule(f.q)} »`].filter(Boolean).join(", ") || L("toutes les connexions", "all connections");
 export default function (root, _, id) {
   const v = S.conf.views.find(x => x.id === id);
   if (!v) { fill(root, h("header.head", h("h1", L("Cette vue n'existe plus", "This view no longer exists"))), h("p", h("a", { href: "/#/live" }, L("Ouvrir le direct", "Open live")))); return; }

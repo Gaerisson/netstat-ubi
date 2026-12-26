@@ -10,6 +10,8 @@ import secrets
 import threading
 from urllib.parse import urlsplit
 
+from .kinds import TYPES
+
 
 class Bad(ValueError):
     """Réglage refusé : (motif, champ)."""
@@ -139,7 +141,7 @@ SCHEMA = {
     "refresh": {"ui": _num(1, 60), "unifi": _num(5, 300), "adguard": _num(2, 60), "isp": _num(1, 30)},
     "keep": {"hours": _num(1, 720), "mb": _num(50, 20480)},
     "wans": Map(_match(r"WAN[2-8]?"), {"name": _text(40), "iface": _match(r"[A-Za-z0-9_.-]{0,15}"), "down": _num(0, 100000), "up": _num(0, 100000)}),
-    "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "hidden": _bool, "lan": _bool}),
+    "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "hidden": _bool, "lan": _bool, "type": _one("", *TYPES)}),
     "alerts": {"rules": Map(_match(r"[a-z_]{2,20}"), RULE), "cooldown": _num(1, 1440), "sound": _bool,
                "channels": {"ntfy": CHANNEL, "discord": CHANNEL, "webhook": CHANNEL}},
     "overview": _list(_panel, 40), "views": _list(_view, 50), "hosts": _list(_host, 20),

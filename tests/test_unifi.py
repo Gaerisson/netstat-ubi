@@ -59,6 +59,39 @@ class Shape(unittest.TestCase):
         u = Unifi("https://x", "k", fetch=api([gw])); u.poll(); w = u.net["wans"][0]
         self.assertEqual((w["mon"], w["downtime"]), ([{"target": "1.1.1.1", "type": "icmp", "lat": 6.0, "avail": 100.0}], 12))
 
+    def test_fingerprint_names_come_from_the_gateway_once(self):
+        asked = []; f = api(sta=[{**WIFI, "dev_id": 7, "dev_cat": 44, "dev_vendor": 3, "first_seen": 1700000000, "last_seen": 1800000000}, WIRED])
+        table = {"dev_type_ids": {"44": "Smartphone"}, "vendor_ids": {"3": "Acme"}, "dev_ids": {"7": {"name": "Acme One", "dev_type_id": "44"}}}
+        def fetch(path):
+            asked.append(path); return table if "fingerprint" in path else f(path)
+        u = Unifi("https://x", "k", fetch=fetch); u.poll(); u.poll(); a, b = u.net["clients"]
+        self.assertEqual((a["model"], a["family"], a["brand"], a["host"], a["first"], a["seen"]), ("Acme One", "Smartphone", "Acme", "phone", 1700000000, 1800000000))
+        self.assertEqual((b["model"], b["family"], b["brand"]), ("", "", "")); self.assertEqual(len([p for p in asked if "fingerprint" in p]), 1)
+
+    def test_fingerprint_refused_is_harmless(self):
+        f = api(sta=[{**WIFI, "dev_id": 7}])
+        for bad in ([], {"dev_ids": []}, None, HttpError(404)):
+            def fetch(path):
+                if "fingerprint" not in path: return f(path)
+                if isinstance(bad, Exception): raise bad
+                return bad
+            u = Unifi("https://x", "k", fetch=fetch); u.poll(); self.assertEqual((u.net["clients"][0]["model"], u.net["clients"][0]["name"]), ("", "Téléphone"))
+
+    def test_volume_by_application(self):
+        use = lambda i, c, n: {"application": i, "category": c, "bytes_received": n, "bytes_transmitted": 0, "total_bytes": n}
+        def fetch(path):
+            if "/traffic?" in path: return {"client_usage_by_app": [{"client": {"mac": WIFI["mac"].upper()}, "usage_by_app": [use(5, 4, 100), use(262149, 4, 50), use(99, 9, 7), "x"]}, "y"]}
+            return {"totalCount": 1, "data": [{"id": 262149, "name": "YouTube"}]}
+        u = Unifi("https://x", "k", fetch=fetch)
+        self.assertEqual(u.traffic(1000, 2000), {WIFI["mac"]: {"YouTube": 150, "": 7}})
+
+    def test_volume_by_application_absent(self):
+        for bad in ({}, [], None, {"client_usage_by_app": []}, {"client_usage_by_app": [{"client": None, "usage_by_app": 3}]}, HttpError(403), KeyError("x")):
+            def fetch(path):
+                if isinstance(bad, Exception): raise bad
+                return bad
+            self.assertIsNone(Unifi("https://x", "k", fetch=fetch).traffic(1, 2))
+
     def test_live_isp_rates_come_from_the_counters(self):
         dev = [json.loads(json.dumps(GW))]; asked = []; f = api(dev); u = Unifi("https://x", "k", fetch=lambda p: asked.append(p) or f(p))
         w = dev[0]["wan1"]; w.update(rx_bytes=1000, tx_bytes=1000); u.poll(); asked.clear()

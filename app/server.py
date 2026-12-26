@@ -24,12 +24,17 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import VERSION
 from .alerts import Alerts, Notifier
+from .apps import APPS, TALKS
 from .config import Bad, Config, _url
+from .kinds import kind
 from .net import code
 from .sources import AdGuard, Domains, Geo, HomeAssistant, Poller, Syslog
 from .store import Store
 from .unifi import Unifi, measures
+from .usage import Meter
 
+SPANS = (3600, 86400, 604800)
+BRANDS = {re.sub(r"[^a-z0-9]", "", x.lower()): i for i, (n, *_) in APPS.items() for x in (i, n)}
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 CSP = ("default-src 'none';script-src 'self';style-src 'self';img-src 'self' data:;connect-src 'self';manifest-src 'self';"
        "form-action 'self';base-uri 'none';frame-ancestors 'none'")
@@ -119,6 +124,7 @@ class App:
         self.fetch, self.run, self.streams, self.started, self.t0 = {}, {}, 0, False, time.time()
         self.ips, self.last_seen, self.out_seen, self.measured, self.slow_data = {}, {}, {}, None, {}
         self.cache, self.cache_t, self.slow_t = {}, 0, -99.
+        self.meter, self.known, self.flows, self.flow_lock = Meter(), {}, {}, threading.Lock()
         self.files = self._files()
         self.reload()
 
@@ -351,11 +357,14 @@ class App:
             if c["ip"]:
                 self.ips[c["id"]] = c["ip"]
             clients.append({**c, "name": d.get("name") or c["name"] or names.get(c["ip"], ""), "hidden": d.get("hidden", False), "lan": d.get("lan", False), "on": True})
+            clients[-1]["type"], clients[-1]["kind"] = kind(clients[-1], d.get("type"))
+            self.known[c["id"]] = clients[-1]["name"], c["ip"]
         used = {c["ip"] for c in clients}
         for i, d in devs.items():       # appareils réglés mais absents en ce moment
             if i not in seen:
                 ip = i if self._is_ip(i) else self.ips.get(i, "")
                 clients.append({"id": i, "ip": "" if ip in used else ip, "name": d.get("name") or names.get(ip, ""), "hidden": d.get("hidden", False), "lan": d.get("lan", False), "on": False})
+                clients[-1]["type"], clients[-1]["kind"] = kind(clients[-1], d.get("type"))
         used = {c["ip"] for c in clients}
         wans, ifaces = [], {}
         known = {w["id"] for w in n["wans"]}
@@ -421,6 +430,7 @@ class App:
         if ok and src and src.retry.last != self.measured:
             self.measured = src.retry.last
             self.store.measure(measures({**n, "gateway": n["gateway"] or {}}))
+            self.store.volume_add(self.meter.feed(n["clients"], now))
         new = set(self.store.first_seen([c["id"] for c in n["clients"] if c["on"]])) if ok else ()
         out = []
         for c in n["clients"]:
@@ -486,7 +496,69 @@ class App:
         names = {**net["names"], **{c["ip"]: c["name"] for c in net["clients"] if c["ip"]}}
         ips = [i for i, x in names.items() if q and q.lower() in x.lower()]
         hide = () if g("hidden") == "1" else {c["ip"] for c in net["clients"] if c["hidden"] and c["ip"]} - set(dev)
-        return self.store.search(q, {"0": 0, "1": 1}.get(g("b")), g("s"), dev, ips, limit, wan, hide), names
+        more = {}
+        for k, name, ok in (("app", "app", APPS.__contains__), ("type", "talk", TALKS.__contains__), ("cc", "cc", re.compile(r"[A-Za-z]{2}").fullmatch), ("pr", "pr", re.compile(r"[A-Za-z0-9-]{1,12}").fullmatch)):
+            if g(k):
+                if not ok(g(k)):
+                    raise Bad("invalid", k)
+                more[name] = g(k)
+        for k, lo, hi in (("port", 1, 65535), ("since", 60, 35 * 86400)):
+            if g(k):
+                if not re.fullmatch(r"[0-9]{1,7}", g(k)) or not lo <= int(g(k)) <= hi:
+                    raise Bad("invalid", k)
+                more[k] = int(g(k))
+        return self.store.search(q, {"0": 0, "1": 1}.get(g("b")), g("s"), dev, ips, limit, wan, hide, **more), names
+
+    def _flows(self, seconds):
+        """Volumes par application donnés par la passerelle, gardés cinq minutes ; None si elle ne les donne pas."""
+        src = self.source("unifi")
+        if not src:
+            return None
+        with self.flow_lock:
+            t, who, got = self.flows.get(seconds, (0, None, None))
+            if who is not src or time.time() - t > (300 if got else 3600):
+                now = time.time()
+                got = src.traffic((now - seconds) * 1000, now * 1000)
+                self.flows[seconds] = now, src, got
+            return got
+
+    @staticmethod
+    def _app(name):
+        return BRANDS.get(re.sub(r"[^a-z0-9]", "", name.lower()), "")
+
+    def usage(self, s):
+        net, st = self.net(), self.store
+        by = {c["id"]: c for c in net["clients"]}
+        off = {c["id"] for c in net["clients"] if c["hidden"]}
+        hide = {c["ip"] for c in net["clients"] if c["hidden"] and c["ip"]}
+        apps, out = st.main("a", s), []
+        for i, (rx, tx) in st.volumes(s).items():
+            if i not in off:
+                name, ip = (by[i]["name"], by[i]["ip"]) if i in by else self.known.get(i, ("", ""))
+                out.append({"id": i, "name": name, "ip": ip, "rx": rx, "tx": tx, "apps": apps.get(ip, [])})
+        out.sort(key=lambda d: -d["rx"] - d["tx"])
+        flows, traffic = self._flows(s), None
+        if flows:
+            total, one = {}, lambda d: [[self._app(n), n, v] for n, v in sorted(d.items(), key=lambda x: -x[1])]
+            for i, d in flows.items():
+                if i not in off:
+                    for n, v in d.items():
+                        c = total.setdefault(n, [0, 0])
+                        c[0] += v
+                        c[1] += 1
+            traffic = {"apps": [[self._app(n), n, v, k] for n, (v, k) in sorted(total.items(), key=lambda x: -x[1][0])[:40]], "by": {i: one(d)[:8] for i, d in flows.items() if i not in off}}
+        return {"since": st.volume_since(), "total": [sum(d["rx"] for d in out), sum(d["tx"] for d in out)], "devices": out[:300], "series": st.volume_series("", s, 96, off),
+                "apps": st.tops("a", s, hide=hide), "types": st.tops("y", s, hide=hide), "countries": st.tops("c", s, hide=hide), "traffic": traffic}
+
+    def device(self, ips):
+        st, net = self.store, self.net()
+        i = next((c["id"] for c in net["clients"] if c["ip"] in ips), "")
+        out = {**st.device(ips), "apps": st.tops("a", 86400, ips, top=12), "types": st.tops("y", 86400, ips), "countries": st.tops("c", 86400, ips, top=16)}
+        if i:
+            out |= {"vol": {str(s): st.volumes(s).get(i, [0, 0]) for s in SPANS}, "since": st.volume_since(), "series": st.volume_series(i, 86400, 72)}
+            if f := (self._flows(86400) or {}).get(i):
+                out["traffic"] = [[self._app(n), n, v] for n, v in sorted(f.items(), key=lambda x: -x[1])[:12]]
+        return out
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -573,7 +645,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/boot":
             mode = app.auth.mode
             return self._send(200, {"need": "setup" if not mode or mode == "open" and not app.conf["setup"] else "" if self._ok() else "login", "mode": mode, "lang": app.conf["lang"],
-                                    "theme": app.conf["theme"], "version": VERSION})
+                                    "theme": app.conf["theme"], "version": VERSION, "apps": APPS})
         if not u.path.startswith("/api/"):
             return self._send(404, {"error": "not_found"})
         if not self._ok():
@@ -592,11 +664,14 @@ class Handler(BaseHTTPRequestHandler):
             keys = [k for k in p.get("k", [""])[0].split(",") if re.fullmatch(r"[a-z]{2,10}(:WAN[2-8]?)?", k)][:16]
             s, n = num("s", 3600, 300, 35 * 86400), num("n", 120, 10, 500)
             return self._send(200, {k: app.store.series(k, s, n) for k in keys})
+        if u.path == "/api/usage":
+            s = num("s", 86400, 0, 10 ** 7)
+            return self._send(200, app.usage(s)) if s in SPANS else self._send(400, {"error": "invalid", "field": "s"})
         if u.path == "/api/alerts":
             return self._send(200, {"rows": app.store.alerts(200)})
         if u.path == "/api/device":
             ips = [i for i in p.get("ip", [""])[0].split(",") if App._is_ip(i)][:8]
-            return self._send(200, app.store.device(ips)) if ips else self._send(400, {"error": "invalid", "field": "ip"})
+            return self._send(200, app.device(ips)) if ips else self._send(400, {"error": "invalid", "field": "ip"})
         self._send(404, {"error": "not_found"})
 
     def _csv(self, r, names):
