@@ -17,6 +17,14 @@ class CertChanged(Exception):
     pass
 
 
+class Motif(Exception):
+    """Panne dont le motif est déjà connu de l'interface."""
+
+    def __init__(self, motif):
+        super().__init__(motif)
+        self.motif = motif
+
+
 def code(x):
     """Motif neutre d'une erreur, traduit par l'interface."""
     if isinstance(getattr(x, "motif", None), str):
@@ -37,6 +45,7 @@ class Client:
         self.tls, self.host, self.port = u.scheme == "https", u.hostname, u.port
         self.path, self.headers, self.timeout, self.cap = u.path.rstrip("/"), headers or {}, timeout, cap
         self.pin, self.on_pin, self.con, self.lock = pin, on_pin, None, threading.Lock()
+        self.cookies = {}               # ceux de la dernière réponse, valeurs telles que reçues
 
     def _open(self):
         if not self.tls:
@@ -79,6 +88,7 @@ class Client:
                     self.con.request(method, self.path + path, body, {**self.headers, **(headers or {})})
                     r = self.con.getresponse()
                     data = r.read(self.cap + 1)
+                    self.cookies = dict(c.split(";", 1)[0].strip().split("=", 1) for c in r.headers.get_all("Set-Cookie") or () if "=" in c.split(";", 1)[0])
                     if len(data) > self.cap:
                         raise ValueError("réponse trop grande")
                     if not 200 <= r.status < 300:

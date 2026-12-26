@@ -26,8 +26,12 @@ from . import VERSION
 from .alerts import Alerts, Notifier
 from .apps import APPS, TALKS
 from .actions import OPEN, Actions, Gate, Lock, Refus, dhcp_view, motif, ports_view
-from .config import Bad, Config, Tries, _url, check_switch
+from .config import Bad, Config, Tries, _url, check
 from .kinds import kind
+from .modules.kuma import Kuma
+from .modules.monitor import Monitors, probe
+from .modules.npm import Npm
+from .modules.proxmox import Proxmox
 from .modules.scan import Scan
 from .modules.snmp import Agent, Switch
 from .net import Client, code
@@ -44,7 +48,9 @@ CSP = ("default-src 'none';script-src 'self';style-src 'self';img-src 'self' dat
        "form-action 'self';base-uri 'none';frame-ancestors 'none'")
 SAMPLE, MAX_STREAMS, SESSION, BODY = 40, 20, 7 * 86400, 65536
 SOURCES = ("unifi", "adguard", "ha")
-SECRET = {"unifi": "key", "adguard": "password", "ha": "token"}
+MODULES = ("kuma", "proxmox", "npm")            # facultatifs, éteints par défaut
+SECRET = {"unifi": "key", "adguard": "password", "ha": "token", "kuma": "key", "proxmox": "token", "npm": "password"}
+LABEL = {"unifi": "UniFi", "adguard": "AdGuard Home", "ha": "Home Assistant", "kuma": "Uptime Kuma", "proxmox": "Proxmox", "npm": "Nginx Proxy Manager"}
 GEO, GEO_MAX = "dbip-country-lite.csv.gz", 30 << 20
 EMPTY = {"gateway": None, "wans": [], "aps": [], "switches": [], "clients": [], "wifi": {}, "vpn": None, "health": {}}
 CSV = (("t", "time"), ("k", "source"), ("s", "direction"), ("b", "blocked"), ("src", "from"), ("sp", "from_port"), ("dst", "to"), ("p", "to_port"),
@@ -116,6 +122,7 @@ class App:
         self.cache, self.cache_t, self.slow_t = {}, 0, -99.
         self.meter, self.known, self.flows, self.flow_lock = Meter(), {}, {}, threading.Lock()
         self.scan = Scan()
+        self.monitors = Monitors(self.store, self.conf)
         self.unlock, self.every = Lock(self.conf), 2
         self.actions = Actions(os.path.join(data, "actions.json"), self._gate, self._vital)
         self.tables, self.tables_lock = None, threading.Lock()
@@ -159,6 +166,7 @@ class App:
             threading.Thread(target=f, daemon=True).start()
         for name in self.run:
             self._launch(name)
+        self.monitors.start()
 
     def close(self):
         self.stop.set()
@@ -166,6 +174,7 @@ class App:
         self.scan.stop()
         for _, _, stop in list(self.run.values()):
             stop.set()
+        self.monitors.close()
         self.store.close()
 
     def _writer(self):
@@ -209,6 +218,12 @@ class App:
             return Gateway(c["url"], c["key"], c["site"], **k)
         if name == "adguard":
             return AdGuard(c["url"], c["user"], c["password"], self.store, self.domains, **k)
+        if name == "kuma":
+            return Kuma(c["url"], c["key"], **k)
+        if name == "proxmox":
+            return Proxmox(c["url"], c["token"], **k)
+        if name == "npm":
+            return Npm(c["url"], c["user"], c["password"], **k)
         return HomeAssistant(c["url"], c["token"], c["gateway"], c["aps"], c["wifi"], **k)
 
     def reload(self, force=()):
@@ -216,7 +231,7 @@ class App:
             conf = self.conf
             self.store.keep, self.store.max_bytes = conf["keep"]["hours"] * 3600, conf["keep"]["mb"] << 20
             self.syslog.senders = set(conf.senders())
-            for name in SOURCES:
+            for name in SOURCES + MODULES:
                 c, old = conf[name], self.run.get(name)
                 period = conf["refresh"].get(name)
                 sig = dumps([{k: v for k, v in c.items() if k != "pin"}, period]) if c["enabled"] and c["url"] else None
@@ -362,12 +377,14 @@ class App:
         name = b.get("src")
         if name == "switch":
             return self._test_switch(b)
+        if name == "monitor":
+            return self._test_monitor(b)
         if name in self.conf["alerts"]["channels"]:
             if not self.conf["alerts"]["channels"][name]["url"]:
                 return {"ok": False, "error": "missing"}
             err = self.notifier.send(name, "test", "info", {}, False)
             return {"ok": not err, "error": err}
-        if name not in SOURCES:
+        if name not in SECRET:
             raise Bad("invalid", "src")
         c, field = dict(self.conf[name]), SECRET[name]
         for k in ("url", "site", "user", "gateway", field):
@@ -377,7 +394,7 @@ class App:
             c["url"] = _url(c["url"])
         except ValueError:
             raise Bad("invalid", name + ".url") from None
-        if not c["url"] or name != "adguard" and not c[field]:
+        if not c["url"] or name != "adguard" and not c[field] or name == "npm" and not c["user"]:
             return {"ok": False, "error": "missing"}
         same = c["url"] == self.conf[name]["url"]
         if not same and self.conf[name][field] and c[field] == self.conf[name][field] and not b.get(field):
@@ -387,6 +404,9 @@ class App:
             if name == "adguard":
                 r = src.fetch("/control/status")
                 info = {"version": str(r.get("version", ""))[:30], "running": bool(r.get("protection_enabled"))}
+            elif name in MODULES:
+                src.poll()
+                info = {k: len(v) if isinstance(v, list) else v for k, v in src.net.items() if k in ("monitors", "nodes", "guests", "hosts", "plus")}
             else:
                 src.poll()
                 n = src.net
@@ -399,12 +419,20 @@ class App:
             if hasattr(src.fetch, "close"):
                 src.fetch.close()
 
+    def _test_monitor(self, b):
+        """Une seule sonde avec les valeurs saisies, sans l'enregistrer."""
+        if not b.get("target"):
+            return {"ok": False, "error": "missing"}
+        m = check("monitors", {k: v for k, v in b.items() if k != "src"})
+        ok, ms, why, days = probe(m)
+        return {"ok": bool(ok), "error": None if ok else why, "info": {"ms": ms, "days": days}}
+
     def _test_switch(self, b):
         """Une lecture du commutateur avec les valeurs saisies, complétées par celles déjà enregistrées."""
         old = self.conf["switches"].get(b["id"]) if isinstance(b.get("id"), str) else None
         if not (b.get("host") or old):
             return {"ok": False, "error": "missing"}
-        c = check_switch({**(old or {}), **{k: v for k, v in b.items() if k not in ("src", "id") and not (k in ("community", "password") and v == "")}})
+        c = check("switches", {**(old or {}), **{k: v for k, v in b.items() if k not in ("src", "id") and not (k in ("community", "password") and v == "")}})
         if not (c["community"] if c["version"] == "2c" else c["user"]):
             return {"ok": False, "error": "missing"}
         field = "community" if c["version"] == "2c" else "password"
@@ -464,14 +492,26 @@ class App:
         except ValueError:
             return False
 
+    @staticmethod
+    def _health(r):
+        return {"on": bool(r), "error": r.retry.error if r else None, "last": int(r.retry.last * 1000) if r and r.retry.last else None}
+
+    def modules(self):
+        """Dernière lecture de chaque module allumé ; un module éteint n'apparaît pas."""
+        return {k: {**self._health(r), "net": r.net} for k in MODULES if (r := self.source(k))}
+
+    def _certs(self):
+        """Certificats du proxy inverse qui servent à un domaine actif, en jours restants."""
+        r, now = self.source("npm"), time.time()
+        return [{"id": f"npm:{h['id']}", "name": (h["domains"] or ["?"])[0], "days": int((h["cert"]["end"] - now) // 86400)}
+                for h in ((r.net or {}).get("hosts", ()) if r else ()) if h["on"] and h["cert"] and h["cert"]["end"]]
+
     def status(self):
         s, src = self.syslog, {}
         for name in SOURCES:
-            r = self.source(name)
-            src[name] = {"on": bool(r), "error": r.retry.error if r else None, "last": int(r.retry.last * 1000) if r and r.retry.last else None}
-        sw = {k: {"on": bool(r := self.source("switch:" + k)), "error": r.retry.error if r else None, "last": int(r.retry.last * 1000) if r and r.retry.last else None}
-              for k in self.conf["switches"]}
-        return {"sources": src, "switches": sw, "alerts": self.alerts.active(), "disk": bool(self.store.error), "geo": self.geo.active, "seq": self.conf.seq, "version": VERSION,
+            src[name] = self._health(self.source(name))
+        sw = {k: self._health(self.source("switch:" + k)) for k in self.conf["switches"]}
+        return {"sources": src, "switches": sw, "modules": {k: self._health(r) for k in MODULES if (r := self.source(k))}, "alerts": self.alerts.active(), "disk": bool(self.store.error), "geo": self.geo.active, "seq": self.conf.seq, "version": VERSION,
                 "syslog": {"on": bool(s.senders), "last": int(s.last_event) * 1000 if s.last_event and s.last_event < 1e11 else s.last_event, "heard": bool(s.received),
                            "rejected": s.rejected_from, "skew": bool(s.skew), "dropped": s.dropped, "unknown": s.unknown, "firewall": bool(s.firewall)}}
 
@@ -514,6 +554,13 @@ class App:
         else:
             self.slow_data = {**self.slow_data, **out}
 
+    def _label(self, k):
+        if k in LABEL:
+            return LABEL[k]
+        k = k.partition(":")[2]
+        c = self.conf["switches"].get(k) or {}
+        return c.get("name") or c.get("host") or k
+
     def watch(self):
         """Mesures et alertes, toutes les 5 secondes, même sans écran ouvert."""
         n, now = self.net(), time.time()
@@ -536,7 +583,8 @@ class App:
             "wans": n["wans"] if ok and n["wans"] else None, "aps": n["aps"] + n["switches"] if ok else None, "gateway": n["gateway"] if ok else None,
             "new": [{"id": c["id"], "name": c["name"] or c.get("oui") or c["id"], "ip": c["ip"]} for c in n["clients"] if c["id"] in new],
             "lan_out": out, "burst": burst, "silent": now - max(self.syslog.last or 0, self.t0) if self.syslog.senders else 0,
-            "sources": {"UniFi" if k == "unifi" else "AdGuard Home" if k == "adguard" else "Home Assistant": s[1].retry.error for k, s in list(self.run.items())},
+            "sources": {self._label(k): s[1].retry.error for k, s in list(self.run.items())},
+            "monitors": {"down": self.monitors.down(), "certs": self.monitors.certs() + self._certs()},
             "disk": bool(self.store.error)})
 
     # --- lecture ---
@@ -766,6 +814,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, app.usage(s)) if s in SPANS else self._send(400, {"error": "invalid", "field": "s"})
         if u.path == "/api/alerts":
             return self._send(200, {"rows": app.store.alerts(200)})
+        if u.path == "/api/modules":
+            return self._send(200, app.modules())
+        if u.path == "/api/monitors":
+            return self._send(200, {"rows": app.monitors.state()})
+        if u.path == "/api/monitor":
+            r = app.monitors.detail(p.get("id", [""])[0], num("h", 24, 1, 2160))
+            return self._send(200, r) if r else self._send(404, {"error": "not_found"})
         if u.path == "/api/device":
             ips = [i for i in p.get("ip", [""])[0].split(",") if App._is_ip(i)][:8]
             return self._send(200, app.device(ips)) if ips else self._send(400, {"error": "invalid", "field": "ip"})
@@ -917,7 +972,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/test":
             return self._send(200, app.test(b))
         if path == "/api/trust":
-            if b.get("src") not in SOURCES:
+            if b.get("src") not in SECRET:
                 raise Bad("invalid", "src")
             app.trust(b["src"])
             return self._send(200, {"ok": True})

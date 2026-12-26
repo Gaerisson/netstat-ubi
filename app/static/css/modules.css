@@ -1,0 +1,46 @@
+/* Surveillance et services */
+.shead { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; margin-bottom: .6rem; } .shead h2, .shead h3 { margin: 0; }
+.page-monitors .panel + .panel, .page-monitors > div > .panel, .page-services .panel { margin-top: 1rem; } .panel.flat { padding-block: .2rem; }
+.panel.start { max-width: 46rem; } .panel.start p { line-height: 1.55; }
+.warnt { color: var(--warn); }
+:is(.mname, .gname, .klist, .mstate, .inc, .nodes, .stop, .linked) .dot { margin-left: 0; flex: none; }
+.dot.none { background: var(--ink3); padding: 0; grid-column: auto; }
+.nfacts dd.good { color: var(--ok); } .nfacts dd.bad { color: var(--no); }
+
+.mlist, .klist, .inc, .nodes, .stores, .hosts { list-style: none; margin: 0; padding: 0; }
+.mlist li + li { border-top: 1px solid var(--ln); }
+.mcard { display: grid; grid-template-columns: minmax(9rem, 15rem) minmax(0, 1fr) 7rem 4.6rem 4.6rem 5.2rem; align-items: center; gap: 1rem; width: 100%; min-height: 62px; padding: .5rem .4rem; background: none; border: 0; border-radius: var(--r2); text-align: left; font-weight: 400; color: var(--ink); }
+.mcard:hover { background: var(--sf2); }
+.mname, .gname { display: flex; align-items: center; gap: .65rem; min-width: 0; } .mname > span { min-width: 0; } .mname b, .mname small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mfig { min-width: 0; } .mfig small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcard small, .klist small, .gname small { color: var(--ink3); font-size: .82rem; }
+.mfig b, .mfig small { display: block; font-variant-numeric: tabular-nums; } .mcard.down .mfig:nth-of-type(2) b { color: var(--no); }
+.mcard .pill { justify-self: end; }
+.beats { display: flex; gap: 2px; height: 30px; align-items: stretch; min-width: 0; }
+.beats i { flex: 1 1 0; min-width: 2px; max-width: 9px; border-radius: 3px; background: var(--ln); transition: transform .15s; } .beats i:hover { transform: scaleY(1.18); }
+.beats .ok { background: var(--ok); } .beats .no { background: var(--no); } .beats .wa { background: var(--warn); } .beats .ma { background: var(--w1); }
+.mcard.up .beats i:last-child { animation: beat 2.4s ease-in-out infinite; } @keyframes beat { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .mcard.up .beats i:last-child, .route .wire { animation: none; } }
+.klist { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: .2rem 1.6rem; } .klist li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .65rem; align-items: center; min-height: 46px; } .klist b, .klist small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mstate { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; margin: 0; } .mon section { margin-top: 1.2rem; } .mon .plot { min-height: 200px; }
+.inc li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .7rem; align-items: center; padding: .5rem 0; border-top: 1px solid var(--ln); } .inc li > div span { display: block; color: var(--ink3); font-size: .86rem; }
+.trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .7rem 1rem; align-items: end; }
+
+.nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 1rem 2.4rem; margin-bottom: 1.2rem; } .nodes h3 { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; margin: 0 0 .5rem; } .nodes h3 small { color: var(--ink3); font-weight: 400; }
+.stores { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: .4rem 2.4rem; }
+.level { display: grid; grid-template-columns: minmax(6.5rem, auto) minmax(0, 1fr) 3.4rem; align-items: center; gap: .1rem .7rem; padding: .28rem 0; } .level > span:first-child { overflow: hidden; text-overflow: ellipsis; } .level b { text-align: right; font-variant-numeric: tabular-nums; } .level small { grid-column: 2 / -1; color: var(--ink3); font-size: .8rem; }
+.level .track { height: 7px; border-radius: 4px; background: var(--sf2); overflow: hidden; } .level .track i { display: block; height: 100%; width: var(--v); border-radius: 4px; background: var(--ac); transition: width .6s ease; } .level.mid .track i { background: var(--warn); } .level.hot .track i { background: var(--no); }
+.offl { opacity: .62; }
+.hosts li { padding: .7rem 0; border-top: 1px solid var(--ln); display: grid; grid-template-columns: minmax(0, 1fr) minmax(8rem, 17rem); gap: .6rem 1.2rem; align-items: center; }
+.route { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(30px, 7rem) minmax(0, 1fr); gap: .9rem; align-items: center; } .stop { display: flex; align-items: center; gap: .6rem; min-width: 0; flex-wrap: wrap; } .stop a { display: block; overflow-wrap: anywhere; } .stop small { color: var(--ink3); width: 100%; overflow-wrap: anywhere; }
+.route .wire { height: 2px; background: repeating-linear-gradient(90deg, var(--in) 0 6px, transparent 6px 12px); background-size: 12px 2px; animation: wire 1s linear infinite; } @keyframes wire { to { background-position: 12px 0; } } .offl .wire { animation: none; }
+.tags { display: flex; gap: .4rem; flex-wrap: wrap; justify-content: flex-end; }
+.linked { display: grid; gap: .5rem; } .linked > div:not(.level) { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; } .linked .beats { width: 100%; }
+
+@media (max-width: 1000px) { .mcard { grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr) 6rem 4.4rem; } .mcard .m30, .mcard .pill { display: none; } }
+@media (max-width: 720px) {
+  .mcard { grid-template-columns: minmax(0, 1fr) auto auto; gap: .5rem .9rem; } .mcard .beats { grid-column: 1 / -1; grid-row: 2; height: 24px; } .mfig { text-align: right; } .mcard .mfig small { max-width: 30vw; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hosts li { grid-template-columns: minmax(0, 1fr); } .tags { justify-content: flex-start; } .route { grid-template-columns: minmax(0, 1fr); gap: .3rem; } .route .wire { display: none; } .route .stop:last-child { padding-left: 1.2rem; }
+}
+.nw { white-space: nowrap; }
+@media (max-width: 720px) { .rail { overflow: auto hidden; scrollbar-width: none; } .rail a { flex: 1 0 3.7rem; } }

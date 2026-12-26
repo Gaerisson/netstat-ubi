@@ -215,9 +215,9 @@ def serve(reply):
                 status, r = reply(self.command, self.path, json.loads(raw) if raw else None)
             else:
                 r = reply(self.path)
-            d = json.dumps(r).encode()
+            d = r.encode() if isinstance(r, str) else json.dumps(r).encode()
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/plain; charset=utf-8" if isinstance(r, str) else "application/json")
             self.send_header("Content-Length", str(len(d)))
             self.end_headers()
             self.wfile.write(d)

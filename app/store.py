@@ -19,6 +19,9 @@ create table if not exists hour(h int,k text,b int,n int,primary key(h,k,b)) wit
 create table if not exists vol(m int,id text,rx int,tx int,primary key(m,id)) without rowid;
 create table if not exists roll(h int,dev text,k text,key text,b int,n int,primary key(h,dev,k,key,b)) without rowid;
 create table if not exists metric(k text,t int,v real,primary key(k,t)) without rowid;
+create table if not exists beat(id text,t int,s int,ms real,primary key(id,t)) without rowid;
+create table if not exists beat_h(id text,h int,up int,n int,ms real,primary key(id,h)) without rowid;
+create table if not exists incident(i integer primary key,id text,t int,end int,why text);
 create table if not exists alert(i integer primary key,kind text,sev text,dev text,data text,t int,end int);
 create table if not exists known(id text primary key,t int) without rowid;
 """
@@ -326,6 +329,9 @@ class Store:
                     self.db.execute("delete from vol where m<?", (int(now - METRIC_DAYS * DAY) // VOL,))
                     self.db.execute("delete from roll where h<?", (int(now - ROLL_DAYS * DAY) // 3600,))
                     self.db.execute("delete from hour where h<?", (int(now // 3600) - 720,))
+                    self.db.execute("delete from beat where t<?", (int(now) - 2 * DAY,))
+                    self.db.execute("delete from beat_h where h<?", (int(now - 90 * DAY) // 3600,))
+                    self.db.execute("delete from incident where end<?", (int(now) - 90 * DAY,))
                 while self.used() > self.max_bytes:
                     with self.db:
                         n = self.db.execute("delete from ev where i in (select i from ev order by t limit max(500,(select count(*)/20 from ev)))").rowcount
@@ -498,6 +504,59 @@ class Store:
     def alerts(self, limit=200):
         rows = self._read("select * from alert order by i desc limit ?", (limit,))
         return [{**r, "data": json.loads(r["data"])} for r in rows]
+
+    # --- surveillance : battements (48 h), résumé par heure (90 jours), incidents ---
+
+    def beat_add(self, rows):
+        """rows : (sonde, seconde, code, ms) ; seuls 1 (joignable) et 0 (injoignable) comptent dans la disponibilité."""
+        with self.dblock, self.db:
+            self.db.executemany("insert or replace into beat values(?,?,?,?)", rows)
+            self.db.executemany("insert into beat_h values(?,?,?,1,?) on conflict(id,h) do update set up=up+excluded.up,n=n+1,ms=ms+excluded.ms",
+                                [(i, t // 3600, s, ms or 0) for i, t, s, ms in rows if s < 2])
+
+    def beat_ids(self):
+        return [r["id"] for r in self._read("select id from beat union select id from beat_h union select id from incident")]
+
+    def beat_forget(self, ids):
+        with self.dblock, self.db:
+            for t in ("beat", "beat_h", "incident"):
+                self.db.executemany(f"delete from {t} where id=?", [(i,) for i in ids])
+
+    def beats(self, i, since, last=0):
+        r = self._read("select t,s,ms from beat where id=? and t>=? order by t desc limit ?", (i, since, last or -1))
+        return r[::-1]
+
+    def beat_hours(self, i, since):
+        return self._read("select h,up,n,ms from beat_h where id=? and h>=? order by h", (i, since))
+
+    def uptime(self, i, since):
+        r = self._read("select sum(up) up,sum(n) n from beat_h where id=? and h>=?", (i, since // 3600))[0]
+        return round(100 * r["up"] / r["n"], 2) if r["n"] else None
+
+    def uptimes(self, now):
+        """Disponibilité de chaque sonde sur 24 h, 7 jours et 30 jours, et temps de réponse moyen sur 24 h."""
+        out = {}
+        for hours in (24, 168, 720):
+            for r in self._read("select id,sum(up) up,sum(n) n,sum(ms) ms from beat_h where h>? group by id", ((now // 3600) - hours,)):
+                x = out.setdefault(r["id"], {"up": {"24": None, "168": None, "720": None}, "avg": None})
+                x["up"][str(hours)] = round(100 * r["up"] / r["n"], 2)
+                if hours == 24 and r["up"]:
+                    x["avg"] = round(r["ms"] / r["up"], 1)
+        return out
+
+    def incident_open(self, i, t, why):
+        with self.dblock, self.db:
+            return self.db.execute("insert into incident(id,t,why) values(?,?,?)", (i, t, why)).lastrowid
+
+    def incident_close(self, n, t):
+        with self.dblock, self.db:
+            self.db.execute("update incident set end=? where i=? and end is null", (t, n))
+
+    def incidents_open(self):
+        return self._read("select i,id,t,why from incident where end is null")
+
+    def incidents(self, i, since, limit=100):
+        return self._read("select t,end,why from incident where id=? and (end is null or end>=?) order by t desc limit ?", (i, since, limit))
 
     def first_seen(self, ids):
         """Appareils jamais vus. Au tout premier appel, tout le monde est considéré comme connu."""

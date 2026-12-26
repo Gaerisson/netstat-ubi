@@ -10,19 +10,21 @@ from .net import Client, code
 RULES = {
     "wan_down": ("bad", None, 15), "wan_switch": ("warn", None, 0), "wan_lat": ("warn", 100, 60), "gw_cpu": ("warn", 90, 60), "gw_temp": ("bad", 85, 60),
     "ap_down": ("warn", None, 60), "new_dev": ("info", None, 0), "lan_out": ("bad", None, 0), "burst": ("warn", 600, 0), "silent": ("warn", 15, 0),
-    "source": ("warn", None, 120), "disk": ("bad", None, 0),
+    "source": ("warn", None, 120), "disk": ("bad", None, 0), "mon_down": ("bad", None, 0), "cert_exp": ("warn", 14, 0),
 }
 TEXT = {
     "fr": {"wan_down": "Connexion Internet coupée : {name}", "wan_switch": "Internet passe maintenant par {name}", "wan_lat": "Latence élevée sur {name} : {value} ms",
            "gw_cpu": "Processeur de la passerelle à {value} %", "gw_temp": "Passerelle à {value} °C", "ap_down": "Équipement hors ligne : {name}",
            "new_dev": "Nouvel appareil sur le réseau : {name} {ip}", "lan_out": "{name} a atteint Internet alors qu'il doit rester en local",
            "burst": "{value} connexions bloquées en une minute", "silent": "Aucun journal du pare-feu depuis {value} min", "source": "Source injoignable : {name}",
-           "disk": "Écriture impossible sur le disque", "test": "Message d'essai : les alertes arrivent bien", "over": "Terminé : "},
+           "disk": "Écriture impossible sur le disque", "mon_down": "Service injoignable : {name}", "cert_out": "Certificat expiré : {name}", "cert_exp": "Certificat bientôt expiré : {name}, {value} j",
+           "test": "Message d'essai : les alertes arrivent bien", "over": "Terminé : "},
     "en": {"wan_down": "Internet connection down: {name}", "wan_switch": "Internet now goes through {name}", "wan_lat": "High latency on {name}: {value} ms",
            "gw_cpu": "Gateway processor at {value}%", "gw_temp": "Gateway at {value} °C", "ap_down": "Equipment offline: {name}",
            "new_dev": "New device on the network: {name} {ip}", "lan_out": "{name} reached the Internet although it must stay local",
            "burst": "{value} blocked connections within a minute", "silent": "No firewall log for {value} min", "source": "Source unreachable: {name}",
-           "disk": "Cannot write to the disk", "test": "Test message: alerts are getting through", "over": "Over: "},
+           "disk": "Cannot write to the disk", "mon_down": "Service unreachable: {name}", "cert_out": "Certificate expired: {name}", "cert_exp": "Certificate expiring soon: {name}, {value} d",
+           "test": "Test message: alerts are getting through", "over": "Over: "},
 }
 
 
@@ -33,6 +35,8 @@ class _Blank(dict):
 
 def text(kind, data, lang, resolved=False):
     t = TEXT.get(lang, TEXT["en"])
+    if kind == "cert_exp" and data.get("value", 0) < 0:
+        kind = "cert_out"
     return ((t["over"] if resolved else "") + t[kind].format_map(_Blank(data))).strip()
 
 
@@ -112,6 +116,12 @@ class Alerts:
                 on["source", name] = {"name": name, "code": err}
         if f["disk"]:
             on["disk", ""] = {}
+        m = f.get("monitors") or {}
+        for x in m.get("down", ()):
+            on["mon_down", x["id"]] = {"name": x["name"]}
+        for x in m.get("certs", ()):
+            if x["days"] <= v("cert_exp"):
+                on["cert_exp", x["id"]] = {"name": x["name"], "value": x["days"]}
         return on, blind
 
     def check(self, f):

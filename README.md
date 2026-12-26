@@ -18,7 +18,9 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 | DHCP | Plages, baux, adresses libres et conflits ; réserver, modifier ou libérer une adresse, renommer ou bloquer un appareil |
 | Ports | Ouvertures de la passerelle et leur trafic réel ; ouvrir, suspendre ou fermer, avec source et durée limitées |
 | Réseau | Accès ISP 1 et ISP 2, débit et latence sur 7 jours, bornes, switchs |
-| Alertes | Coupure Internet, latence, nouvel appareil, rafale de blocages, etc. |
+| Surveillance | Sondes ping, TCP, page web, DNS et certificat : barres de disponibilité, temps de réponse, incidents, maintenance ; états d'Uptime Kuma |
+| Services | Machines, stockages et sauvegardes Proxmox ; domaines, destinations et certificats de NPM ou NPMplus |
+| Alertes | Coupure Internet, latence, nouvel appareil, rafale de blocages, service injoignable, certificat à renouveler, etc. |
 | Réglages | Tout se règle dans la page, sans fichier à modifier |
 
 - Français et anglais, six thèmes (quatre sombres, deux clairs), écran de téléphone compris.
@@ -26,6 +28,7 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 - Pays des adresses et carte du monde, à partir d'un fichier local facultatif.
 - Actions UniFi facultatives et éteintes au départ : clé d'écriture à part, code demandé, aperçu avant chaque changement, vérification sur la passerelle, annulation. Voir [la configuration](docs/CONFIGURATION.md#actions-unifi).
 - Switchs de toute marque lus par SNMP v2c ou v3, en lecture seule, s'ils respectent les tables standard.
+- Modules facultatifs, éteints au départ et en lecture seule : Uptime Kuma, Proxmox, Nginx Proxy Manager et NPMplus. Leurs informations apparaissent aussi dans la fiche des appareils concernés.
 - Alertes dans la page, et vers ntfy, Discord ou l'adresse de votre choix.
 - Python seul, sans aucune bibliothèque à installer. Aucune donnée ne sort de chez vous, sauf les alertes que vous configurez.
 

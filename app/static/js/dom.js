@@ -41,6 +41,7 @@ export function sync(box, items, key, make, update) {
 }
 
 export const P = {
+  monitors: "M3 12h4l2.5-6 5 12 2.5-6h4", pulse: "M3 12h4l2.5-6 5 12 2.5-6h4", services: "M12 3l8 4.5-8 4.5-8-4.5zM4 12l8 4.5 8-4.5M4 16.5l8 4.5 8-4.5",
   dhcp: "M4 5h16v14H4zM8 9h3M8 12h8M8 15h5M14 9h2", ports: "M3 12h10M9 8l4 4-4 4M14 4h6v16h-6",
   move: "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3", globe: "M12 3a9 9 0 1 0 .01 0M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18", speed: "M4 18a9 9 0 1 1 16 0M12 14l4-5M12 14h.01",
   overview: "M3 12h4l3-8 4 16 3-8h4", topology: "M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4", live: "M4 6h16M4 12h10M4 18h13", devices: "M3 5h13v9H3zM7 18h5M18 9h3v10h-5v-3", network: "M4 14h16v6H4zM8 17h.01M12 17h.01M12 14V9M7 7a7 7 0 0 1 10 0M9.5 9.5a3.5 3.5 0 0 1 5 0",

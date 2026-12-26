@@ -1,6 +1,7 @@
 import gzip, http.client, json, os, tempfile, threading, time, unittest
 from app.config import DEFAULT, Config
 from app.server import App, make
+from tests import test_modules as mods
 from tests.test_snmp import Fake, data
 from tests.test_store import ev
 
@@ -342,3 +343,55 @@ class Topology(Web):
         self.assertTrue(self.until(lambda: not self.js("GET", "/api/scan")[1]["on"]))
         self.assertEqual([x["ip"] for x in self.js("GET", "/api/scan")[1]["found"]], ["192.168.9.2"])
         self.assertEqual(self.js("POST", "/api/scan", {"stop": True})[0], 200)
+
+
+class Modules(Topology):
+    """Surveillance et modules facultatifs."""
+    def web(self, f):
+        w = mods.Web(f); self.addCleanup(w.close); return w
+
+    def kuma(self): return self.web(lambda m, p, h, b: (200, mods.METRICS, []))
+
+    def test_nothing_shows_when_everything_is_off(self):
+        self.assertEqual(self.app.status()["modules"], {})
+        self.assertEqual(self.js("GET", "/api/modules"), (200, {}))
+        self.assertEqual(self.js("GET", "/api/monitors"), (200, {"rows": []}))
+
+    def test_a_module_is_read_then_disappears_when_turned_off(self):
+        s, r = self.js("POST", "/api/settings", {"kuma": {"enabled": True, "url": self.kuma().url, "key": "uk1_essai"}})
+        self.assertEqual((s, r["conf"]["kuma"]["key"]), (200, True))
+        self.assertTrue(self.until(lambda: self.js("GET", "/api/modules")[1].get("kuma", {}).get("net")))
+        m = self.js("GET", "/api/modules")[1]["kuma"]
+        self.assertIsNone(m["error"]); self.assertEqual(m["net"]["monitors"][0]["id"], "1"); self.assertIn("kuma", self.app.status()["modules"])
+        self.js("POST", "/api/settings", {"kuma": {"enabled": False}})
+        self.assertEqual(self.js("GET", "/api/modules")[1], {})
+
+    def test_trying_a_module_saves_nothing(self):
+        u = self.kuma().url
+        self.assertEqual(self.js("POST", "/api/test", {"src": "kuma", "url": u})[1]["error"], "missing")
+        self.assertEqual(self.js("POST", "/api/test", {"src": "npm", "url": u, "password": "x"})[1]["error"], "missing")
+        self.assertEqual(self.js("POST", "/api/test", {"src": "kuma", "url": u, "key": "uk1_essai"})[1], {"ok": True, "error": None, "info": {"monitors": 3}})
+        self.assertEqual(self.app.conf["kuma"]["url"], "")
+
+    def test_the_saved_secret_never_goes_to_another_address(self):
+        self.app.conf.update({"npm": {"url": "http://192.0.2.1:81", "user": "a", "password": "b"}})
+        self.assertEqual(self.js("POST", "/api/test", {"src": "npm", "url": self.kuma().url})[1]["error"], "secret")
+
+    def test_a_monitor_runs_and_alerts(self):
+        w = self.web(lambda m, p, h, b: (503, "", []))
+        s, _ = self.js("POST", "/api/settings", {"monitors": {"a": {"name": "Site", "kind": "http", "target": w.url, "retries": 0}}})
+        self.assertEqual(s, 200)
+        self.assertTrue(self.until(lambda: self.js("GET", "/api/monitors")[1]["rows"][0]["state"] == "down"))
+        self.app.watch()
+        self.assertEqual([(a["kind"], a["data"]["name"]) for a in self.app.status()["alerts"]], [("mon_down", "Site")])
+        s, d = self.js("GET", "/api/monitor?id=a&h=24")
+        self.assertEqual((s, d["incidents"][0]["why"]), (200, "http:503"))
+        self.assertEqual(self.js("GET", "/api/monitor?id=zz")[0], 404)
+
+    def test_trying_a_monitor_saves_nothing(self):
+        w = self.web(lambda m, p, h, b: (200, "bonjour", []))
+        r = self.js("POST", "/api/test", {"src": "monitor", "kind": "http", "target": w.url})[1]
+        self.assertTrue(r["ok"]); self.assertGreaterEqual(r["info"]["ms"], 0); self.assertEqual(self.app.conf["monitors"], {})
+        self.assertEqual(self.js("POST", "/api/test", {"src": "monitor", "kind": "http", "target": w.url, "expect": "bonsoir"})[1]["error"], "text")
+        self.assertEqual(self.js("POST", "/api/test", {"src": "monitor", "kind": "ping", "target": ""})[1]["error"], "missing")
+        self.assertEqual(self.js("POST", "/api/test", {"src": "monitor", "kind": "ping", "target": "a b"})[0], 400)

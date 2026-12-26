@@ -69,6 +69,16 @@ def _hook(v):
     return v
 
 
+def _target(v):
+    """Cible d'une sonde : adresse, nom, ou adresse web ; jamais d'identifiants dedans."""
+    if not isinstance(v, str) or not 0 < len(v) <= 300 or re.search(r"[\s\x00-\x1f<>\"\\]", v):
+        raise ValueError
+    u = urlsplit(v if "://" in v else "//" + v)
+    if "@" in u.netloc or u.scheme not in ("", "http", "https") or not u.netloc:
+        raise ValueError
+    return v
+
+
 def _list(item, n):
     def f(v):
         if not isinstance(v, list) or len(v) > n:
@@ -145,6 +155,14 @@ SCHEMA = {
     "adguard": {"enabled": _bool, "url": _url, "user": _text(100), "password": _text(300)},
     "ha": {"enabled": _bool, "url": _url, "token": _text(1000), "gateway": _match(r"[a-z0-9_]{0,60}"),
            "aps": _list(_match(r"[a-z0-9_]{1,60}"), 20), "wifi": _list(_match(r"[a-z0-9_]{1,60}"), 20)},
+    "kuma": {"enabled": _bool, "url": _url, "key": _text(300)},
+    "proxmox": {"enabled": _bool, "url": _url, "token": _text(300)},
+    "npm": {"enabled": _bool, "url": _url, "user": _text(100), "password": _text(300)},
+    "monitors": Map(_slug, {"name": _text(60), "kind": _one("ping", "tcp", "http", "dns", "cert"), "target": _target, "port": _num(0, 65535),
+                            "every": _num(20, 3600), "timeout": _num(1, 30), "retries": _num(0, 10), "on": _bool, "pause": _bool,
+                            "dev": _text(60), "expect": _text(100)}, 100,
+                    {"name": "", "kind": "ping", "target": "", "port": 0, "every": 60, "timeout": 5, "retries": 2, "on": True, "pause": False,
+                     "dev": "", "expect": ""}),
     "syslog": {"senders": _list(_ip, 20)},
     "refresh": {"ui": _num(1, 60), "unifi": _num(5, 300), "adguard": _num(2, 60), "isp": _num(1, 30)},
     "keep": {"hours": _num(1, 720), "mb": _num(50, 20480)},
@@ -161,18 +179,19 @@ SCHEMA = {
     "overview": _list(_panel, 40), "views": _list(_view, 50), "hosts": _list(_host, 20),
 }
 SECRETS = (("unifi", "key"), ("actions", "key"), ("actions", "code"), ("adguard", "password"), ("ha", "token"),
+           ("kuma", "key"), ("proxmox", "token"), ("npm", "password"),
            ("alerts", "channels", "ntfy", "url"), ("alerts", "channels", "discord", "url"), ("alerts", "channels", "webhook", "url"),
            ("switches", "*", "community"), ("switches", "*", "password"))
 
 
-def check_switch(b):
-    """Fiche d'un commutateur vérifiée sans être enregistrée, pour l'essai de connexion."""
-    m, out = SCHEMA["switches"], {}
+def check(name, b):
+    """Fiche d'un commutateur ou d'une sonde vérifiée sans être enregistrée, pour un essai."""
+    m, out = SCHEMA[name], {}
     for k, f in m.items():
         try:
             out[k] = f(b.get(k, m.blank[k]))
         except (ValueError, TypeError):
-            raise Bad("invalid", "switches." + k) from None
+            raise Bad("invalid", f"{name}.{k}") from None
     return out
 
 
@@ -182,6 +201,9 @@ DEFAULT = {
     "unifi": {"enabled": False, "url": "", "key": "", "site": "default", "pin": ""},
     "adguard": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""},
     "ha": {"enabled": False, "url": "", "token": "", "pin": "", "gateway": "", "aps": [], "wifi": []},
+    "kuma": {"enabled": False, "url": "", "key": "", "pin": ""},
+    "proxmox": {"enabled": False, "url": "", "token": "", "pin": ""},
+    "npm": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""}, "monitors": {},
     "syslog": {"senders": []}, "refresh": {"ui": 1, "unifi": 10, "adguard": 3, "isp": 2}, "keep": {"hours": 24, "mb": 1024},
     "wans": {}, "devices": {}, "topo": {"nodes": {}, "links": {}}, "switches": {}, "overview": [], "views": [], "hosts": [],
     "alerts": {"rules": {}, "cooldown": 30, "sound": False,
@@ -276,7 +298,7 @@ class Config:
         with self.lock:
             new = copy.deepcopy(self.d)
             _merge(new, patch, SCHEMA)
-            for src, field in (("unifi", "key"), ("adguard", "password"), ("ha", "token")):
+            for src, field in (("unifi", "key"), ("adguard", "password"), ("ha", "token"), ("kuma", "key"), ("proxmox", "token"), ("npm", "password")):
                 old = self.d[src]
                 if new[src]["url"] != old["url"]:
                     if old["url"] and old[field] and not (isinstance(patch[src].get(field), str) and patch[src][field]) and patch[src].get(field, "") is not None:

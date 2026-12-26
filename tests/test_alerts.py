@@ -28,6 +28,19 @@ class Check(unittest.TestCase):
         w = {**WAN, "id": "WAN2", "up": False, "active": False, "ever": False}
         self.tick(wans=[w]); self.assertEqual(self.tick(60, wans=[w]), [])
 
+    def test_a_monitor_down_opens_at_once_then_resolves(self):
+        dn = {"down": [{"id": "a", "name": "NAS"}], "certs": []}
+        self.assertEqual(self.tick(monitors=dn), ["mon_down"]); self.assertEqual(self.tick(monitors={"down": [], "certs": []}), [])
+        self.assertEqual([(s[0], s[3]) for s in self.sent], [("mon_down", False), ("mon_down", True)])
+
+    def test_certificates_warn_under_the_threshold_only(self):
+        f = lambda n: {"down": [], "certs": [{"id": "a", "name": "site.test", "days": n}]}
+        self.assertEqual(self.tick(monitors=f(15)), []); self.assertEqual(self.tick(monitors=f(14)), ["cert_exp"])
+        self.assertEqual(self.a.active()[0]["data"], {"name": "site.test", "value": 14})
+        self.tick(monitors=f(-3)); self.assertEqual(self.a.active()[0]["data"]["value"], -3)
+        d = {"name": "site.test", "value": -3}
+        self.assertEqual(text("cert_exp", d, "fr"), "Certificat expiré : site.test"); self.assertEqual(text("cert_exp", d, "en"), "Certificate expired: site.test")
+
     def test_failover_is_a_single_event(self):
         a, b = {**WAN}, {**WAN, "id": "WAN2", "name": "4G", "active": False}
         self.tick(wans=[a, b]); self.tick(wans=[{**a, "active": False}, {**b, "active": True}])

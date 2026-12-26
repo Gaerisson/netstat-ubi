@@ -83,6 +83,7 @@ export async function device(ip, known) {
   const set = async p => { try { await save({ devices: { [id]: p } }); toast(L("Enregistré", "Saved")); } catch (e) { toast(L("Non enregistré : ", "Not saved: ") + e.code, "bad"); } };
   const row = (k, v) => v != null && v !== "" && v !== false && [h("dt", k), h("dd", v)];
   const t = events(evb, { filter: () => ({ dev: c?.ip || ip, hidden: true }), limit: 40, wan: false });
+  const linked = h("section", { hidden: true });
   const d = dialog(c?.name || nameOf(ip) || ip, [
     h("div.dhead", devIcon(c, true), h("div", h("b", typeName(c?.type)), h("span.n2", [src, c ? c.on === false ? L("hors ligne", "offline") : L("connecté", "online") : L("inconnu d'UniFi", "not known to UniFi")].filter(Boolean).join(", ")))),
     h("section", h("h3", L("Volumes", "Volumes")), vol, volg, since),
@@ -96,15 +97,17 @@ export async function device(ip, known) {
         h("label", L("Type d'appareil", "Device type"), typ),
         h("label.sw", hid, h("span", h("b", L("Masquer cet appareil", "Hide this device")), h("small", L("Il disparaît des listes et du direct. Ses connexions restent enregistrées.", "It leaves the lists and the live view. Its connections are still stored.")))),
         h("label.sw", lan, h("span", h("b", L("Doit rester en local", "Must stay local")), h("small", L("Vous êtes alerté s'il atteint Internet. NetStat Ubi observe, il ne bloque rien lui-même.", "You get an alert if it reaches the Internet. NetStat Ubi observes, it does not block anything itself.")))),
-        h("button", { type: "button", onclick: () => { d.close(); go({ dev: c?.ip || ip }); } }, icon("live"), L("Suivre en direct", "Follow live")), deviceActs(c, () => d.close()))),
+        h("button", { type: "button", onclick: () => { d.close(); go({ dev: c?.ip || ip }); } }, icon("live"), L("Suivre en direct", "Follow live")),
+        h("button", { type: "button", onclick: async () => { const m = await import("./monitor.js"); d.close(); m.edit(null, { kind: "ping", target: c?.ip || ip, name: c?.name || "", dev: id }); } }, icon("pulse"), L("Surveiller", "Monitor")), deviceActs(c, () => d.close()))),
     h("div.duo", h("section", h("h3", L("Applications", "Apps")), apps, appn), h("section", h("h3", L("Types de communication", "Kinds of traffic")), talks)),
     h("div.duo", h("section", h("h3", L("Pays", "Countries")), lands), h("section", h("h3", L("Alertes", "Alerts")), al)),
     h("div.duo", h("section", h("h3", L("Destinations", "Destinations")), dst), h("section", h("h3", "Services"), ports)),
-    h("section", h("h3", L("Dernières connexions", "Latest connections")), evb)], "wide");
+    linked, h("section", h("h3", L("Dernières connexions", "Latest connections")), evb)], "wide");
   hid.addEventListener("change", () => set({ hidden: hid.checked }));
   lan.addEventListener("change", () => set({ lan: lan.checked }));
   t.load();
   const where = c?.ip || ip;
+  import("./linked.js").then(m => m.linked(linked, { ip: where, id, name: c?.name || "", host: c?.host }, () => d.close())).catch(() => {});
   try {
     const x = await api("device?ip=" + encodeURIComponent(where)), none = { empty: L("Aucune connexion enregistrée pour cet appareil.", "No stored connection for this device.") };
     bars(dst, x.dst.slice(0, 8), { ...none, label: k => nameOf(k) || k }); bars(ports, x.port.slice(0, 8), { ...none, label: k => { const [p, pr] = String(k).split("/"); return port(+p) + " " + (pr || ""); } });

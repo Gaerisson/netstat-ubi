@@ -63,6 +63,21 @@ const SRC = {
     about: () => L("Facultatif. Sert de secours si vous ne pouvez pas créer de clé UniFi. Moins complet que la liaison directe, et ignoré quand elle fonctionne.", "Optional. A fallback if you cannot create a UniFi key. Less complete than the direct link, and ignored while that works."),
     fields: () => [field("ha.url", L("Adresse de Home Assistant", "Home Assistant address"), { ph: "http://192.168.1.3:8123", url: "http://" }), field("ha.token", L("Jeton d'accès longue durée", "Long-lived access token"), { type: "secret", help: L("Dans Home Assistant : votre profil, Sécurité.", "In Home Assistant: your profile, Security.") }), field("ha.gateway", L("Nom d'entité de la passerelle", "Gateway entity name"), { ph: "cloud_gateway_fiber", help: L("Le début commun de ses capteurs, sans « sensor. ».", "The common start of its sensors, without “sensor.”.") }), field("ha.aps", L("Noms d'entité des bornes", "Access point entity names"), { type: "list", help: L("Vide : recherche automatique.", "Blank: found automatically.") }), field("ha.wifi", L("Noms d'entité des réseaux Wi-Fi", "Wi-Fi network entity names"), { type: "list" })],
     info: i => L(`Home Assistant répond : ${num(i.clients)} appareils.`, `Home Assistant answers: ${num(i.clients)} devices.`) },
+  proxmox: { name: "Proxmox",
+    about: () => L("Facultatif. Montre vos nœuds, machines virtuelles, conteneurs, stockages et sauvegardes, et les rattache à vos appareils. Rien n'est modifié dans Proxmox.", "Optional. Shows your nodes, virtual machines, containers, storage and backups, and links them to your devices. Nothing is changed in Proxmox."),
+    help: () => h("ol.steps", h("li", L("Dans Proxmox : Centre de données, Permissions, Jetons d'API, Ajouter.", "In Proxmox: Datacenter, Permissions, API Tokens, Add.")), h("li", L("Dans Permissions, Ajouter, Permission de jeton : chemin /, rôle PVEAuditor (lecture seule).", "In Permissions, Add, API Token Permission: path /, role PVEAuditor (read only).")), h("li", L("Collez ici l'identifiant et le secret, sous la forme utilisateur@pam!nom=secret.", "Paste the identifier and the secret here, as user@pam!name=secret."))),
+    fields: () => [field("proxmox.url", L("Adresse de Proxmox", "Proxmox address"), { ph: "https://192.168.1.5:8006", url: "https://" }), field("proxmox.token", L("Jeton d'API", "API token"), { type: "secret" })],
+    info: i => L(`Proxmox répond : ${num(i.nodes)} nœud(s), ${num(i.guests)} machine(s).`, `Proxmox answers: ${num(i.nodes)} node(s), ${num(i.guests)} guest(s).`) },
+  npm: { name: "Nginx Proxy Manager",
+    about: () => L("Facultatif. Montre vos domaines, leur destination et leurs certificats. Fonctionne avec NPM et NPMplus, reconnus automatiquement. Rien n'est modifié.", "Optional. Shows your hosts, where they lead and their certificates. Works with NPM and NPMplus, detected automatically. Nothing is changed."),
+    help: () => h("p.hint", L("Conseil : créez un utilisateur dédié, sans double authentification, avec le droit Voir seulement sur les hôtes proxy et les certificats, et la visibilité sur tous les éléments.", "Tip: create a dedicated user, without two-factor sign-in, with View only rights on proxy hosts and certificates, and visibility on all items.")),
+    fields: () => [field("npm.url", L("Adresse de l'administration", "Admin address"), { ph: "http://192.168.1.6:81", url: "http://" }), field("npm.user", L("Adresse e-mail du compte", "Account email")), field("npm.password", L("Mot de passe", "Password"), { type: "secret" })],
+    info: i => L(`${i.plus ? "NPMplus" : "NPM"} répond : ${num(i.hosts)} domaine(s).`, `${i.plus ? "NPMplus" : "NPM"} answers: ${num(i.hosts)} host(s).`) },
+  kuma: { name: "Uptime Kuma",
+    about: () => L("Facultatif. Affiche l'état de vos sondes Uptime Kuma dans la page Surveillance. Les sondes se créent toujours dans Uptime Kuma ; la surveillance intégrée fonctionne sans lui.", "Optional. Shows your Uptime Kuma monitors in the Monitoring page. Monitors are still created in Uptime Kuma; built-in monitoring works without it."),
+    help: () => h("p.hint", L("La clé se crée dans Uptime Kuma 1.21 ou plus récent : Paramètres, Clés API. Attention : dès la première clé, Uptime Kuma n'accepte plus l'identifiant et le mot de passe sur sa page /metrics.", "The key is created in Uptime Kuma 1.21 or later: Settings, API Keys. Note: from the first key on, Uptime Kuma no longer accepts the username and password on its /metrics page.")),
+    fields: () => [field("kuma.url", L("Adresse d'Uptime Kuma", "Uptime Kuma address"), { ph: "http://192.168.1.7:3001", url: "http://" }), field("kuma.key", L("Clé API", "API key"), { type: "secret" })],
+    info: i => L(`Uptime Kuma répond : ${num(i.monitors)} sonde(s).`, `Uptime Kuma answers: ${num(i.monitors)} monitor(s).`) },
 };
 /** Réglage d'une source, partagé avec l'assistant : essaie d'abord, enregistre si la source répond. */
 export function source(name, done) {
@@ -83,7 +98,7 @@ export function source(name, done) {
     go.disabled = false;
   } }, h("p.about", X.about()), state, X.help?.(), fields.map(f => f.el), res, err, h("div.acts", go, trust, off));
   const draw = () => {
-    const s = S.status?.sources[name], used = S.conf[name].enabled;
+    const s = S.status?.sources[name] || S.status?.modules?.[name], used = S.conf[name].enabled;
     off.hidden = !used; trust.hidden = !used || s?.error !== "cert";
     state.className = "state " + (!used ? "" : s?.error ? "bad" : "good");
     fill(state, icon(!used ? "info" : s?.error ? "warn" : "check"), !used ? L("Non relié", "Not connected") : s?.error ? fault(s.error) : L("Relié et à jour", "Connected and up to date"));
@@ -129,6 +144,9 @@ const SECTIONS = {
   log: [() => L("Journal du pare-feu", "Firewall log"), "wall", journal],
   adguard: [() => "AdGuard Home", "dns", () => source("adguard")],
   ha: [() => "Home Assistant", "overview", () => source("ha")],
+  proxmox: [() => "Proxmox", "d-server", () => source("proxmox")],
+  npm: [() => "Nginx Proxy Manager", "globe", () => source("npm")],
+  kuma: [() => "Uptime Kuma", "pulse", () => source("kuma")],
   internet: [() => L("Accès Internet", "Internet connections"), "cable", () => {
     const w = S.net?.wans?.length ? S.net.wans : Object.keys(S.conf.wans).map(id => ({ id }));
     if (!w.length) return { el: h("p.empty", L("Les accès Internet apparaissent ici dès que la passerelle répond.", "Internet connections appear here as soon as the gateway answers.")) };
@@ -212,7 +230,7 @@ const go = id => { location.hash = "#/settings/" + id; dispatchEvent(new Event("
 export default function (root, _, id) {
   const cur = SECTIONS[id] ? id : "", X = SECTIONS[cur || "look"], sec = X[2](), nav = h("nav.subnav", { "aria-label": L("Réglages", "Settings") });
   const readers = () => Object.values(S.status?.switches || {}).filter(x => x.on);
-  const dot = k => k === "switches" ? readers().some(x => x.error) ? "bad" : readers().length ? "good" : "" : k === "log" ? S.status?.syslog.firewall ? "good" : S.status ? "warn" : "" : S.conf[k]?.enabled ? S.status?.sources[k]?.error ? "bad" : "good" : "";
+  const dot = k => k === "switches" ? readers().some(x => x.error) ? "bad" : readers().length ? "good" : "" : k === "log" ? S.status?.syslog.firewall ? "good" : S.status ? "warn" : "" : S.conf[k]?.enabled ? (S.status?.sources[k] || S.status?.modules?.[k])?.error ? "bad" : "good" : "";
   let last;
   const draw = () => {
     sec.draw?.();

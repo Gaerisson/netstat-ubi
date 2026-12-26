@@ -98,6 +98,39 @@ Réglages, Commutateurs. NetStat Ubi lit les ports, les débits, la position des
 - Une donnée absente du switch s'affiche « non fournie ».
 - **Chercher sur le réseau** est facultatif : un essai par adresse, 40 par seconde au plus, sur un réseau privé de 1024 adresses au plus, sans essayer aucun mot de passe. Un switch qui ne répond pas à cette recherche peut être ajouté à la main.
 
+## Surveillance
+
+La surveillance est intégrée et ne demande aucun autre logiciel. Une sonde s'ajoute depuis la page Surveillance ou depuis la fiche d'un appareil, 100 au plus.
+
+| Sonde | Ce qu'elle vérifie |
+|---|---|
+| Ping | L'adresse répond |
+| Port TCP | Le port accepte la connexion |
+| Page web | La page répond sans erreur et, si vous le voulez, contient un texte donné |
+| DNS | Le nom est résolu |
+| Certificat | Jours restants avant expiration |
+
+Une panne est déclarée après plusieurs échecs de suite, pas au premier ; le nombre d'essais, l'intervalle (20 s à 1 h) et le délai se règlent par sonde. La mise en maintenance suspend les mesures sans créer d'incident.
+
+- Si le système interdit le ping, la sonde l'indique au lieu d'annoncer une panne : choisissez alors Port TCP.
+- Les certificats auto-signés sont acceptés : la sonde mesure la disponibilité et l'expiration, pas la confiance.
+
+## Modules
+
+Tous sont facultatifs, éteints au départ et en lecture seule. Ils se règlent dans Réglages, avec un bouton d'essai. Un module éteint n'affiche rien.
+
+| Module | À fournir | Ce qui s'affiche |
+|---|---|---|
+| Uptime Kuma | Adresse, clé API (version 1.21 ou plus récente) | État et temps de réponse des sondes, dans Surveillance |
+| Proxmox | Adresse, jeton d'API avec le rôle PVEAuditor sur `/` | Nœuds, machines, conteneurs, stockages, sauvegardes, dans Services |
+| Nginx Proxy Manager, NPMplus | Adresse de l'administration, compte dédié | Domaines, destination, certificat, dans Services |
+
+- **Uptime Kuma** : dès la création d'une première clé, Uptime Kuma n'accepte plus l'identifiant et le mot de passe sur sa page `/metrics`. Vérifiez qu'aucun autre outil ne s'en sert. NetStat Ubi ne crée pas de sondes dans Uptime Kuma, qui n'a pas d'API officielle pour cela.
+- **NPM** : créez un utilisateur avec le droit Voir seulement sur les hôtes proxy et les certificats, la visibilité sur tous les éléments, et sans double authentification. NPM et NPMplus sont reconnus automatiquement.
+- **HTTPS** : l'empreinte du certificat est retenue à la première connexion, comme pour la passerelle.
+
+**Discord** : les alertes peuvent être envoyées dans un salon par un webhook (Réglages, Alertes), et le trafic Discord est reconnu dans Consommation. Le contenu des messages est chiffré et n'est pas visible.
+
 ## Alertes
 
 | Alerte | Seuil par défaut |
@@ -114,6 +147,8 @@ Réglages, Commutateurs. NetStat Ubi lit les ports, les débits, la position des
 | Journal muet | 15 min |
 | Source injoignable | après 2 min |
 | Disque plein | immédiat |
+| Service injoignable (sonde) | selon les essais de la sonde |
+| Certificat à renouveler | 14 jours avant |
 
 Chacune se désactive ou se règle dans Réglages, Alertes. Envoi possible vers ntfy, Discord ou une adresse au choix, avec un bouton d'essai. L'adresse au choix reçoit :
 

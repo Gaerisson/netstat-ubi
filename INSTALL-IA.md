@@ -51,7 +51,7 @@ docker compose ps
 
 Contrôle : l'état est `healthy`, et `http://localhost:8095/healthz` répond avec le code 200. En cas d'échec : `docker compose logs --tail 50`.
 
-**Avec Portainer** : `compose.yml` construit l'image depuis les sources. Construisez-la d'abord sur la machine Docker (`docker build -t netstat-ubi:1.4.1 .`), puis créez une pile avec `compose.yml` sans la ligne `build: .` et avec `pull_policy: never`.
+**Avec Portainer** : `compose.yml` construit l'image depuis les sources. Construisez-la d'abord sur la machine Docker (`docker build -t netstat-ubi:1.5.0 .`), puis créez une pile avec `compose.yml` sans la ligne `build: .` et avec `pull_policy: never`.
 
 **Sans Docker** : Python 3.12 suffit. Indiquez un dossier de données durable, puis lancez `python -m app.server` avec la variable `DATA_DIR`. Le démarrage automatique reste à configurer selon le système.
 
@@ -93,7 +93,7 @@ Si rien n'arrive :
 
 Les actions UniFi (réserver une adresse, ouvrir un port, bloquer un appareil) sont éteintes. Ne les activez que si la personne le demande : elle crée elle-même la clé d'écriture et choisit le code.
 
-À proposer, sans insister : AdGuard Home (requêtes DNS), second accès Internet, appareils qui doivent rester en local, alertes, fichier des pays. Voir [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+À proposer, sans insister : AdGuard Home (requêtes DNS), second accès Internet, appareils qui doivent rester en local, alertes, fichier des pays, sondes de surveillance, modules Uptime Kuma, Proxmox et NPM. La personne crée elle-même les clés et comptes en lecture seule, et les saisit dans la page. Voir [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Étape 7 : compte rendu
 

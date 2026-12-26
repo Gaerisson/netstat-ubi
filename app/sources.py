@@ -42,7 +42,7 @@ class Retry:
         self.fails += 1
         self.error = code(x)
         # Un service qui refuse nos identifiants bannit l'adresse après plusieurs échecs : on n'insiste pas.
-        return 600 if self.error in ("auth", "cert") else min(60, 2 ** self.fails)
+        return 600 if self.error in ("auth", "cert", "2fa") else min(60, 2 ** self.fails)
 
 
 class Poller:

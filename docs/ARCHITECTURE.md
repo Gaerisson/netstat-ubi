@@ -24,6 +24,8 @@ Home Assistant   <-- facultatif --------- sources.HomeAssistant     |          |
 | `app/topology.py` | Plan du réseau : UniFi, puis SNMP, puis déductions ; les retouches manuelles priment |
 | `app/modules/snmp.py` | Lecture SNMP v2c et v3 (IF-MIB, LLDP-MIB, BRIDGE-MIB, Q-BRIDGE-MIB) |
 | `app/modules/scan.py` | Recherche de switchs sur un réseau privé, lancée à la main |
+| `app/modules/monitor.py` | Sondes ping, TCP, HTTP, DNS et certificat, incidents, disponibilité |
+| `app/modules/kuma.py`, `proxmox.py`, `npm.py` | Lecture d'Uptime Kuma (`/metrics`), de Proxmox (`/api2/json`), de NPM et NPMplus (`/api`) |
 | `app/alerts.py` | Règles, délais, messages FR/EN, envois |
 | `app/config.py` | Validation et enregistrement des réglages |
 | `app/server.py` | Page, API, flux en direct, accès |
@@ -54,6 +56,8 @@ Toutes les adresses demandent une session si un mot de passe est réglé, sauf `
 | `GET` ou `POST /api/settings` | Réglages, secrets masqués |
 | `POST /api/test`, `/api/trust` | Essai d'une source, acceptation d'un certificat |
 | `GET` ou `POST /api/scan` | État de la recherche de switchs, lancement ou arrêt |
+| `GET /api/modules` | État et données des modules allumés |
+| `GET /api/monitors`, `/api/monitor?id=&h=` | Sondes, mesures et incidents d'une sonde |
 | `GET /api/control` | DHCP, ouvertures de port, état du verrou, journal des actions |
 | `POST /api/act/{unlock,code,lock,forget,plan,do,undo}` | Verrou, aperçu, exécution et annulation d'une action |
 | `GET /healthz` | État du service |
