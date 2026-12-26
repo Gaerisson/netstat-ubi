@@ -1,5 +1,8 @@
 name: tests
-on: [push, pull_request]
+on:
+  push:
+    branches-ignore: [stable]
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -22,3 +25,31 @@ jobs:
       - run: curl -fsS http://127.0.0.1:8095/ | grep -q "NetStat Ubi"
       - if: always()
         run: docker compose logs --tail 50
+  publish:                # main seulement, tests verts : image privée, puis « stable » que Portainer surveille
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [python, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: publish
+    permissions:
+      contents: write
+      packages: write
+    env:
+      IMAGE: ghcr.io/gaerisson/netstat-ubi
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: echo "VERSION=$(python3 -c 'import app; print(app.VERSION)')" >> "$GITHUB_ENV"
+      - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ github.token }}
+      - name: Publier la version si elle est nouvelle
+        run: |
+          if docker manifest inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "$VERSION existe déjà : inchangée"
+          else
+            docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE:$VERSION" -t "$IMAGE:latest" .
+            docker push "$IMAGE:$VERSION"
+            docker push "$IMAGE:latest"
+          fi
+      - run: git push origin HEAD:refs/heads/stable

@@ -86,3 +86,13 @@ docker compose restart
 ```
 
 Sans ce fichier, tout fonctionne sauf les pays et la carte du monde.
+
+## Mise à jour automatique avec Portainer
+
+À chaque nouvelle version envoyée sur `main`, GitHub lance les tests, publie l'image privée `ghcr.io/gaerisson/netstat-ubi`, puis avance la branche `stable`. Une stack Portainer de type « Repository » suit cette branche :
+
+- fichier `portainer.yml`, référence `refs/heads/stable`, « GitOps updates » par interrogation (5 min) ;
+- un accès au dépôt et au registre `ghcr.io` enregistré dans Portainer ;
+- un volume `netlive_data` déjà créé : il n'est jamais supprimé avec la stack.
+
+Pour publier une version : changer le numéro dans `app/__init__.py`, `compose.yml` et `portainer.yml` (un test vérifie qu'ils concordent). Un numéro déjà publié n'est jamais remplacé. Pour revenir en arrière : remettre l'ancien numéro d'image dans `portainer.yml`, sur la branche `stable`.

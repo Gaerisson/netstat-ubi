@@ -1,0 +1,45 @@
+# Stack Portainer reliée au dépôt : suivre la branche « stable », que GitHub avance une fois l'image publiée.
+# Les réglages vivent dans le volume (config.json) ; ces variables ne servent qu'à un premier démarrage.
+# Leurs valeurs se saisissent dans Portainer (Environment variables), jamais ici.
+services:
+  netlive:
+    image: ghcr.io/gaerisson/netstat-ubi:1.1.0
+    container_name: netlive
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8095}:8095/tcp"
+      - "${SYSLOG_PORT:-5514}:5514/udp"
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+      NETLIVE_AUTH: ${NETLIVE_AUTH:-off}
+      NETLIVE_PASSWORD: ${NETLIVE_PASSWORD:-}
+      GATEWAY_IP: ${GATEWAY_IP:-}
+      ADGUARD_URL: ${ADGUARD_URL:-}
+      ADGUARD_USER: ${ADGUARD_USER:-}
+      ADGUARD_PASSWORD: ${ADGUARD_PASSWORD:-}
+      HA_URL: ${HA_URL:-}
+      HA_TOKEN: ${HA_TOKEN:-}
+      CAMERAS: ${CAMERAS:-}
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8095/healthz', timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 10s
+volumes:
+  data:
+    external: true        # volume existant : jamais supprimé avec la stack
+    name: netlive_data
