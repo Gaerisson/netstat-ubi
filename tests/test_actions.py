@@ -433,6 +433,15 @@ class Vues(Pass):
         r = ports_view(self.gw.rest["portforward"], inbound, [])[0]
         self.assertEqual((r["port"], r["to"], r["hits"], r["ips"], r["last"], r["cc"], r["on"], r["until"]), ("443", "192.0.2.20", 7, 2, 12, ["FR", "DE"], True, 0))
 
+    def test_ports_vus_avant_redirection(self):
+        """La passerelle note la connexion avant redirection : destination publique et port extérieur."""
+        rules = [{"_id": "a", "name": "Bureau", "enabled": True, "log": True, "proto": "tcp", "dst_port": "16375", "fwd": "192.0.2.20", "fwd_port": "22"}, {"_id": "b", "name": "Jeu", "enabled": True, "proto": "udp", "dst_port": "27015", "fwd": "192.0.2.20", "fwd_port": "27015"}]
+        x = {"src": "198.51.100.1", "cc": "FR", "p": 16375, "pr": "TCP", "dst": "203.0.113.9", "b": 0, "redir": 1, "n": 5, "t": 9}
+        after = {**x, "p": 22, "dst": "192.0.2.20", "redir": 0}
+        a, b = ports_view(rules, [x, after, {**x, "p": 22, "n": 40}], [])
+        self.assertEqual((a["hits"], a["ips"], a["last"], a["logged"]), (5, 1, 9, True))
+        self.assertEqual((b["hits"], b["logged"]), (0, False))
+
 
 if __name__ == "__main__":
     unittest.main()

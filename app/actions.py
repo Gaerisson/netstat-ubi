@@ -194,13 +194,18 @@ def ports_view(rules, inbound, expires):
     """Ouvertures, avec le trafic réellement vu par le pare-feu sur chacune (24 h)."""
     ends, out = {e["id"]: e for e in expires}, []
     for r in rules:
-        d, span = _rule(r), ports(r.get("fwd_port") or r.get("dst_port")) or []
-        hits = [x for x in inbound if not x["b"] and x["dst"] == d["to"] and any(a <= (x["p"] or 0) <= b for a, b in span) and str(x["pr"]).lower() in d["proto"]]
+        d = _rule(r)
+        out_, in_ = (ports(r.get(k)) or [] for k in ("dst_port", "fwd_port"))
+        mine = [x for x in inbound if not x["b"] and str(x["pr"]).lower() in d["proto"]]
+        on = lambda x, span: any(a <= (x["p"] or 0) <= b for a, b in span)
+        # Avant redirection, la passerelle note l'adresse publique et le port extérieur ; après, l'appareil et son port.
+        # Une même connexion peut donner les deux lignes : ne compter que les premières quand elles existent.
+        hits = [x for x in mine if x.get("redir") and on(x, out_)] or [x for x in mine if not x.get("redir") and x["dst"] == d["to"] and on(x, in_ or out_)]
         cc = {}
         for x in hits:
             cc[x["cc"]] = cc.get(x["cc"], 0) + x["n"]
         e = ends.get(r.get("_id"), {})
-        out.append({"id": r.get("_id"), **d, "admin": _admin(d["to_port"] or d["port"]), "until": e.get("at", 0), "err": e.get("err", ""), "hits": sum(x["n"] for x in hits), "ips": len({x["src"] for x in hits}),
+        out.append({"id": r.get("_id"), **d, "admin": _admin(d["to_port"] or d["port"]), "until": e.get("at", 0), "err": e.get("err", ""), "logged": bool(hits or r.get("log")), "hits": sum(x["n"] for x in hits), "ips": len({x["src"] for x in hits}),
                     "last": max((x["t"] for x in hits), default=0), "cc": [k for k in sorted(cc, key=lambda k: -cc[k]) if k][:6]})
     return out
 

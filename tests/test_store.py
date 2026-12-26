@@ -214,12 +214,17 @@ class World(Base):
         self.assertEqual(sorted(self.st.panels(hide=["192.168.1.9"])["world"]), [["CN", 0, 1, 0, 0], ["US", 0, 0, 1, 0]])
         self.now += 3600; self.assertEqual(self.st.panels()["world"], [])
 
+    def test_inbound_keeps_redirections_apart(self):
+        k = dict(s="in", src="198.51.100.7", p=22)
+        self.st.add(ev(self.now, redir=1, dst="203.0.113.9", **k)); self.st.add(ev(self.now, redir=0, dst="192.168.1.2", **k)); self.st.flush(True)
+        self.assertEqual({x["dst"]: x["redir"] for x in self.st.inbound(50)}, {"203.0.113.9": 1, "192.168.1.2": 0})
+
     def test_inbound_details(self):
         a = dict(s="in", src="203.0.113.7", dst="192.168.1.2", p=22, rule="Bloquer", b=1, cc="CN")
         for t in (-7200, -60, -30): self.st.add(ev(self.now + t, **a))
         self.st.add(ev(self.now - 90000, **{**a, "p": 23})); self.st.add(ev(self.now - 5)); self.st.flush(True)
         r = self.st.inbound(50); self.assertEqual(len(r), 1)
-        self.assertEqual(r[0], {"src": "203.0.113.7", "cc": "CN", "p": 22, "pr": "TCP", "dst": "192.168.1.2", "rule": "Bloquer", "b": 1, "n": 3,
+        self.assertEqual(r[0], {"src": "203.0.113.7", "cc": "CN", "p": 22, "pr": "TCP", "dst": "192.168.1.2", "rule": "Bloquer", "b": 1, "redir": 0, "n": 3,
                                 "t0": int((self.now - 7200) * 1000), "t": int((self.now - 30) * 1000)})
 
     def test_daily_volume_from_minute_averages(self):

@@ -517,7 +517,7 @@ class Store:
 
     def inbound(self, limit=100):
         """Tentatives venues d'Internet sur 24 h, regroupées par source, service et règle ; les plus récentes d'abord."""
-        return self._read("select src,cc,p,pr,dst,rule,b,sum(n) n,min(t) t0,max(t) t from ev where t>? and s='in' group by src,cc,p,pr,dst,rule,b order by t desc limit ?",
+        return self._read("select src,cc,p,pr,dst,rule,b,redir,sum(n) n,min(t) t0,max(t) t from ev where t>? and s='in' group by src,cc,p,pr,dst,rule,b,redir order by t desc limit ?",
                           (int((self.clock() - DAY) * 1000), limit))
 
     def volume(self, days=7):
