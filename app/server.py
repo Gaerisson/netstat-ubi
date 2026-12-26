@@ -25,11 +25,14 @@ from urllib.parse import parse_qs, urlsplit
 from . import VERSION
 from .alerts import Alerts, Notifier
 from .apps import APPS, TALKS
-from .config import Bad, Config, _url
+from .config import Bad, Config, _url, check_switch
 from .kinds import kind
+from .modules.scan import Scan
+from .modules.snmp import Agent, Switch
 from .net import code
 from .sources import AdGuard, Domains, Geo, HomeAssistant, Poller, Syslog
 from .store import Store
+from .topology import build
 from .unifi import Unifi, measures
 from .usage import Meter
 
@@ -125,6 +128,7 @@ class App:
         self.ips, self.last_seen, self.out_seen, self.measured, self.slow_data = {}, {}, {}, None, {}
         self.cache, self.cache_t, self.slow_t = {}, 0, -99.
         self.meter, self.known, self.flows, self.flow_lock = Meter(), {}, {}, threading.Lock()
+        self.scan = Scan()
         self.files = self._files()
         self.reload()
 
@@ -169,7 +173,8 @@ class App:
     def close(self):
         self.stop.set()
         self.wake.set()
-        for _, _, stop in self.run.values():
+        self.scan.stop()
+        for _, _, stop in list(self.run.values()):
             stop.set()
         self.store.close()
 
@@ -200,6 +205,10 @@ class App:
                 self.stop.wait(1)
 
     # --- réglages à chaud ---
+    @staticmethod
+    def _switch(c):
+        return Switch(Agent(c["host"], c["port"], c["version"], c["community"], c["user"], c["auth"], c["password"]))
+
     def _make(self, name, c, on_pin=None, pin=None, period=None):
         k = {"fetch": self.fetch.get(name), "pin": c["pin"] if pin is None else pin, "on_pin": on_pin, "period": period}
         if name == "unifi":
@@ -229,6 +238,19 @@ class App:
                     stop = threading.Event()
                     # une ancienne source qui finit son dernier appel ne doit plus rien écrire dans les réglages
                     self.run[name] = (sig, self._make(name, c, lambda v, n=name, s=stop: s.is_set() or conf.pin(n, v), period=period), stop)
+                    if self.started:
+                        self._launch(name)
+            want = {"switch:" + k: c for k, c in conf["switches"].items() if c["enabled"] and c["host"]}
+            for name in {*want, *(n for n in self.run if n.startswith("switch:"))}:
+                c, old = want.get(name), self.run.get(name)
+                sig = dumps({k: v for k, v in c.items() if k != "name"}) if c else None
+                if old and old[0] == sig:
+                    continue
+                if old:
+                    old[2].set()
+                    del self.run[name]
+                if c:
+                    self.run[name] = (sig, self._switch(c), threading.Event())
                     if self.started:
                         self._launch(name)
             self.cache_t = 0
@@ -300,6 +322,8 @@ class App:
     def test(self, b):
         """Essaie une source avec les valeurs saisies, sans rien enregistrer."""
         name = b.get("src")
+        if name == "switch":
+            return self._test_switch(b)
         if name in self.conf["alerts"]["channels"]:
             if not self.conf["alerts"]["channels"][name]["url"]:
                 return {"ok": False, "error": "missing"}
@@ -336,6 +360,26 @@ class App:
         finally:
             if hasattr(src.fetch, "close"):
                 src.fetch.close()
+
+    def _test_switch(self, b):
+        """Une lecture du commutateur avec les valeurs saisies, complétées par celles déjà enregistrées."""
+        old = self.conf["switches"].get(b["id"]) if isinstance(b.get("id"), str) else None
+        if not (b.get("host") or old):
+            return {"ok": False, "error": "missing"}
+        c = check_switch({**(old or {}), **{k: v for k, v in b.items() if k not in ("src", "id") and not (k in ("community", "password") and v == "")}})
+        if not (c["community"] if c["version"] == "2c" else c["user"]):
+            return {"ok": False, "error": "missing"}
+        field = "community" if c["version"] == "2c" else "password"
+        if old and (c["host"], c["port"]) != (old["host"], old["port"]) and old[field] and not b.get(field):
+            return {"ok": False, "error": "secret"}         # même règle que pour les autres sources
+        s = self._switch(c)
+        try:
+            s.poll()
+        except Exception as x:
+            return {"ok": False, "error": code(x)}
+        n = s.net
+        return {"ok": True, "error": None, "info": {"name": n["name"], "model": n["descr"][:80], "brand": n["brand"], "ports": len(n["ports"]),
+                                                    "neigh": len(n["neigh"]), "fdb": len(n["fdb"]), "poe": any(p["poe"] is not None for p in n["ports"])}}
 
     # --- réseau : passerelle, appareils, connexions Internet ---
     def raw_net(self):
@@ -387,9 +431,19 @@ class App:
         for name in SOURCES:
             r = self.source(name)
             src[name] = {"on": bool(r), "error": r.retry.error if r else None, "last": int(r.retry.last * 1000) if r and r.retry.last else None}
-        return {"sources": src, "alerts": self.alerts.active(), "disk": bool(self.store.error), "geo": self.geo.active, "seq": self.conf.seq, "version": VERSION,
+        sw = {k: {"on": bool(r := self.source("switch:" + k)), "error": r.retry.error if r else None, "last": int(r.retry.last * 1000) if r and r.retry.last else None}
+              for k in self.conf["switches"]}
+        return {"sources": src, "switches": sw, "alerts": self.alerts.active(), "disk": bool(self.store.error), "geo": self.geo.active, "seq": self.conf.seq, "version": VERSION,
                 "syslog": {"on": bool(s.senders), "last": int(s.last_event) * 1000 if s.last_event and s.last_event < 1e11 else s.last_event, "heard": bool(s.received),
                            "rejected": s.rejected_from, "skew": bool(s.skew), "dropped": s.dropped, "unknown": s.unknown, "firewall": bool(s.firewall)}}
+
+    def topo(self, net):
+        """Arbre du réseau : la passerelle, ce que disent les commutateurs, puis les corrections faites à la main."""
+        sw = {}
+        for k, c in self.conf["switches"].items():
+            if r := self.source("switch:" + k):
+                sw[k] = {"name": c["name"], "host": c["host"], "error": r.retry.error, "net": r.net or {}}
+        return build(net, sw, self.conf["topo"])
 
     def parts(self):
         """Parties de la page, calculées et mises en forme une fois pour tous les écrans ouverts."""
@@ -400,7 +454,7 @@ class App:
                 hide = {c["ip"] for c in net["clients"] if c["hidden"] and c["ip"]}
                 pan = self.store.panels(hide)
                 pan["cc"] = {i: c for k in ("att", "dst") for i, *_ in pan[k] if (c := self.geo.get(i))}
-                for k, v in (("net", net), ("isp", self.isp), ("panels", pan), ("status", self.status()), ("slow", self.slow_data)):
+                for k, v in (("net", net), ("isp", self.isp), ("panels", pan), ("status", self.status()), ("slow", self.slow_data), ("topo", self.topo(net))):
                     s = dumps(v)
                     if self.cache.get(k, (0, None))[1] != s:
                         self.cache[k] = (self.cache.get(k, (0,))[0] + 1, s)
@@ -658,6 +712,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, app.search(p, num("limit", 300, 1, 1000))[0])
         if u.path == "/api/export.csv":
             return self._csv(*app.search(p, 20000))
+        if u.path == "/api/scan":
+            return self._send(200, app.scan.state({c["ip"]: (c["name"], c["id"]) for c in app.net()["clients"] if c["ip"]}))
         if u.path == "/api/settings":
             return self._send(200, {"conf": app.conf.public(), "rules": app.alerts.rules(), "errors": app.notifier.errors, "syslog_port": app.sysport})
         if u.path == "/api/series":
@@ -773,6 +829,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise Bad("invalid", "src")
             app.trust(b["src"])
             return self._send(200, {"ok": True})
+        if path == "/api/scan":
+            if b.get("stop"):
+                app.scan.stop()
+                return self._send(200, {"ok": True})
+            try:
+                ok = app.scan.start(b["net"] if isinstance(b.get("net"), str) else "")
+            except ValueError:
+                raise Bad("invalid", "net") from None
+            return self._send(200 if ok else 409, {"ok": ok} if ok else {"error": "busy"})
         if path == "/api/geo":
             return self._send(200, app.get_geo())
         if path == "/api/logout":

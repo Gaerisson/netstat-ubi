@@ -3,7 +3,7 @@
 Tout tourne sur cette machine avec un réseau inventé (voir fake.py). Rien n'est envoyé ailleurs."""
 import json, os, random, sys, tempfile, threading, time
 from app.store import VOL
-from . import fake
+from . import fake, switch
 
 sys.stdout.reconfigure(encoding="utf-8")
 SETUP = "--setup" in sys.argv     # montre l'assistant de premier démarrage au lieu du réseau déjà réglé
@@ -65,6 +65,7 @@ def main():
     if not SETUP:
         app.conf.update({"unifi": {"enabled": True, "url": unifi, "key": "cle-de-demonstration"}, "adguard": {"enabled": True, "url": adguard},
                          "devices": {ip: {"lan": True} for ip in fake.LOCAL}})
+        app.conf.update({"switches": switch.start(stop)})
         app.conf.d["setup"] = True
         history(app, net)
     app.reload()

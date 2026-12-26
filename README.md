@@ -14,6 +14,7 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 | Direct | Tableau des connexions et des requêtes DNS, panneau de filtres (période, appareil, application, pays, port, etc.), recherche dans l'historique, export CSV |
 | Consommation | Volume reçu et envoyé par appareil sur 1 h, 24 h ou 7 jours, applications, types de communication, pays |
 | Appareils | Chaque appareil avec son icône et sa fiche : volumes, applications, destinations, pays, blocages, signal Wi-Fi, débit ; renommer, masquer, surveiller |
+| Topologie | Plan du réseau dessiné tout seul : accès, passerelle, switchs, bornes, appareils, avec débit, port, vitesse et PoE ; tout se déplace, se renomme, se regroupe ou se masque |
 | Réseau | Accès ISP 1 et ISP 2, débit et latence sur 7 jours, bornes, switchs |
 | Alertes | Coupure Internet, latence, nouvel appareil, rafale de blocages, etc. |
 | Réglages | Tout se règle dans la page, sans fichier à modifier |
@@ -21,6 +22,7 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 - Français et anglais, six thèmes (quatre sombres, deux clairs), écran de téléphone compris.
 - Autant de tableaux de bord que voulu, ouverts par un lien `/v/nom`, avec un mode pour écran mural.
 - Pays des adresses et carte du monde, à partir d'un fichier local facultatif.
+- Switchs de toute marque lus par SNMP v2c ou v3, en lecture seule, s'ils respectent les tables standard.
 - Alertes dans la page, et vers ntfy, Discord ou l'adresse de votre choix.
 - Python seul, sans aucune bibliothèque à installer. Aucune donnée ne sort de chez vous, sauf les alertes que vous configurez.
 

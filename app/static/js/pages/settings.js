@@ -3,6 +3,7 @@ import { S, on, api, save, connect, nameOf, wanColor } from "../state.js";
 import { L, num, ago, cur, fault, ruleName, pick } from "../i18n.js";
 import { editView } from "./live.js";
 import { describe } from "./view.js";
+import { switches } from "../switches.js";
 
 const get = (o, path) => path.split(".").reduce((x, k) => x?.[k], o);
 const nest = (path, v) => path.split(".").reduceRight((x, k) => ({ [k]: x }), v);
@@ -10,7 +11,7 @@ const merge = (a, b) => { for (const k in b) a[k] = b[k] && typeof b[k] === "obj
 const list = v => v.split(/[\s,;]+/).filter(Boolean);
 
 /** Champ relié à un réglage : `path` dit où il se range, `get()` donne la valeur à enregistrer. */
-function field(path, label, o = {}) {
+export function field(path, label, o = {}) {
   const v = o.value ?? get(S.conf, path), note = h("small.err", { role: "alert" });
   let e, read;
   if (o.type === "switch") {
@@ -26,8 +27,8 @@ function field(path, label, o = {}) {
   else { e = h("input", { type: "text", value: v ?? "", placeholder: o.ph || "", maxlength: o.max || 300, spellcheck: "false", autocomplete: "off", ...(o.url && { inputmode: "url" }) }); read = () => { const x = e.value.trim(); return o.url && x && !/^https?:\/\//i.test(x) ? o.url + x : x; }; }
   return { path, e, note, get: read, el: h("label.fld", h("span", label), o.unit ? h("span.unit", e, h("i", o.unit)) : e, o.help && h("small", o.help), note) };
 }
-const patch = fields => fields.reduce((a, f) => merge(a, nest(f.path, f.get())), {});
-const blame = (fields, x, err) => {
+export const patch = fields => fields.reduce((a, f) => merge(a, nest(f.path, f.get())), {});
+export const blame = (fields, x, err) => {
   for (const f of fields) { text(f.note, ""); f.e.removeAttribute("aria-invalid"); }
   const f = x.field && fields.find(f => f.path === x.field || f.path.startsWith(x.field + ".") || x.field.startsWith(f.path + "."));
   if (f) { text(f.note, fault(x.code)); f.e.setAttribute("aria-invalid", "true"); f.e.focus(); text(err, ""); } else text(err, x ? fault(x.code) : "");
@@ -117,6 +118,7 @@ const SECTIONS = {
   look: [() => L("Apparence", "Appearance"), "star", () => ({ el: h("div.set", h("h3", L("Sur cet appareil", "On this device")), h("div.fld", h("span", L("Langue", "Language")), langs()), h("div.fld", h("span", L("Thème", "Theme")), themes(theme.own, t => theme.set(t))),
     h("h3", L("Pour tous les nouveaux écrans", "For every new screen")), form([field("lang", L("Langue", "Language"), { opts: [["auto", L("Celle du navigateur", "The browser's")], ["fr", "Français"], ["en", "English"]] }), field("theme", L("Thème", "Theme"), { opts: [["auto", L("Clair ou sombre selon l'appareil", "Light or dark, following the device")], ...theme.list.map(t => [t, NAMES[t]()])] })], () => theme.base(S.conf.theme))) })],
   unifi: [() => L("Passerelle UniFi", "UniFi gateway"), "network", () => source("unifi")],
+  switches: [() => L("Commutateurs", "Switches"), "d-network", () => switches()],
   log: [() => L("Journal du pare-feu", "Firewall log"), "wall", journal],
   adguard: [() => "AdGuard Home", "dns", () => source("adguard")],
   ha: [() => "Home Assistant", "overview", () => source("ha")],
@@ -184,7 +186,8 @@ const go = id => { location.hash = "#/settings/" + id; dispatchEvent(new Event("
 
 export default function (root, _, id) {
   const cur = SECTIONS[id] ? id : "", X = SECTIONS[cur || "look"], sec = X[2](), nav = h("nav.subnav", { "aria-label": L("Réglages", "Settings") });
-  const dot = k => k === "log" ? S.status?.syslog.firewall ? "good" : S.status ? "warn" : "" : S.conf[k]?.enabled ? S.status?.sources[k]?.error ? "bad" : "good" : "";
+  const readers = () => Object.values(S.status?.switches || {}).filter(x => x.on);
+  const dot = k => k === "switches" ? readers().some(x => x.error) ? "bad" : readers().length ? "good" : "" : k === "log" ? S.status?.syslog.firewall ? "good" : S.status ? "warn" : "" : S.conf[k]?.enabled ? S.status?.sources[k]?.error ? "bad" : "good" : "";
   let last;
   const draw = () => {
     sec.draw?.();

@@ -1,7 +1,7 @@
 services:
   netstat-ubi:
     build: .
-    image: netstat-ubi:1.2.0
+    image: netstat-ubi:1.3.0
     container_name: netstat-ubi
     restart: unless-stopped
     ports:

@@ -19,6 +19,8 @@ class CertChanged(Exception):
 
 def code(x):
     """Motif neutre d'une erreur, traduit par l'interface."""
+    if isinstance(getattr(x, "motif", None), str):
+        return x.motif
     if isinstance(x, HttpError):
         return "auth" if x.status in (401, 403) else f"http:{x.status}"
     if isinstance(x, (CertChanged, ssl.SSLCertVerificationError)):

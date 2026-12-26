@@ -56,6 +56,24 @@ Une vue est un tableau de bord à part, ouvert par `/v/nom`, avec ses widgets, s
 
 La recherche accepte un nom, une adresse, une règle, un domaine, un port, ou `pays:FR` (`country:FR`).
 
+## Topologie
+
+Le plan se dessine tout seul à partir de la passerelle UniFi. Un trait plein est une liaison annoncée par un équipement ; un trait pointillé est une déduction. Par exemple, plusieurs appareils filaires sur un même port de la passerelle supposent un switch, ou un hôte de machines virtuelles, entre les deux.
+
+**Modifier** permet de déplacer, renommer, changer l'icône, rattacher ailleurs, regrouper, masquer, et d'ajouter un équipement ou un lien. Une retouche l'emporte toujours sur la détection ; **Revenir à l'automatique** l'annule.
+
+## Commutateurs
+
+Réglages, Commutateurs. NetStat Ubi lit les ports, les débits, la position des appareils et les voisins des switchs qui suivent les tables standard, quelle que soit la marque. Il n'écrit jamais sur un switch.
+
+1. Dans l'administration du switch, activez SNMP en lecture seule, et LLDP si possible.
+2. Dans la page, ajoutez le switch : adresse, version, compte ou communauté.
+3. **Tester et enregistrer** indique ce que ce modèle fournit réellement.
+
+- SNMPv3 fonctionne avec authentification, **sans chiffrement**. Un switch qui impose le chiffrement ne peut pas être lu.
+- Une donnée absente du switch s'affiche « non fournie ».
+- **Chercher sur le réseau** est facultatif : un essai par adresse, 40 par seconde au plus, sur un réseau privé de 1024 adresses au plus, sans essayer aucun mot de passe. Un switch qui ne répond pas à cette recherche peut être ajouté à la main.
+
 ## Alertes
 
 | Alerte | Seuil par défaut |

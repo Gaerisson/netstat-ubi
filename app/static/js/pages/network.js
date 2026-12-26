@@ -30,7 +30,7 @@ export default function (root) {
     fill(sub, n.gateway && [n.gateway.model, n.gateway.ver && "v" + n.gateway.ver, n.gateway.uptime && L("allumée depuis ", "up for ") + ago(n.gateway.uptime)].filter(Boolean).join(", "));
     fill(wans, n.wans.map(wan)); wans.querySelectorAll("details").forEach((d, i) => { d.open = open[i]; });
     apw.draw();
-    if (!sws.matches(":hover") && !sws.contains(document.activeElement)) fill(sws, n.switches.length ? n.switches.map(face) : h("p.empty", L("Aucun switch UniFi. Un switch d'une autre marque n'apparaît pas ici.", "No UniFi switch. A switch from another brand does not show here.")));
+    if (!sws.matches(":hover") && !sws.contains(document.activeElement)) fill(sws, n.switches.length ? n.switches.map(face) : h("p.empty", L("Aucun switch UniFi. Les autres marques se lisent en SNMP et apparaissent sur la page Topologie. ", "No UniFi switch. Other brands are read over SNMP and appear on the Topology page. "), h("a", { href: "#/settings/switches" }, L("Ajouter un commutateur", "Add a switch"))));
     if (n.gateway) fill(gw, h("div.gauges", gauge(L("Processeur", "Processor"), n.gateway.cpu, "%", 90), gauge(L("Mémoire", "Memory"), n.gateway.mem, "%", 92), n.gateway.temp != null && gauge(L("Température", "Temperature"), n.gateway.temp, "°C", 85, 110)));
     const w = n.wans.filter(x => x.up || x.ever), k = w.map(x => x.id + x.name).join();
     if (k !== ids) { ids = k; T?.stop(); T = traffic(tr, w, 200); more(); }

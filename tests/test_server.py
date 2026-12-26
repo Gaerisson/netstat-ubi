@@ -1,6 +1,7 @@
 import gzip, http.client, json, os, tempfile, threading, time, unittest
 from app.config import DEFAULT, Config
 from app.server import App, make
+from tests.test_snmp import Fake, data
 from tests.test_store import ev
 
 PW = "mot de passe de test"
@@ -275,3 +276,69 @@ class Open(Web):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SW = {"unifi": {"enabled": True, "url": "https://192.168.1.1", "key": "k"}}
+
+
+class Topology(Web):
+    def prepare(self, path):
+        c = Config(path); c.set_open()
+
+    def until(self, f, s=6):
+        end = time.time() + s
+        while time.time() < end:
+            if f(): return True
+            time.sleep(.05)
+        return False
+
+    def part(self, k): self.app.cache_t = 0; return json.loads(self.app.parts()[k][1])
+
+    def fake(self, **k):
+        f = Fake(data(), **k); self.addCleanup(f.s.close)
+        return f
+
+    def entry(self, f, **k): return {"name": "Baie", "host": "127.0.0.1", "port": f.port, "version": "2c", "community": "lecture", **k}
+
+    def test_tree_reaches_the_page(self):
+        self.app.update(SW, {"unifi": unifi})
+        self.assertTrue(self.until(lambda: any(n["k"] == "gw" for n in self.part("topo")["nodes"])))
+        self.assertEqual({"PC", "TV"} - {n["name"] for n in self.part("topo")["nodes"]}, set())
+        self.js("POST", "/api/settings", {"topo": {"nodes": {"aa:01": {"name": "Box", "x": 10, "y": 20}}}})
+        gw = next(n for n in self.part("topo")["nodes"] if n["k"] == "gw")
+        self.assertEqual((gw["name"], gw["x"], gw["y"]), ("Box", 10, 20))
+
+    def test_switch_read_then_removed(self):
+        s, d = self.js("POST", "/api/settings", {"switches": {"baie": self.entry(self.fake())}})
+        self.assertEqual(s, 200); self.assertNotIn("lecture", json.dumps(d))
+        self.assertTrue(self.until(lambda: any(n["k"] == "sw" and n.get("ports") for n in self.part("topo")["nodes"])))
+        self.assertEqual(self.part("status")["switches"]["baie"]["error"], None)
+        stop = self.app.run["switch:baie"][2]
+        self.js("POST", "/api/settings", {"switches": {"baie": None}})
+        self.assertTrue(stop.is_set()); self.assertNotIn("switch:baie", self.app.run); self.assertEqual(self.part("status")["switches"], {})
+
+    def test_silent_switch_is_said(self):
+        self.js("POST", "/api/settings", {"switches": {"baie": self.entry(self.fake(), community="autre")}})
+        self.assertTrue(self.until(lambda: self.part("status")["switches"]["baie"]["error"] == "silent", 12))
+
+    def test_try_a_switch(self):
+        f = self.fake(); t = lambda **k: self.js("POST", "/api/test", {"src": "switch", **k})[1]
+        r = t(**self.entry(f)); self.assertTrue(r["ok"]); self.assertEqual((r["info"]["name"], r["info"]["ports"]), ("baie", 2))
+        self.assertEqual(self.app.conf["switches"], {})
+        self.js("POST", "/api/settings", {"switches": {"baie": self.entry(f)}})
+        same = {"id": "baie", "host": "127.0.0.1", "port": f.port}
+        self.assertTrue(t(**same)["ok"])
+        self.assertEqual(t(**{**same, "host": "127.0.0.2"}), {"ok": False, "error": "secret"})
+        self.assertEqual(t(host="", version="2c"), {"ok": False, "error": "missing"})
+        self.assertEqual(self.js("POST", "/api/test", {"src": "switch", "host": "a b/c"})[0], 400)
+
+    def test_search_on_request_only(self):
+        self.assertEqual(self.js("GET", "/api/scan")[1]["on"], False)
+        self.app.scan.probe = lambda ip: {"ip": ip, "mac": "", "brand": "", "snmp": False, "ports": []} if ip.endswith(".2") else None
+        self.app.scan.rate = 1000
+        self.assertEqual(self.js("POST", "/api/scan", {"net": "8.8.8.0/24"})[0], 400)
+        self.assertEqual(self.js("POST", "/api/scan", {"net": 5})[0], 400)
+        self.assertEqual(self.js("POST", "/api/scan", {"net": "192.168.9.0/29"})[0], 200)
+        self.assertTrue(self.until(lambda: not self.js("GET", "/api/scan")[1]["on"]))
+        self.assertEqual([x["ip"] for x in self.js("GET", "/api/scan")[1]["found"]], ["192.168.9.2"])
+        self.assertEqual(self.js("POST", "/api/scan", {"stop": True})[0], 200)

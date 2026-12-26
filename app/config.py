@@ -124,11 +124,16 @@ def _view(v):
 
 class Map(dict):
     """Dictionnaire à clés libres : chaque fiche se complète champ par champ, None la supprime."""
-    def __init__(self, key, fields, limit=2000):
+    def __init__(self, key, fields, limit=2000, blank=None):
         super().__init__(fields)
-        self.key, self.limit = key, limit
+        self.key, self.limit, self.blank = key, limit, blank or {}
 
 
+def _maybe(f):
+    return lambda v: None if v is None else f(v)
+
+
+_node = _match(r"[0-9A-Za-z:._-]{1,60}")
 RULE = {"on": _bool, "value": _num(0, 1e6, float), "hold": _num(0, 86400)}
 CHANNEL = {"on": _bool, "url": _hook}
 SCHEMA = {
@@ -144,20 +149,45 @@ SCHEMA = {
     "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "hidden": _bool, "lan": _bool, "type": _one("", *TYPES)}),
     "alerts": {"rules": Map(_match(r"[a-z_]{2,20}"), RULE), "cooldown": _num(1, 1440), "sound": _bool,
                "channels": {"ntfy": CHANNEL, "discord": CHANNEL, "webhook": CHANNEL}},
+    "topo": {"nodes": Map(_node, {"name": _text(60), "icon": _one("", *TYPES), "group": _text(40), "parent": _match(r"[0-9A-Za-z:._-]{0,60}"), "port": _maybe(_num(0, 9999)),
+                                  "hidden": _bool, "x": _maybe(_num(-50000, 50000)), "y": _maybe(_num(-50000, 50000)), "added": _one("", "sw", "ap", "dev")}),
+             "links": Map(_slug, {"a": _node, "b": _node, "label": _text(60)}, 200)},
+    "switches": Map(_slug, {"enabled": _bool, "name": _text(60), "host": _host, "port": _num(1, 65535), "version": _one("2c", "3"), "community": _text(200),
+                            "user": _text(100), "auth": _one("md5", "sha", "sha256", "sha512"), "password": _text(200)}, 50,
+                    {"enabled": True, "name": "", "host": "", "port": 161, "version": "3", "community": "", "user": "", "auth": "sha", "password": ""}),
     "overview": _list(_panel, 40), "views": _list(_view, 50), "hosts": _list(_host, 20),
 }
 SECRETS = (("unifi", "key"), ("adguard", "password"), ("ha", "token"),
-           ("alerts", "channels", "ntfy", "url"), ("alerts", "channels", "discord", "url"), ("alerts", "channels", "webhook", "url"))
+           ("alerts", "channels", "ntfy", "url"), ("alerts", "channels", "discord", "url"), ("alerts", "channels", "webhook", "url"),
+           ("switches", "*", "community"), ("switches", "*", "password"))
+
+
+def check_switch(b):
+    """Fiche d'un commutateur vérifiée sans être enregistrée, pour l'essai de connexion."""
+    m, out = SCHEMA["switches"], {}
+    for k, f in m.items():
+        try:
+            out[k] = f(b.get(k, m.blank[k]))
+        except (ValueError, TypeError):
+            raise Bad("invalid", "switches." + k) from None
+    return out
+
+
 DEFAULT = {
     "setup": False, "lang": "auto", "theme": "auto", "auth": {"mode": "open", "hash": ""},
     "unifi": {"enabled": False, "url": "", "key": "", "site": "default", "pin": ""},
     "adguard": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""},
     "ha": {"enabled": False, "url": "", "token": "", "pin": "", "gateway": "", "aps": [], "wifi": []},
     "syslog": {"senders": []}, "refresh": {"ui": 1, "unifi": 10, "adguard": 3, "isp": 2}, "keep": {"hours": 24, "mb": 1024},
-    "wans": {}, "devices": {}, "overview": [], "views": [], "hosts": [],
+    "wans": {}, "devices": {}, "topo": {"nodes": {}, "links": {}}, "switches": {}, "overview": [], "views": [], "hosts": [],
     "alerts": {"rules": {}, "cooldown": 30, "sound": False,
                "channels": {c: {"on": False, "url": ""} for c in ("ntfy", "discord", "webhook")}},
 }
+
+
+def _secret(at):
+    way = at.split(".")
+    return any(len(s) == len(way) and all(a in ("*", b) for a, b in zip(s, way)) for s in SECRETS)
 
 
 def _merge(cur, patch, schema, path=""):
@@ -175,7 +205,7 @@ def _merge(cur, patch, schema, path=""):
                 continue
             if k not in cur and len(cur) >= schema.limit:
                 raise Bad("invalid", path)
-            _merge(cur.setdefault(k, {}), v, dict(schema), at)
+            _merge(cur.setdefault(k, dict(schema.blank)), v, dict(schema), at)
             continue
         if k not in schema:
             raise Bad("invalid", at)
@@ -183,7 +213,7 @@ def _merge(cur, patch, schema, path=""):
         if isinstance(s, dict):
             _merge(cur.setdefault(k, {}), v, s, at)
             continue
-        if any(".".join(x) == at for x in SECRETS):
+        if _secret(at):
             if v is None:
                 cur[k] = ""
                 continue
@@ -230,10 +260,11 @@ class Config:
         with self.lock:
             d = copy.deepcopy(self.d)
         for *way, last in SECRETS:
-            x = d
+            l = [d]
             for w in way:
-                x = x[w]
-            x[last] = bool(x[last])
+                l = [y for x in l for y in (x.values() if w == "*" else [x[w]])]
+            for x in l:
+                x[last] = bool(x.get(last))
         d["auth"] = {"mode": d["auth"]["mode"]}
         return d
 
@@ -247,6 +278,14 @@ class Config:
                     if old["url"] and old[field] and not (isinstance(patch[src].get(field), str) and patch[src][field]) and patch[src].get(field, "") is not None:
                         raise Bad("secret", f"{src}.{field}")     # un secret ne part jamais vers une autre adresse
                     new[src]["pin"] = ""
+            for k, s in new["switches"].items():
+                old, typed = self.d["switches"].get(k) or {}, (patch.get("switches") or {}).get(k) or {}
+                if old and (s["host"], s["port"]) != (old["host"], old["port"]):
+                    for field in ("community", "password"):
+                        if old[field] and s[field] and not (isinstance(typed.get(field), str) and typed[field]):
+                            raise Bad("secret", f"switches.{k}.{field}")
+            gone = {k for k, n in self.d["topo"]["nodes"].items() if n.get("added") and k not in new["topo"]["nodes"]}      # un équipement ajouté part avec ses liens
+            new["topo"]["links"] = {k: l for k, l in new["topo"]["links"].items() if not {l["a"], l["b"]} & gone}
             self.d = new
             if save:
                 self._save()

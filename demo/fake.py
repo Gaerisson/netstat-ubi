@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 R = random.Random(7)
+SOCKET = {"NAS": 5, "Télé salon": 5, "Onduleur": 5, "Portier vidéo": 11, "Console": 4, "Serveur maison": 6, "Borne de recharge": 6}     # port 5 : le switch d'une autre marque
+LINK = {16: (1, 2, 3, 5, 16), 8: (1,)}     # ports reliés à un autre équipement
 MAC = "02:00:00:00:{:02x}:{:02x}".format
 GW, AP1, AP2, SW1, SW2 = (MAC(0, i) for i in range(1, 6))
 #        nom, fabricant, réseau, filaire, débit moyen (Mbit/s), poids dans le journal
@@ -57,7 +59,7 @@ class Net:
                  "uptime": int(t - self.t0) + 86400 * (1 + i % 9), "satisfaction": 99 - i % 7, "use_fixedip": i % 3 == 0}
             if wired:
                 c |= {"wired-tx_bytes-r": down, "wired-rx_bytes-r": down * (4 if "Portier" in name else .09),
-                      "last_uplink_name": "Switch baie" if i % 2 else "Switch bureau", "sw_port": 2 + i % 12, "wired_rate_mbps": 2500 if i == 0 else 1000}
+                      "last_uplink_name": "Switch baie" if i % 2 else "Switch bureau", "sw_port": SOCKET.get(name, 2 + i % 7), "wired_rate_mbps": 2500 if i == 0 else 1000}
             else:
                 far = i % 4 * 9
                 c |= {"tx_bytes-r": down, "rx_bytes-r": down * .1, "essid": {"Objets": "Atelier-IoT", "Invités": "Atelier-Invités"}.get(net, "Atelier"),
@@ -87,7 +89,9 @@ class Net:
                "wan2": wan("eth9", 1, "203.0.113.201", True, not one, s2, 2500, round(24 + 14 * wave(8, t, 12), 1)),
                "active_geo_info": {"WAN": {"isp_name": "Fibre Exemple"}, "WAN2": {"isp_name": "Secours 5G"}},
                "uptime_stats": {"WAN": {"availability": 99.98, "downtime": 0, "monitors": probes(t, 4, 99.98)}, "WAN2": {"availability": 98.7, "downtime": 1140, "monitors": probes(t, 26, 98.7)}},
-               "speedtest-status": {"xput_download": 7420, "xput_upload": 4980, "latency": 4, "rundate": int(self.t0) - 7200, "interface_name": "eth8"}}
+               "speedtest-status": {"xput_download": 7420, "xput_upload": 4980, "latency": 4, "rundate": int(self.t0) - 7200, "interface_name": "eth8"},
+               "port_table": [{"port_idx": i, "name": f"Port {i}" if i < 5 else "SFP+ 1" if i == 5 else "SFP+ 2", "up": i in (5, 6), "speed": 10000 if i in (5, 6) else 0, "poe_power": "0",
+                               "tx_bytes-r": total * .9 if i == 5 else total * .06 if i == 6 else 0, "rx_bytes-r": total * .06 if i == 5 else total * .9 if i == 6 else 0} for i in range(1, 7)]}
         cl = list(self.clients(t))
         for mac, name, model in ((AP1, "Borne salon", "U7 Pro"), (AP2, "Borne étage", "U6 Lite")):
             mine = [c for c in cl if c.get("ap_mac") == mac]
@@ -106,10 +110,12 @@ class Net:
             ports = []
             for i in range(1, n + 1):
                 c = wired.get(i)
-                ports.append({"port_idx": i, "name": c["name"] if c else "Liaison" if i == 1 else f"Port {i}", "up": bool(c) or i == 1, "speed": 10000 if i == 1 else c["wired_rate_mbps"] if c else 0,
+                ports.append({"port_idx": i, "name": c["name"] if c else "Liaison" if i in LINK[n] else f"Port {i}", "up": bool(c) or i in LINK[n], "speed": 10000 if i in LINK[n] else c["wired_rate_mbps"] if c else 0,
                               "poe_power": "4.8" if c and "Portier" in c["name"] else "0", "tx_bytes-r": c["wired-tx_bytes-r"] if c else total * .4 if i == 1 else 0,
                               "rx_bytes-r": c["wired-rx_bytes-r"] if c else total * .06 if i == 1 else 0, "rx_errors": 3 if i == 5 and c else 0})
-            yield {**base(mac, name, model, "usw", 8, 38), "port_table": ports}
+            yield {**base(mac, name, model, "usw", 8, 38), "ip": "192.0.2.%d" % (5 if mac == SW1 else 6), "port_table": ports,
+                   "uplink": {"type": "wire", "uplink_device_name": "Passerelle" if mac == SW1 else "Switch baie", "uplink_mac": GW if mac == SW1 else SW1,
+                              "uplink_remote_port": 5 if mac == SW1 else 16, "speed": 10000}}
 
     def reply(self, path):
         t = time.time()

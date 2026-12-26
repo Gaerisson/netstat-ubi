@@ -27,8 +27,8 @@ export function apps(box, note, x, { limit = 12, go } = {}) {
   const t = Array.isArray(x.traffic) ? x.traffic : x.traffic?.apps, names = {};
   if (t?.length) {
     const by = new Map();
-    for (const [a, n, v] of t) { const id = a || appByName(n) || "=" + n; names[id] ||= n; by.set(id, (by.get(id) || 0) + v); }
-    text(note, L("Volumes mesurés par la passerelle UniFi.", "Volumes measured by the UniFi gateway."));
+    for (const [a, n, v] of t) { const id = a || appByName(n) || "=" + n; names[id] ||= n === "Unknown" ? L("Non reconnu", "Not recognised") : n; by.set(id, (by.get(id) || 0) + v); }
+    text(note, L("Comptés par la passerelle UniFi sur toute la période choisie. Les volumes par appareil ne commencent qu'avec NetStat Ubi : les deux totaux peuvent différer.", "Counted by the UniFi gateway over the whole period. Volumes per device only start with NetStat Ubi, so the two totals can differ."));
     return bars(box, [...by].map(([k, v]) => [k, v, 0]).sort((a, b) => b[1] - a[1]).slice(0, limit), { only: true, fmt: bytes, label: k => k[0] === "=" ? names[k] : appName(k), icon: k => appIcon(k, true), onpick: go && (k => k[0] !== "=" && go(k)) });
   }
   text(note, x.apps?.length ? L("En nombre de connexions et de requêtes DNS, d'après les noms de domaine. Volume par application : non fourni par la passerelle.", "Counted in connections and DNS queries, from domain names. Volume per app: not provided by the gateway.") : "");

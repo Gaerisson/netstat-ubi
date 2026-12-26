@@ -66,7 +66,7 @@ function take(m) {
   did.push("bins");
   if (m.isph) { S.isph = new Map(); for (const [t, v] of m.isph) for (const id in v) past(id, t, v[id]); }
   if (m.isp) { S.isp = m.isp; if (!m.isph) for (const w of m.isp.w) past(w.id, m.isp.t, [w.down, w.upl, w.lat]); did.push("isp"); }
-  for (const k of ["net", "panels", "status", "slow"]) if (m[k]) { S[k] = m[k]; did.push(k); }
+  for (const k of ["net", "panels", "status", "slow", "topo"]) if (m[k]) { S[k] = m[k]; did.push(k); }
   if (m.net) for (const c of m.net.clients) {
     let l = S.hist.get(c.id);
     if (!l) S.hist.set(c.id, l = []);

@@ -39,6 +39,12 @@ class Shape(unittest.TestCase):
         self.assertEqual(self.n["aps"][0]["radios"], [{"band": "2.4", "ch": 6, "bw": 20, "pw": 17, "util": 30, "interf": 10, "sat": 97, "n": 2, "retry": 4.2}])
         s = self.n["switches"][0]; self.assertFalse(s["up"]); self.assertEqual((s["ports"][0]["down"], s["ports"][0]["poe"]), (0.0, 3.1))
 
+    def test_attachments(self):
+        up = {"uplink": {"type": "wire", "uplink_mac": GW["mac"].upper(), "uplink_remote_port": 5, "speed": 2500}}
+        u = Unifi("https://x", "k", fetch=api(({**GW, "port_table": SW["port_table"]}, {**AP, **up}, {**SW, **up}), ({**WIFI}, {**WIRED, "sw_mac": SW["mac"]}))); u.poll(); n = u.net
+        self.assertEqual([(d["uplink"]["mac"], d["uplink"]["port"]) for d in (n["aps"][0], n["switches"][0])], [(GW["mac"], 5)] * 2)
+        self.assertEqual((n["gateway"]["ports"][0]["speed"], [c["via"] for c in n["clients"]]), (2500, [AP["mac"], SW["mac"]]))
+
     def test_clients(self):
         a, b = self.n["clients"]
         self.assertEqual((a["name"], a["ip"], a["down"], a["upl"], a["band"], a["ap"], a["sig"]), ("Téléphone", "192.168.1.20", 2.0, .1, "5", "Salon", -55))
@@ -51,7 +57,7 @@ class Shape(unittest.TestCase):
               "vap_table": [{"essid": "Maison", "radio": "na", "channel": 100, "num_sta": 3, "satisfaction": 97, "avg_client_signal": -58}, {"essid": "Maison", "radio": "ng", "up": False}]}
         u = Unifi("https://x", "k", fetch=api([GW, ap])); u.poll(); a = u.net["aps"][0]
         self.assertEqual((a["ip"], a["sat"], a["guests"], a["rx"], a["tx"], a["down"], a["upl"]), ("192.168.1.5", 96, 1, 7, 9, 2.0, 1.0))
-        self.assertEqual(a["uplink"], {"type": "wire", "name": "Switch", "port": 4, "signal": None, "speed": 2500})
+        self.assertEqual(a["uplink"], {"type": "wire", "name": "Switch", "mac": "", "port": 4, "signal": None, "speed": 2500})
         self.assertEqual(a["ssids"], [{"name": "Maison", "band": "5", "ch": 100, "n": 3, "sat": 97, "sig": -58}])
 
     def test_isp_monitors(self):

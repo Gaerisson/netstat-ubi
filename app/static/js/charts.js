@@ -92,8 +92,8 @@ export function lines(box, H0 = 190) {
     const t0 = cfg.from ?? Math.min(...all.map(p => p[0])), t1 = cfg.to ?? Math.max(...all.map(p => p[0])), G = Math.min(76, 12 + 6.2 * Math.max(...[top, top / 2, bot].map(v => fmt(v).length))), X = t => G + (t - t0) / (t1 - t0 || 1) * (W - G), Y = (v, neg) => y0 + (neg ? 1 : -1) * v * ky;
     const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": cfg.label || "" }), ax = s("g.axis"), tx = s("g.axis");
     for (const [v, neg] of [[top, 0], [top / 2, 0], ...(bot ? [[bot, 1]] : [])]) ax.append(s("line", { x1: G, x2: W, y1: Y(v, neg), y2: Y(v, neg) })), tx.append(s("text", { x: G - 8, y: Y(v, neg) + 4, "text-anchor": "end" }, fmt(v)));
-    const nt = Math.max(2, Math.floor(W / 130));
-    for (let i = 0; i <= nt; i++) { const t = t0 + (t1 - t0) * i / nt; tx.append(s("text", { x: X(t), y: H - 3, "text-anchor": i === 0 ? "start" : i === nt ? "end" : "middle" }, t1 - t0 > 90000e3 ? new Date(t).toLocaleDateString(document.documentElement.lang, { weekday: "short", day: "numeric" }) : hm(t))); }
+    const days = t1 - t0 > 90000e3, nt = Math.max(1, Math.min(Math.max(2, Math.floor(W / 130)), Math.floor((t1 - t0) / (days ? 86400e3 : 60e3))));     // jamais deux fois le même jour ou la même minute
+    for (let i = 0; i <= nt; i++) { const t = t0 + (t1 - t0) * i / nt; tx.append(s("text", { x: X(t), y: H - 3, "text-anchor": i === 0 ? "start" : i === nt ? "end" : "middle" }, days ? new Date(t).toLocaleDateString(document.documentElement.lang, { weekday: "short", day: "numeric" }) : hm(t))); }
     svg.append(ax);
     for (const x of series) {
       const segs = []; let cur = [];

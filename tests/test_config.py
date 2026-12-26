@@ -81,3 +81,34 @@ class Conf(Base):
 
 
 if __name__ == "__main__": unittest.main()
+
+
+class Topo(Base):
+    SW = {"baie": {"name": "Baie", "host": "192.168.1.9", "version": "2c", "community": "tres-secret", "password": "autre-secret"}}
+
+    def test_switch_secrets_never_leave(self):
+        c = self.new(); c.update({"switches": self.SW}); out = json.dumps(c.public())
+        self.assertNotIn("tres-secret", out); self.assertNotIn("autre-secret", out)
+        self.assertEqual(self.new()["switches"]["baie"]["community"], "tres-secret")
+        self.assertEqual(c["switches"]["baie"]["port"], 161)
+
+    def test_secret_does_not_follow_a_new_address(self):
+        c = self.new(); c.update({"switches": self.SW})
+        with self.assertRaises(Bad): c.update({"switches": {"baie": {"host": "192.168.1.66"}}})
+        self.assertEqual(c["switches"]["baie"]["host"], "192.168.1.9")
+        c.update({"switches": {"baie": {"host": "192.168.1.66", "community": "x", "password": "y"}}})
+        self.assertEqual(c["switches"]["baie"]["host"], "192.168.1.66")
+
+    def test_node_edits_and_reset(self):
+        c = self.new(); c.update({"topo": {"nodes": {"02:00:00:00:00:01": {"name": "Baie", "x": 12.5, "y": -40}}}})
+        self.assertEqual(c["topo"]["nodes"]["02:00:00:00:00:01"]["name"], "Baie")
+        c.update({"topo": {"nodes": {"02:00:00:00:00:01": None}}}); self.assertEqual(c["topo"]["nodes"], {})
+        for bad in ({"icon": "x<y"}, {"port": "a"}, {"x": "1"}):
+            with self.assertRaises(Bad): c.update({"topo": {"nodes": {"02:00:00:00:00:01": bad}}})
+
+    def test_removing_an_added_node_drops_its_links(self):
+        c = self.new(); sw = "02:00:00:00:00:01"
+        c.update({"topo": {"nodes": {"m:garage": {"name": "Garage", "added": "sw"}, sw: {"name": "Baie"}},
+                           "links": {"l1": {"a": "m:garage", "b": sw}, "l2": {"a": sw, "b": "02:00:00:00:00:02"}}}})
+        c.update({"topo": {"nodes": {sw: None}}}); self.assertEqual(len(c["topo"]["links"]), 2)      # détecté : seules ses retouches partent
+        c.update({"topo": {"nodes": {"m:garage": None}}}); self.assertEqual(list(c["topo"]["links"]), ["l2"])

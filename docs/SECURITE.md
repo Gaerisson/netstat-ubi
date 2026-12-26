@@ -17,6 +17,7 @@ NetStat Ubi montre l'activité de tout le réseau. Gardez-le sur votre réseau l
 
 - La page est en HTTP : le mot de passe circule en clair sur le réseau local. Pour du HTTPS, placez un proxy inverse devant et déclarez son nom dans Réglages, Accès.
 - Le syslog UniFi en UDP n'est ni chiffré ni authentifié : une machine du réseau peut imiter l'adresse de la passerelle.
+- SNMP v2c envoie sa communauté en clair, et SNMPv3 est lu sans chiffrement : préférez v3, un compte en lecture seule propre à NetStat Ubi, et limitez l'accès à son adresse.
 - La première connexion à la passerelle fait confiance au certificat présenté.
 - Le volume `data` contient les secrets en clair, car le programme doit pouvoir s'en servir. Protégez-le ainsi que ses sauvegardes.
 - Tant que l'assistant n'est pas terminé, la première personne qui ouvre la page choisit l'accès.

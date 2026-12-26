@@ -20,6 +20,9 @@ Home Assistant   <-- facultatif --------- sources.HomeAssistant     |          |
 | `app/usage.py` | Volumes par appareil, calculés par différence entre deux relevés des compteurs UniFi |
 | `app/apps.py`, `app/kinds.py` | Application et type de communication d'après le domaine et le port ; type d'appareil |
 | `app/sources.py` | Syslog, AdGuard Home, Home Assistant, pays |
+| `app/topology.py` | Plan du réseau : UniFi, puis SNMP, puis déductions ; les retouches manuelles priment |
+| `app/modules/snmp.py` | Lecture SNMP v2c et v3 (IF-MIB, LLDP-MIB, BRIDGE-MIB, Q-BRIDGE-MIB) |
+| `app/modules/scan.py` | Recherche de switchs sur un réseau privé, lancée à la main |
 | `app/alerts.py` | Règles, délais, messages FR/EN, envois |
 | `app/config.py` | Validation et enregistrement des réglages |
 | `app/server.py` | Page, API, flux en direct, accès |
@@ -49,6 +52,7 @@ Toutes les adresses demandent une session si un mot de passe est réglé, sauf `
 | `GET /api/series`, `/api/device?ip=`, `/api/alerts` | Courbes, fiche d'un appareil, alertes |
 | `GET` ou `POST /api/settings` | Réglages, secrets masqués |
 | `POST /api/test`, `/api/trust` | Essai d'une source, acceptation d'un certificat |
+| `GET` ou `POST /api/scan` | État de la recherche de switchs, lancement ou arrêt |
 | `GET /healthz` | État du service |
 
 ## Développer

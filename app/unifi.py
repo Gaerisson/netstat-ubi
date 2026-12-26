@@ -167,7 +167,7 @@ class Unifi:
             return {}
         t = _l(d.get("temperatures"))
         t = [x for x in (num(x.get("value")) for x in ([x for x in t if x.get("type") == "cpu"] or t)) if x is not None]
-        return {**self._base(d), "temp": max(t, default=None)}
+        return {**self._base(d), "ports": self._ports(d), "temp": max(t, default=None)}
 
     def _wans(self, d):
         out, geo, stats, test = [], _d(d.get("active_geo_info")), _d(d.get("uptime_stats")), _d(d.get("speedtest-status"))
@@ -205,13 +205,22 @@ class Unifi:
         return {**self._base(d), "n": whole(d.get("num_sta")) or 0, "radios": rad, "link": whole(up.get("speed")),
                 "ip": _s(d.get("ip"), 45), "sat": score(d.get("satisfaction")), "guests": whole(d.get("guest-num_sta")) or 0,
                 "rx": whole(d.get("rx_bytes")), "tx": whole(d.get("tx_bytes")), "down": mbit(d.get("tx_bytes-r")), "upl": mbit(d.get("rx_bytes-r")),
-                "uplink": {"type": _s(up.get("type"), 12), "name": _s(up.get("uplink_device_name"), 40), "port": whole(up.get("uplink_remote_port")),
-                           "signal": whole(up.get("signal")), "speed": whole(up.get("speed"))}, "ssids": ssids}
+                "uplink": self._uplink(d), "ssids": ssids}
 
     def _switch(self, d):
-        return {**self._base(d), "ports": [{"i": whole(p.get("port_idx")), "name": _s(p.get("name"), 40), "up": bool(p.get("up")), "speed": whole(p.get("speed")),
-                                            "poe": num(p.get("poe_power")), "down": mbit(p.get("tx_bytes-r")), "upl": mbit(p.get("rx_bytes-r")),
-                                            "errors": (whole(p.get("rx_errors")) or 0) + (whole(p.get("tx_errors")) or 0)} for p in _l(d.get("port_table"))]}
+        return {**self._base(d), "ip": _s(d.get("ip"), 45), "uplink": self._uplink(d), "ports": self._ports(d)}
+
+    @staticmethod
+    def _uplink(d):
+        up = _d(d.get("uplink"))
+        return {"type": _s(up.get("type"), 12), "name": _s(up.get("uplink_device_name"), 40), "mac": _s(up.get("uplink_mac"), 20).lower(),
+                "port": whole(up.get("uplink_remote_port")), "signal": whole(up.get("signal")), "speed": whole(up.get("speed"))}
+
+    @staticmethod
+    def _ports(d):
+        return [{"i": whole(p.get("port_idx")), "name": _s(p.get("name"), 40), "up": bool(p.get("up")), "speed": whole(p.get("speed")),
+                 "poe": num(p.get("poe_power")), "down": mbit(p.get("tx_bytes-r")), "upl": mbit(p.get("rx_bytes-r")),
+                 "errors": (whole(p.get("rx_errors")) or 0) + (whole(p.get("tx_errors")) or 0)} for p in _l(d.get("port_table"))]
 
     @staticmethod
     def _client(c, names):
@@ -226,6 +235,7 @@ class Unifi:
                 "link": whole((num(c.get("tx_rate")) or 0) / 1000) or whole(c.get("wired_rate_mbps")), "retry": num(c.get("wifi_tx_retries_percentage")),
                 "down": mbit(g("tx_bytes-r")), "upl": mbit(g("rx_bytes-r")), "rx": whole(g("tx_bytes")), "tx": whole(g("rx_bytes")),
                 "sw": _s(c.get("last_uplink_name"), 40) if wired else "", "port": whole(c.get("sw_port")) if wired else None,
+                "via": _s((c.get("sw_mac") or c.get("last_uplink_mac")) if wired else c.get("ap_mac"), 20).lower(),
                 "fixed": bool(c.get("use_fixedip")), "blocked": bool(c.get("blocked"))}
 
     def wan_of(self, iface):
