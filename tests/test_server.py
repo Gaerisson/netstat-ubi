@@ -178,6 +178,15 @@ class Open(Web):
         i, m = self.msg(self.stream(i)); self.assertEqual(len(m["rows"]) + m["omitted"], 200); self.assertLess(len(m["rows"]), 100)
         self.assertTrue(self.msg(self.stream(i + 5000))[1]["reset"])
 
+    def test_isp_has_the_same_shape_before_the_first_measure(self):
+        """La page parcourt m.isp.w dès le premier envoi : au démarrage comme après l'arrêt de la source."""
+        none = {"t": 0, "w": []}
+        self.assertEqual(self.msg(self.stream())[1]["isp"], none)
+        self.app.update({"unifi": {"enabled": True, "url": "https://127.0.0.1:1", "key": "k"}}, fetch={"unifi": lambda *a, **k: {}})
+        with self.app.lock: self.app.isp = {"t": 1, "w": [{"id": "WAN"}]}
+        self.app.update({"unifi": {"enabled": False}})
+        self.app.cache_t = 0; self.assertEqual(self.msg(self.stream())[1]["isp"], none)
+
     def test_stream_sends_only_what_changed(self):
         self.app.slow(); r = self.stream(); self.msg(r); self.app.store.add(ev(time.time(), p=9)); _, m = self.msg(r)
         self.assertNotIn("net", m); self.assertNotIn("slow", m); self.assertIn("bins", m); self.assertLessEqual(len(m["bins"]), 4)

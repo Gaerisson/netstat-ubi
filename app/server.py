@@ -109,7 +109,7 @@ class App:
         self.store = Store(self.path)
         self.domains = Domains(self.store)
         self.data, self.download, self.geo_lock = data, download, threading.Lock()
-        self.isp, self.isp_log = {}, deque(maxlen=180)
+        self.isp, self.isp_log = {"t": 0, "w": []}, deque(maxlen=180)
         self.geo = Geo(next((p for n in ("dbip-country-lite.csv.gz", "dbip-country-lite.csv") if os.path.isfile(p := os.path.join(data, n))), None))
         self.syslog = Syslog(self.store, self.domains, self.geo)
         self.notifier = Notifier(self.conf)
@@ -241,7 +241,7 @@ class App:
                     old[2].set()
                     del self.run[name]
                     if name == "unifi":
-                        self.isp = {}
+                        self.isp = {"t": 0, "w": []}
                         self.isp_log.clear()
                 if sig:
                     stop = threading.Event()
