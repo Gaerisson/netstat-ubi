@@ -13,14 +13,15 @@ Tout se règle dans la page, menu Réglages. Les changements s'appliquent sans r
 
 Dans `compose.yml`, `WEB_PORT` et `SYSLOG_PORT` changent les ports de la machine ; ceux du conteneur ne bougent pas.
 
-Pour une installation sans assistant, les variables suivantes sont lues **au premier démarrage seulement**, si vous les ajoutez au conteneur : `UNIFI_URL`, `UNIFI_API_KEY`, `ADGUARD_URL`, `ADGUARD_USER`, `ADGUARD_PASSWORD`, `HA_URL`, `HA_TOKEN`, `SYSLOG_FROM` (adresses autorisées à envoyer le journal), `CAMERAS` (appareils qui doivent rester en local), `NETSTAT_PASSWORD` (10 caractères minimum) ou `NETSTAT_AUTH=off`. Ensuite, la page fait foi.
+Pour une installation sans assistant, les variables suivantes sont lues **au premier démarrage seulement**, si vous les ajoutez au conteneur : `UNIFI_URL`, `UNIFI_API_KEY`, `ADGUARD_URL`, `ADGUARD_USER`, `ADGUARD_PASSWORD`, `HA_URL`, `HA_TOKEN`, `SYSLOG_FROM` (adresses autorisées à envoyer le journal), `CAMERAS` (appareils qui doivent rester en local), `NETSTAT_PASSWORD` (10 caractères minimum) ou `NETSTAT_AUTH=off` (page ouverte ; l'emporte si les deux sont présents). Ensuite, la page fait foi.
 
 ## Rafraîchissement et historique
 
 | Réglage | Plage | Défaut |
 |---|---|---|
 | Page | 1 à 60 s | 1 s |
-| UniFi | 5 à 300 s | 10 s |
+| Accès Internet (débit, ping, état) | 1 à 30 s | 2 s |
+| UniFi (le reste) | 5 à 300 s | 10 s |
 | AdGuard Home | 2 à 60 s | 3 s |
 | Durée de l'historique | 1 à 720 h | 24 h |
 | Place maximale | 50 à 20 480 Mo | 1 024 Mo |
@@ -35,9 +36,15 @@ Un second accès apparaît tout seul si la passerelle en a un. Réglages, Intern
 
 Chaque fiche permet de renommer l'appareil, de le **masquer** (il disparaît des tableaux et classements, mais ses connexions restent enregistrées) ou d'indiquer qu'il doit **rester en local** : une alerte part s'il atteint Internet. NetStat Ubi observe seulement ; pour bloquer, créez une règle dans UniFi.
 
+## Tableaux de bord
+
+La vue d'ensemble est faite de widgets : indicateurs, carte en direct, Internet en direct, tableau des connexions, carte du monde, connexions entrantes, bornes Wi-Fi, etc. **Personnaliser** permet d'en ajouter, de les retirer, de les déplacer (souris ou flèches du clavier), de les redimensionner par le coin et de régler leur contenu. Rien n'est gardé avant Enregistrer ; Disposition d'origine revient au départ.
+
+La disposition est commune à tous les appareils. Sur un écran étroit, les widgets se rangent les uns sous les autres.
+
 ## Vues par lien
 
-Dans Direct, choisissez vos filtres puis Enregistrer la vue. Elle s'ouvre avec `/v/nom`, avec ses propres panneaux, son thème et, au choix, le mode plein écran.
+Une vue est un tableau de bord à part, ouvert par `/v/nom`, avec ses widgets, son filtre et son thème. Créez-la dans Réglages, Vues enregistrées, ou depuis Direct pour partir d'un filtre. Elle se personnalise comme la vue d'ensemble. Le mode écran mural masque le menu.
 
 La recherche accepte un nom, une adresse, une règle, un domaine, un port, ou `pays:FR` (`country:FR`).
 
@@ -68,15 +75,14 @@ Avec ntfy.sh ou Discord, le nom des appareils concernés passe par ces services.
 
 ## Pays
 
-La recherche de pays se fait sur place, à partir d'un fichier à ajouter vous-même :
+La recherche de pays se fait sur votre serveur : aucune adresse n'est envoyée. Elle lit « IP to Country Lite » de [db-ip.com](https://db-ip.com/db/download/ip-to-country-lite) (licence CC BY 4.0, environ 4 Mo). Le fichier n'est jamais téléchargé sans votre accord.
 
-1. Téléchargez « IP to Country Lite » au format CSV sur [db-ip.com](https://db-ip.com/db/download/ip-to-country-lite) (licence CC BY 4.0).
-2. Renommez-le `dbip-country-lite.csv.gz`.
-3. Copiez-le puis redémarrez :
+- **Dans la page** : Réglages, Rythme et historique, Pays des adresses. Le bouton le télécharge et l'applique sans redémarrage.
+- **À la main**, si le serveur n'a pas accès à Internet : renommez le CSV `dbip-country-lite.csv.gz`, puis
 
 ```
 docker cp dbip-country-lite.csv.gz netstat-ubi:/data/
 docker compose restart
 ```
 
-Sans ce fichier, tout fonctionne sauf les pays.
+Sans ce fichier, tout fonctionne sauf les pays et la carte du monde.

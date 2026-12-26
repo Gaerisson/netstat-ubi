@@ -14,6 +14,23 @@ class Conf(Base):
     def test_fresh_install_needs_setup_and_every_source_is_off(self):
         c = self.new()
         self.assertFalse(c["setup"]); self.assertEqual([c[s]["enabled"] for s in ("unifi", "adguard", "ha")], [False] * 3)
+        self.assertEqual(c["auth"]["mode"], "open"); self.assertEqual(c["refresh"]["isp"], 2)
+
+    def test_a_password_asked_for_but_refused_never_leaves_the_door_open(self):
+        self.assertEqual(self.new(NETSTAT_PASSWORD="court")["auth"]["mode"], "")
+
+    def test_a_saved_file_without_access_choice_is_not_open(self):
+        with open(self.p, "w") as f: f.write('{"setup": true}')
+        self.assertEqual(self.new()["auth"]["mode"], "")
+
+    def test_widgets_have_a_size_and_options(self):
+        c = self.new(); w = [{"id": "flow", "w": 8, "h": 5}, "pulse", {"id": "table", "w": 12, "h": 6, "o": {"rows": 12, "only": "b"}}]
+        c.update({"overview": w, "views": [{"id": "mur", "name": "Mur", "panels": w}]})
+        self.assertEqual(self.new()["overview"], w); self.assertEqual(self.new()["views"][0]["panels"], w)
+        for bad in ({"id": "flow", "w": 13, "h": 4}, {"id": "flow", "w": 6, "h": 1}, {"id": "../x", "w": 6, "h": 4}, {"id": "a", "w": 6, "h": 4, "x": 1},
+                    {"id": "a", "w": 6, "h": 4, "o": {"k": [1]}}, {"id": "a", "w": 6, "h": 4, "o": {"k": "x" * 2000}}, {"id": "a", "w": 6, "h": 4, "o": [1]}, 3):
+            with self.assertRaises(Bad): c.update({"overview": [bad]})
+        with self.assertRaises(Bad): c.update({"refresh": {"isp": 0}})
 
     def test_secrets_never_leave(self):
         c = self.new(); c.update({"unifi": {"enabled": True, "url": "https://192.168.1.1", "key": "sesame"},
@@ -57,6 +74,11 @@ class Conf(Base):
         self.assertTrue(d.check("correct horse battery")); self.assertFalse(d.check("other password")); self.assertNotIn("horse", json.dumps(d.d))
         self.assertEqual(d["auth"]["mode"], "password")
 
+    def test_auth_off_wins_over_a_leftover_password(self):
+        c = self.new(NETLIVE_AUTH="off", NETLIVE_PASSWORD="ancien-mot-de-passe")
+        self.assertEqual(c["auth"], {"mode": "open", "hash": ""})
+        self.assertTrue(c["setup"])
+
     def test_older_installation_is_taken_over_from_its_environment(self):
         c = self.new(NETLIVE_AUTH="off", GATEWAY_IP="192.168.1.1", ADGUARD_URL="http://192.168.1.2", ADGUARD_USER="u", ADGUARD_PASSWORD="p", CAMERAS="192.168.1.60, 192.168.1.62")
         self.assertTrue(c["setup"]); self.assertEqual(c["auth"]["mode"], "open"); self.assertEqual(c["syslog"]["senders"], ["192.168.1.1"])
@@ -64,7 +86,7 @@ class Conf(Base):
 
     def test_damaged_file_is_set_aside(self):
         open(self.p, "w").close(); os.truncate(self.p, 3); c = self.new()
-        self.assertFalse(c["setup"]); self.assertTrue(os.path.exists(self.p + ".bad"))
+        self.assertFalse(c["setup"]); self.assertTrue(os.path.exists(self.p + ".bad")); self.assertEqual(c["auth"]["mode"], "")
 
     def test_syslog_defaults_to_the_gateway(self):
         c = self.new(); self.assertEqual(c.senders(), []); c.update({"unifi": {"url": "https://192.168.1.1:443", "key": "k"}})

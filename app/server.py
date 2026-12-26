@@ -1,5 +1,6 @@
 """Serveur web de NetStat Ubi : pages, accès, réglages, flux en direct. Bibliothèque standard seulement."""
 import csv
+import datetime
 import gzip
 import hashlib
 import hmac
@@ -14,6 +15,8 @@ import signal
 import sqlite3
 import threading
 import time
+import urllib.request
+import zlib
 from collections import deque
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,10 +36,20 @@ CSP = ("default-src 'none';script-src 'self';style-src 'self';img-src 'self' dat
 SAMPLE, MAX_STREAMS, SESSION, BODY = 40, 20, 7 * 86400, 65536
 SOURCES = ("unifi", "adguard", "ha")
 SECRET = {"unifi": "key", "adguard": "password", "ha": "token"}
+GEO, GEO_MAX = "dbip-country-lite.csv.gz", 30 << 20
 EMPTY = {"gateway": None, "wans": [], "aps": [], "switches": [], "clients": [], "wifi": {}, "vpn": None, "health": {}}
 CSV = (("t", "time"), ("k", "source"), ("s", "direction"), ("b", "blocked"), ("src", "from"), ("sp", "from_port"), ("dst", "to"), ("p", "to_port"),
        ("pr", "protocol"), ("dom", "domain"), ("cc", "country"), ("rule", "rule"), ("w", "interface"), ("n", "count"))
 dumps = lambda x: json.dumps(x, ensure_ascii=False, separators=(",", ":"))
+
+
+def download(url):
+    """Lit un fichier public, sans jamais dépasser la taille prévue."""
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "NetStat-Ubi"}), timeout=30) as r:
+        data = r.read(GEO_MAX + 1)
+    if len(data) > GEO_MAX:
+        raise ValueError("size")
+    return data
 
 
 class Gateway(Poller, Unifi):
@@ -95,6 +108,8 @@ class App:
         self.path = old if os.path.isfile(old) else os.path.join(data, "netstat.db")
         self.store = Store(self.path)
         self.domains = Domains(self.store)
+        self.data, self.download, self.geo_lock = data, download, threading.Lock()
+        self.isp, self.isp_log = {}, deque(maxlen=180)
         self.geo = Geo(next((p for n in ("dbip-country-lite.csv.gz", "dbip-country-lite.csv") if os.path.isfile(p := os.path.join(data, n))), None))
         self.syslog = Syslog(self.store, self.domains, self.geo)
         self.notifier = Notifier(self.conf)
@@ -202,6 +217,9 @@ class App:
                 if old:
                     old[2].set()
                     del self.run[name]
+                    if name == "unifi":
+                        self.isp = {}
+                        self.isp_log.clear()
                 if sig:
                     stop = threading.Event()
                     # une ancienne source qui finit son dernier appel ne doit plus rien écrire dans les réglages
@@ -214,6 +232,51 @@ class App:
     def _launch(self, name):
         _, src, stop = self.run[name]
         threading.Thread(target=src.loop, args=(stop,), daemon=True).start()
+        if name == "unifi":
+            threading.Thread(target=self._isp, args=(src, stop), daemon=True).start()
+
+    def _isp(self, src, stop):
+        """Connexions Internet en direct, seulement quand quelqu'un regarde."""
+        wait = 0
+        while not stop.wait(wait or self.conf["refresh"]["isp"]):
+            wait = 0
+            if not self.streams:
+                continue
+            try:
+                w = src.fast()
+            except Exception:           # le grand relevé dit déjà pourquoi la passerelle ne répond pas
+                wait = 10
+                continue
+            with self.lock:
+                if w and not stop.is_set():
+                    t = int(time.time() * 1000)
+                    self.isp = {"t": t, "w": w}
+                    self.isp_log.append([t, {x["id"]: [x["down"], x["upl"], x["lat"]] for x in w}])
+
+    def set_geo(self, path):
+        self.geo = self.syslog.geo = Geo(path)
+
+    def get_geo(self):
+        """Installe la base des pays, à la demande. L'ancienne reste en place si la nouvelle n'est pas lisible."""
+        with self.geo_lock:
+            day, err = datetime.date.today().replace(day=1), "invalid"
+            tmp, path = os.path.join(self.data, "new-" + GEO), os.path.join(self.data, GEO)
+            for d in (day, day - datetime.timedelta(1)):        # le fichier du mois paraît parfois avec un peu de retard
+                try:
+                    data = self.download(f"https://download.db-ip.com/free/dbip-country-lite-{d:%Y-%m}.csv.gz")
+                    with open(tmp, "wb") as f:
+                        f.write(data)
+                    if Geo(tmp).active:
+                        os.replace(tmp, path)
+                        self.set_geo(path)
+                        return {"ok": True}
+                except (ValueError, EOFError, zlib.error, gzip.BadGzipFile):
+                    err = "invalid"
+                except OSError as x:
+                    err = code(x)
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            return {"ok": False, "error": err}
 
     def update(self, patch, fetch=None):
         self.fetch.update(fetch or {})
@@ -327,7 +390,9 @@ class App:
             if now - self.cache_t >= .9 or not self.cache:
                 net = self.net()
                 hide = {c["ip"] for c in net["clients"] if c["hidden"] and c["ip"]}
-                for k, v in (("net", net), ("panels", self.store.panels(hide)), ("status", self.status()), ("slow", self.slow_data)):
+                pan = self.store.panels(hide)
+                pan["cc"] = {i: c for k in ("att", "dst") for i, *_ in pan[k] if (c := self.geo.get(i))}
+                for k, v in (("net", net), ("isp", self.isp), ("panels", pan), ("status", self.status()), ("slow", self.slow_data)):
                     s = dumps(v)
                     if self.cache.get(k, (0, None))[1] != s:
                         self.cache[k] = (self.cache.get(k, (0,))[0] + 1, s)
@@ -336,13 +401,15 @@ class App:
 
     def slow(self):
         """Lectures longues de l'historique, hors du chemin de l'affichage."""
-        lan = {c["ip"]: c for c in self.net()["clients"] if c["lan"] and c["ip"]}
+        net = self.net()["clients"]
+        lan, hide = {c["ip"]: c for c in net if c["lan"] and c["ip"]}, {c["ip"] for c in net if c["hidden"] and c["ip"]}
         out = {"outgoing": self.store.outgoing(lan)}
         for r in out["outgoing"]:
             if not r["b"]:
                 self.last_seen[lan[r["ip"]]["id"]] = r["t"]
         if self.streams or not self.slow_data.get("hours"):
-            out.update(hours=[[r["h"], r["k"], r["a"], r["b"]] for r in self.store.hours()], opened=self.store.opened(), used=self.store.used() >> 20)
+            out.update(hours=[[r["h"], r["k"], r["a"], r["b"]] for r in self.store.hours()], opened=self.store.opened(), used=self.store.used() >> 20,
+                       inbound=[{**r, "cc": r["cc"] or self.geo.get(r["src"])} for r in self.store.inbound(200) if r["dst"] not in hide], volume=self.store.volume(7))
             self.slow_data, self.slow_t = out, time.monotonic()
         else:
             self.slow_data = {**self.slow_data, **out}
@@ -397,7 +464,11 @@ class App:
             out.append('"bins":' + dumps(diff))
         bins.clear()
         bins.update(b)
-        for k, (n, s) in self.parts().items():
+        parts = self.parts()
+        if "isp" not in seen:
+            with self.lock:
+                out.append('"isph":' + dumps(list(self.isp_log)))
+        for k, (n, s) in parts.items():
             if seen.get(k) != n:
                 seen[k] = n
                 out.append(f'"{k}":{s}')
@@ -502,7 +573,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, small if z else raw, kind, [("ETag", tag), ("Vary", "Accept-Encoding")] + ([("Content-Encoding", "gzip")] if z else []), "no-cache")
         if u.path == "/api/boot":
             mode = app.auth.mode
-            return self._send(200, {"need": "setup" if not mode else "" if self._ok() else "login", "mode": mode, "lang": app.conf["lang"],
+            return self._send(200, {"need": "setup" if not mode or mode == "open" and not app.conf["setup"] else "" if self._ok() else "login", "mode": mode, "lang": app.conf["lang"],
                                     "theme": app.conf["theme"], "version": VERSION})
         if not u.path.startswith("/api/"):
             return self._send(404, {"error": "not_found"})
@@ -613,7 +684,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(s, {"ok": s == 200} if s == 200 else {"error": "password" if s == 403 else "attempts"}, head=self._cookie(app.auth.token()) if s == 200 else ())
         if path == "/api/setup":
             with app.setup_lock:
-                if app.auth.mode:
+                if app.auth.mode == "password" or app.auth.mode and app.conf["setup"]:
                     return self._send(409, {"error": "done"})
                 return self._access(b)
         if not self._ok():
@@ -628,6 +699,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise Bad("invalid", "src")
             app.trust(b["src"])
             return self._send(200, {"ok": True})
+        if path == "/api/geo":
+            return self._send(200, app.get_geo())
         if path == "/api/logout":
             return self._send(200, {"ok": True}, head=self._cookie("", 0))
         if path == "/api/access":

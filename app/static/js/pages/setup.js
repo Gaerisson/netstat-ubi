@@ -23,9 +23,10 @@ export function setup(root, done) {
     () => {
       const [p, a] = pass(L("Mot de passe (10 caractères au moins)", "Password (at least 10 characters)"), "new-password", 10), [q, b] = pass(L("Le même, une seconde fois", "The same, once more"), "new-password", 10), err = h("p.err", { role: "alert" });
       const send = async x => { try { await api("setup", x); await loadConf(); connect(); step(1); } catch (e) { e.code === "done" ? location.reload() : text(err, fault(e.code)); } };
-      return h("form.card", { onsubmit: e => { e.preventDefault(); p.value === q.value ? send({ mode: "password", password: p.value }) : text(err, L("Les deux mots de passe sont différents", "The two passwords differ")); } },
-        h("h1", L("Qui peut ouvrir cette page ?", "Who can open this page?")), h("p.about", L("Elle montre toutes les connexions de votre réseau. Un mot de passe est conseillé.", "It shows every connection of your network. A password is recommended.")), a, b, err,
-        h("div.acts", h("button.pri", { type: "submit" }, icon("lock"), L("Protéger la page", "Protect the page")), h("button", { type: "button", onclick: () => send({ mode: "open" }) }, L("Laisser ouverte à mon réseau", "Leave open to my network"))));
+      return h("div.card", h("h1", L("Votre tableau de bord est prêt", "Your dashboard is ready")), h("p.about", L("Il s'ouvre sans mot de passe pour tous les appareils de votre réseau. Ne le publiez pas sur Internet tel quel.", "It opens without a password for every device on your network. Do not publish it on the Internet as is.")),
+        h("div.acts", h("button.pri", { type: "button", onclick: () => send({ mode: "open" }) }, icon("check"), L("Continuer sans mot de passe", "Continue without a password"))),
+        h("details", h("summary", L("Le protéger par un mot de passe (facultatif)", "Protect it with a password (optional)")),
+          h("form.fld", { onsubmit: e => { e.preventDefault(); p.value === q.value ? send({ mode: "password", password: p.value }) : text(err, L("Les deux mots de passe sont différents", "The two passwords differ")); } }, a, b, h("div.acts", h("button", { type: "submit" }, icon("lock"), L("Protéger la page", "Protect the page"))))), err);
     },
     () => { const s = source("unifi", () => step(2)); off = on("status", s.draw); return h("div.card", h("h1", L("Reliez votre passerelle", "Connect your gateway")), s.el, h("div.acts", next(L("Plus tard", "Later"), 2))); },
     () => { const s = journal(); off = on("status", s.draw); return h("div.card", h("h1", L("Recevez les connexions en direct", "Receive connections live")), s.el, h("div.acts", next(L("Continuer", "Continue"), 3, true))); },

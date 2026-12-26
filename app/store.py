@@ -78,6 +78,8 @@ class Store:
     @staticmethod
     def _keys(e):
         b, dev = e["b"], e["dst"] if e["s"] == "in" else e["src"]
+        if e["cc"]:
+            yield "world", ("i" if e["s"] == "in" else "o") + e["cc"], dev
         if e["s"] == "in":
             yield "att", e["src"], dev
             if e["cc"]:
@@ -141,7 +143,11 @@ class Store:
             last = sum(c[0] + c[1] for (kind, _, dev), c in self.mins.get(now - 1, {}).items() if kind == "dns" and dev not in hide)
             first = min(self.mins, default=now)
         best = lambda d: [[k, c[0], c[1]] for k, c in heapq.nlargest(top, d.items(), key=lambda x: x[1][0] + x[1][1]) if c[0] + c[1] > 0]
-        return {"min": max(1, now - first), **{k: best(out.get(k, {})) for k in ("dst", "why", "geo", "ads", "att", "dev", "port")},
+        world = {}
+        for k, c in out.get("world", {}).items():
+            at = 0 if k[0] == "i" else 2
+            world.setdefault(k[1:], [0, 0, 0, 0])[at:at + 2] = c[:2]
+        return {"min": max(1, now - first), "world": [[k, *c] for k, c in world.items() if sum(c) > 0], **{k: best(out.get(k, {})) for k in ("dst", "why", "geo", "ads", "att", "dev", "port")},
                 "dns": {"a": dns[0], "b": dns[1], "ms": round(dns[2] / dns[3], 1) if dns[3] else None, "last": last}}
 
     def add(self, e):
@@ -395,6 +401,22 @@ class Store:
     def opened(self):
         return self._read("select rule,p,sum(n) n,count(distinct src) ips,max(t) t from ev where t>? and s='in' and b=0 group by rule,p order by n desc limit 30",
                           (int((self.clock() - DAY) * 1000),))
+
+    def inbound(self, limit=100):
+        """Tentatives venues d'Internet sur 24 h, regroupées par source, service et règle ; les plus récentes d'abord."""
+        return self._read("select src,cc,p,pr,dst,rule,b,sum(n) n,min(t) t0,max(t) t from ev where t>? and s='in' group by src,cc,p,pr,dst,rule,b order by t desc limit ?",
+                          (int((self.clock() - DAY) * 1000), limit))
+
+    def volume(self, days=7):
+        """Volume Internet par jour, en Mo : estimé d'après le débit moyen de chaque minute."""
+        t0 = int((self.clock() - days * DAY) // 60)
+        d = {(r["k"], r["t"]): r["v"] for r in self._read("select k,t,v from metric where t>=? and (k like 'down:%' or k like 'up:%')", (t0,))}
+        with self.lock:
+            d.update({k: c[0] / c[1] for k, c in self.meas.items() if k[1] >= t0 and k[0].startswith(("down:", "up:"))})
+        out = {}
+        for (k, t), v in d.items():
+            out.setdefault(time.strftime("%Y-%m-%d", time.localtime(t * 60)), [0., 0.])[k[0] == "u"] += v * 60 / 8
+        return [[day, round(a), round(b)] for day, (a, b) in sorted(out.items())]
 
     def outgoing(self, ips):
         ips = list(ips)

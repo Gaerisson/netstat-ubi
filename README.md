@@ -10,7 +10,7 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 
 | Page | Contenu |
 |---|---|
-| Vue d'ensemble | Carte animée du trafic, un ou deux accès Internet, passerelle, appareils les plus actifs, pays, règles, ports ouverts |
+| Vue d'ensemble | Tableau de bord à composer soi-même : indicateurs, carte animée du trafic, accès Internet en direct, connexions, carte du monde, connexions entrantes, bornes Wi-Fi, etc. |
 | Direct | Tableau des connexions et des requêtes DNS, filtres prêts à l'emploi, recherche dans l'historique, export CSV |
 | Appareils | Chaque appareil avec sa fiche : destinations, blocages, signal Wi-Fi, débit ; renommer, masquer, surveiller |
 | Réseau | Accès ISP 1 et ISP 2, débit et latence sur 7 jours, bornes, switchs |
@@ -18,7 +18,8 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 | Réglages | Tout se règle dans la page, sans fichier à modifier |
 
 - Français et anglais, six thèmes (quatre sombres, deux clairs), écran de téléphone compris.
-- Vues enregistrées, ouvertes par un lien `/v/nom`, avec un mode plein écran pour un moniteur mural.
+- Autant de tableaux de bord que voulu, ouverts par un lien `/v/nom`, avec un mode pour écran mural.
+- Pays des adresses et carte du monde, à partir d'un fichier local facultatif.
 - Alertes dans la page, et vers ntfy, Discord ou l'adresse de votre choix.
 - Python seul, sans aucune bibliothèque à installer. Aucune donnée ne sort de chez vous, sauf les alertes que vous configurez.
 
@@ -53,7 +54,7 @@ docker compose up -d --build
 
 Ouvrez `http://ADRESSE-DE-LA-MACHINE:8095`. L'assistant demande :
 
-1. **Qui peut ouvrir la page** : avec mot de passe (conseillé) ou libre sur votre réseau.
+1. **Qui peut ouvrir la page** : libre sur votre réseau (par défaut) ou avec mot de passe.
 2. **Votre passerelle** : son adresse et une clé créée dans UniFi Network, Integrations, Create New API Key. La clé a les droits du compte qui la crée : utilisez un compte en lecture seule.
 3. **Le journal du pare-feu** : il donne les connexions en direct. Les réglages UniFi à faire sont détaillés ci-dessous.
 4. **Les options** : thème, AdGuard Home.

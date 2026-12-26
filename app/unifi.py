@@ -1,6 +1,9 @@
 """Lecture directe de la passerelle UniFi (API locale, clé en lecture). Aucun appel ne modifie quoi que ce soit."""
+import time
+from urllib.parse import quote
 from .net import Client, HttpError
 
+STILL = 10      # secondes sans changement des compteurs avant de conclure « aucun trafic »
 GATEWAYS = ("udm", "uxg", "ucg", "ugw", "usg")
 BANDS = {"ng": "2.4", "na": "5", "6e": "6", "ad": "60"}
 
@@ -22,6 +25,12 @@ def mbit(v):
     return None if n is None else round(max(n, 0) * 8 / 1e6, 3)
 
 
+def score(v):
+    """Note de 0 à 100 ; UniFi met -1 quand il n'y a personne à noter."""
+    n = whole(v)
+    return n if n is not None and n >= 0 else None
+
+
 def _d(v):
     return v if isinstance(v, dict) else {}
 
@@ -38,9 +47,12 @@ class Unifi:
     def __init__(self, url, key, site="default", fetch=None, pin="", on_pin=None):
         self.fetch = fetch or Client(url.rstrip("/") + "/proxy/network", {"X-API-KEY": key, "Accept": "application/json"}, pin=pin, on_pin=on_pin)
         self.site, self.net, self.ifaces, self.seen = site, None, {}, {"WAN"}
+        # liaison à part pour la lecture rapide des ISP : elle n'attend jamais le grand relevé
+        self.quick = fetch or Client(url.rstrip("/") + "/proxy/network", {"X-API-KEY": key, "Accept": "application/json"}, timeout=4, pin=pin)
+        self.gw, self.base = "", {}
 
-    def _get(self, what):
-        r = self.fetch(f"/api/s/{self.site}/stat/{what}")
+    def _get(self, what, fetch=None):
+        r = (fetch or self.fetch)(f"/api/s/{self.site}/stat/{what}")
         meta = _d(_d(r).get("meta"))
         if meta.get("rc") != "ok":
             raise HttpError(401 if "Login" in str(meta.get("msg")) or "Permission" in str(meta.get("msg")) else 400)
@@ -50,6 +62,7 @@ class Unifi:
         devs, stas, health = self._get("device"), self._get("sta"), self._get("health")
         gw = next((d for d in devs if d.get("type") in GATEWAYS), {})
         wans = self._wans(gw)
+        self.gw = _s(gw.get("mac"))
         self.ifaces = {i: w["id"] for w in wans for i in w["ifaces"]}
         aps = [self._ap(d) for d in devs if d.get("type") == "uap"]
         names = {d.get("mac"): _s(d.get("name") or d.get("model")) for d in devs}
@@ -62,6 +75,38 @@ class Unifi:
                     "clients": clients, "wifi": wifi,
                     "vpn": next((whole(h.get("remote_user_num_active")) for h in health if h.get("subsystem") == "vpn"), None),
                     "health": {_s(h.get("subsystem")): _s(h.get("status")) for h in health if h.get("subsystem")}}
+
+    def fast(self, now=None):
+        """Lecture rapide des ISP seuls : débit tiré des compteurs d'octets entre deux lectures."""
+        if not self.gw:
+            return []
+        if self.quick is not self.fetch:
+            self.quick.pin = getattr(self.fetch, "pin", "")     # même certificat que le grand relevé, jamais un autre
+        gw = next(iter(self._get("device/" + quote(self.gw, safe=":"), self.quick)), {})
+        now, out = time.monotonic() if now is None else now, []
+        for w in self._wans(gw):
+            down, upl, old = w["down"], w["upl"], self.base.get(w["id"])
+            if old and now - old[0] > 60:       # personne ne regardait : une moyenne aussi longue ne dirait rien
+                old = None
+            if not w["up"] or w["rx"] is None or w["tx"] is None:
+                self.base.pop(w["id"], None)
+            else:
+                t, rx, tx, d0, u0 = old or (now, w["rx"], w["tx"], down, upl)
+                dt, drx, dtx = now - t, w["rx"] - rx, w["tx"] - tx
+                if old and (drx < 0 or dtx < 0 or dt <= 0):     # compteur remis à zéro : on repart d'ici
+                    down, upl = d0, u0
+                elif old and not drx and not dtx and dt < STILL:  # pas encore rafraîchi par la passerelle
+                    out.append(self._quick(w, d0, u0))
+                    continue
+                elif old:
+                    down, upl = round(drx * 8e-6 / dt, 2), round(dtx * 8e-6 / dt, 2)
+                self.base[w["id"]] = (now, w["rx"], w["tx"], down, upl)
+            out.append(self._quick(w, down, upl))
+        return out
+
+    @staticmethod
+    def _quick(w, down, upl):
+        return {"id": w["id"], "up": w["up"], "active": w["active"], "down": down, "upl": upl, "lat": w["lat"], "avail": w["avail"], "rx": w["rx"], "tx": w["tx"]}
 
     @staticmethod
     def _base(d):
@@ -92,7 +137,9 @@ class Unifi:
                         "ever": wid in self.seen, "ip": _s(w.get("ip"), 45), "speed": whole(w.get("speed")), "media": _s(w.get("media"), 20),
                         "down": mbit(w.get("rx_bytes-r")) if up else None, "upl": mbit(w.get("tx_bytes-r")) if up else None, "lat": lat if up else None,
                         "avail": num(w.get("availability") or st.get("availability"), 2), "rx": whole(w.get("rx_bytes")), "tx": whole(w.get("tx_bytes")),
-                        "errors": whole(w.get("rx_errors")), "dropped": whole(w.get("rx_dropped")), "test": None})
+                        "errors": whole(w.get("rx_errors")), "dropped": whole(w.get("rx_dropped")), "test": None, "downtime": whole(st.get("downtime")),
+                        "mon": [{"target": _s(m.get("target"), 60), "type": _s(m.get("type"), 12), "lat": num(m.get("latency_average")), "avail": num(m.get("availability"), 2)}
+                                for m in _l(st.get("monitors"))[:8]]})
         if test.get("rundate"):
             w = next((w for w in out if test.get("interface_name") in w["ifaces"]), next((w for w in out if w["active"]), None))
             if w:
@@ -102,9 +149,16 @@ class Unifi:
     def _ap(self, d):
         width = {r.get("radio"): whole(r.get("ht")) for r in _l(d.get("radio_table"))}
         rad = [{"band": BANDS.get(r.get("radio"), "?"), "ch": whole(r.get("channel")), "bw": whole(r.get("bw")) or width.get(r.get("radio")), "pw": whole(r.get("tx_power")),
-                "util": whole(r.get("cu_total")), "interf": whole(r.get("cu_interf")), "sat": whole(r.get("satisfaction")), "n": whole(r.get("num_sta")) or 0,
+                "util": whole(r.get("cu_total")), "interf": whole(r.get("cu_interf")), "sat": score(r.get("satisfaction")), "n": whole(r.get("num_sta")) or 0,
                 "retry": num(r.get("tx_retries_pct"))} for r in _l(d.get("radio_table_stats"))]
-        return {**self._base(d), "n": whole(d.get("num_sta")) or 0, "radios": rad, "link": whole(_d(d.get("uplink")).get("speed"))}
+        up = _d(d.get("uplink"))
+        ssids = [{"name": _s(v.get("essid"), 40), "band": BANDS.get(v.get("radio"), "?"), "ch": whole(v.get("channel")), "n": whole(v.get("num_sta")) or 0,
+                  "sat": score(v.get("satisfaction")), "sig": whole(v.get("avg_client_signal"))} for v in _l(d.get("vap_table")) if v.get("essid") and v.get("up", True)]
+        return {**self._base(d), "n": whole(d.get("num_sta")) or 0, "radios": rad, "link": whole(up.get("speed")),
+                "ip": _s(d.get("ip"), 45), "sat": score(d.get("satisfaction")), "guests": whole(d.get("guest-num_sta")) or 0,
+                "rx": whole(d.get("rx_bytes")), "tx": whole(d.get("tx_bytes")), "down": mbit(d.get("tx_bytes-r")), "upl": mbit(d.get("rx_bytes-r")),
+                "uplink": {"type": _s(up.get("type"), 12), "name": _s(up.get("uplink_device_name"), 40), "port": whole(up.get("uplink_remote_port")),
+                           "signal": whole(up.get("signal")), "speed": whole(up.get("speed"))}, "ssids": ssids}
 
     def _switch(self, d):
         return {**self._base(d), "ports": [{"i": whole(p.get("port_idx")), "name": _s(p.get("name"), 40), "up": bool(p.get("up")), "speed": whole(p.get("speed")),
@@ -119,7 +173,7 @@ class Unifi:
         return {"id": _s(c.get("mac")), "ip": _s(c.get("ip") or c.get("last_ip") or c.get("fixed_ip"), 45), "name": _s(c.get("name") or c.get("hostname")), "oui": _s(c.get("oui"), 40),
                 "wired": wired, "guest": bool(c.get("is_guest")), "net": _s(c.get("network"), 40), "ssid": "" if wired else _s(c.get("essid"), 40),
                 "ap": "" if wired else names.get(c.get("ap_mac"), ""), "ch": whole(c.get("channel")), "band": "" if wired else BANDS.get(c.get("radio"), ""),
-                "sig": None if wired else whole(c.get("signal")), "sat": whole(c.get("satisfaction")), "uptime": whole(c.get("uptime")),
+                "sig": None if wired else whole(c.get("signal")), "sat": score(c.get("satisfaction")), "uptime": whole(c.get("uptime")),
                 "link": whole((num(c.get("tx_rate")) or 0) / 1000) or whole(c.get("wired_rate_mbps")), "retry": num(c.get("wifi_tx_retries_percentage")),
                 "down": mbit(g("tx_bytes-r")), "upl": mbit(g("rx_bytes-r")), "rx": whole(g("tx_bytes")), "tx": whole(g("rx_bytes")),
                 "sw": _s(c.get("last_uplink_name"), 40) if wired else "", "port": whole(c.get("sw_port")) if wired else None,

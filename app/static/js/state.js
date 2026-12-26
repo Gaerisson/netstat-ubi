@@ -1,6 +1,6 @@
 import { cur } from "./i18n.js";
 /** État partagé, alimenté par le flux du serveur. */
-export const S = { boot: null, conf: null, rules: {}, sysport: 5514, net: null, panels: null, status: null, slow: null, bins: {}, rows: new Map(), fresh: [], omitted: 0, skew: 0, hist: new Map(), link: "wait", frozen: false };
+export const S = { boot: null, conf: null, rules: {}, sysport: 5514, net: null, panels: null, status: null, slow: null, bins: {}, rows: new Map(), fresh: [], omitted: 0, skew: 0, hist: new Map(), isp: null, isph: new Map(), link: "wait", frozen: false };
 const subs = new Set();
 export const on = (parts, fn) => { const x = { parts: parts.split(" "), fn }; subs.add(x); return () => subs.delete(x); };
 export const emit = (...parts) => { for (const x of [...subs]) if (x.parts.some(p => parts.includes(p))) try { x.fn(); } catch (e) { console.error(e); } };
@@ -39,6 +39,12 @@ export function connect() {
   };
 }
 export const stop = () => { clearTimeout(timer); es?.close(); };
+const past = (id, t, v) => {
+  let l = S.isph.get(id);
+  if (!l) S.isph.set(id, l = []);
+  if (l.length && l.at(-1)[0] >= t) return;
+  l.push([t, ...v]); if (l.length > 180) l.shift();
+};
 function take(m) {
   const did = [];
   if (m.reset) { S.rows.clear(); S.bins = {}; }
@@ -58,6 +64,8 @@ function take(m) {
     for (const k in S.bins) if (+k < min) delete S.bins[k];
   }
   did.push("bins");
+  if (m.isph) { S.isph = new Map(); for (const [t, v] of m.isph) for (const id in v) past(id, t, v[id]); }
+  if (m.isp) { S.isp = m.isp; if (!m.isph) for (const w of m.isp.w) past(w.id, m.isp.t, [w.down, w.upl, w.lat]); did.push("isp"); }
   for (const k of ["net", "panels", "status", "slow"]) if (m[k]) { S[k] = m[k]; did.push(k); }
   if (m.net) for (const c of m.net.clients) {
     let l = S.hist.get(c.id);
@@ -71,6 +79,11 @@ export const client = ip => S.byIp?.get(ip);
 export const nameOf = ip => client(ip)?.name || S.net?.names?.[ip] || "";
 export const wanOf = r => S.net?.ifaces?.[r.w] || "";
 export const wanName = id => S.net?.wans.find(w => w.id === id)?.name || id;
+/** La mesure rapide d'un accès Internet, complétée par la dernière mesure lente ; null si rien de récent. */
+export const isp = id => {
+  const w = S.net?.wans.find(x => x.id === id), q = S.isp && now() - S.isp.t < 30e3 ? S.isp.w.find(x => x.id === id) : null;
+  return w || q ? { ...w, ...Object.fromEntries(Object.entries(q || {}).filter(([, v]) => v != null)) } : null;
+};
 export const wanColor = id => id === "WAN" ? "var(--w1)" : "var(--w2)";
 export const alertData = a => { const d = { ...a.data }; if (typeof d.value === "number") d.value = d.value.toLocaleString(cur()); return d; };
 

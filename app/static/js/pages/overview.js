@@ -1,8 +1,9 @@
-import { h, fill } from "../dom.js";
+import { h, icon, fill } from "../dom.js";
 import { S, on } from "../state.js";
 import { L, num, alertText } from "../i18n.js";
-import { board, DEFAULT } from "../panels.js";
-import { alertData } from "../state.js";
+import { board } from "../board.js";
+import { LAYOUT } from "../widgets.js";
+import { alertData, save } from "../state.js";
 
 /** Une phrase qui dit l'essentiel, au lieu d'une rangée de compteurs. */
 export function sentence() {
@@ -13,9 +14,11 @@ export function sentence() {
   return [head, rest, bad.length ? bad[0].sev : "ok"];
 }
 export default function (root) {
-  const say = h("header.say");
+  const say = h("div.say"), edit = h("button.cust", { type: "button", onclick: () => b.edit() }, icon("edit"), L("Personnaliser", "Customize"));
   const draw = () => { const [a, b, s] = sentence(), t = a + b + s; if (say._t === t) return; say._t = t; say.className = "say " + (s || ""); fill(say, h("h1", a), h("p", b)); };
-  root.append(say); draw();
-  const a = on("status net panels", draw), b = board(root, DEFAULT, null, on);
-  return () => { a(); b(); };
+  root.append(h("header.top", say, edit)); draw();
+  const mine = S.conf.overview || [];
+  const a = on("status net panels", draw), b = board(root, { items: mine.length ? mine : LAYOUT, def: LAYOUT, on, save: list => save({ overview: list }) });
+  b.onmode = m => { edit.hidden = m; };
+  return () => { a(); b.stop(); };
 }

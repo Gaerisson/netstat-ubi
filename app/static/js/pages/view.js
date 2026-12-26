@@ -1,9 +1,9 @@
 import { h, icon, fill, toast } from "../dom.js";
 import { S, on } from "../state.js";
 import { L, rule, way } from "../i18n.js";
-import { board } from "../panels.js";
+import { board } from "../board.js";
 import { events } from "../table.js";
-import { nameOf, wanName } from "../state.js";
+import { nameOf, wanName, save } from "../state.js";
 import { editView } from "./live.js";
 
 export const describe = f => [f.b === "" || f.b == null ? "" : +f.b ? L("bloqué", "blocked") : L("autorisé", "allowed"), f.s === "fw" ? L("pare-feu", "firewall") : f.s && way(f.s).toLowerCase(), f.dev && (nameOf(f.dev) || f.dev), f.wan && wanName(f.wan), f.q && `« ${rule(f.q)} »`].filter(Boolean).join(", ") || L("toutes les connexions", "all connections");
@@ -12,15 +12,18 @@ export default function (root, _, id) {
   if (!v) { fill(root, h("header.head", h("h1", L("Cette vue n'existe plus", "This view no longer exists"))), h("p", h("a", { href: "/#/live" }, L("Ouvrir le direct", "Open live")))); return; }
   document.body.classList.toggle("kiosk", !!v.kiosk);
   if (v.theme) theme.show(v.theme);
-  const box = h("section.panel.evbox");
+  const box = h("section.panel.evbox"), panels = v.panels || [], table = !panels.some(p => (p.id || p) === "table") && !(v.kiosk && panels.some(p => p.w));
+  const cust = h("button", { type: "button", onclick: () => b.edit() }, icon("move"), L("Personnaliser", "Customize"));
   fill(root, h("header.head", h("h1", v.name), h("p.count", describe(v.f)), h("span.grow"),
     h("button", { onclick: () => navigator.clipboard ? navigator.clipboard.writeText(location.origin + "/v/" + id).then(() => toast(L("Lien copié", "Link copied")), () => prompt("", location.origin + "/v/" + id)) : prompt(L("Lien de la vue", "View link"), location.origin + "/v/" + id) }, icon("link"), L("Copier le lien", "Copy link")),
     document.fullscreenEnabled && h("button", { onclick: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen() }, icon("full"), L("Plein écran", "Full screen")),
-    h("button", { onclick: () => editView(v, () => location.reload()) }, icon("edit"), L("Modifier", "Edit")), v.kiosk && h("a.btn", { href: "/" }, L("Quitter", "Exit"))));
-  const b = v.panels?.length ? board(root, v.panels, v.f, on) : null;
+    cust, h("button", { onclick: () => editView(v, () => location.reload()) }, icon("edit"), L("Modifier", "Edit")), v.kiosk && h("a.btn", { href: "/" }, L("Quitter", "Exit"))));
+  const b = board(root, { items: panels, def: [], f: v.f, on, save: list => save({ views: S.conf.views.map(x => x.id === id ? { ...x, panels: list } : x) }) });
+  b.onmode = m => { cust.hidden = m; };
+  if (!table) return () => { b.stop(); document.body.classList.remove("kiosk"); if (v.theme) theme.show(localStorage.theme || ""); };
   root.append(box);
   const t = events(box, { filter: () => v.f, limit: v.kiosk ? 60 : 250 });
   t.load();
   const a = on("rows", t.draw);
-  return () => { a(); b?.(); document.body.classList.remove("kiosk"); if (v.theme) theme.show(localStorage.theme || ""); };
+  return () => { a(); b.stop(); document.body.classList.remove("kiosk"); if (v.theme) theme.show(localStorage.theme || ""); };
 }

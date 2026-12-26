@@ -86,16 +86,37 @@ _slug = _match(r"[a-z0-9][a-z0-9-]{0,39}")
 _host = _match(r"[A-Za-z0-9.-]{1,120}")
 
 
-def _view(v):
-    if not isinstance(v, dict) or not set(v) <= {"id", "name", "f", "panels", "theme", "kiosk"} or not isinstance(v.get("f", {}), dict):
+def _opts(v, size):
+    """Petit dictionnaire de valeurs simples (filtre, options d'un widget)."""
+    if not isinstance(v, dict):
         raise ValueError
-    f = {str(k)[:12]: x for k, x in v.get("f", {}).items() if isinstance(x, (str, int, bool))}
-    if len(json.dumps(f)) > 2000:
+    v = {str(k)[:12]: x for k, x in v.items() if isinstance(x, (str, int, bool))}
+    if len(json.dumps(v)) > size:
+        raise ValueError
+    return v
+
+
+def _panel(v):
+    """Un widget : son nom seul (taille d'origine), ou {id, w, h, o} sur une grille de 12 colonnes."""
+    if isinstance(v, str):
+        return _slug(v)
+    if not isinstance(v, dict) or not set(v) <= {"id", "w", "h", "o"}:
+        raise ValueError
+    out = {"id": _slug(v.get("id")), "w": _num(2, 12)(v.get("w")), "h": _num(2, 12)(v.get("h"))}
+    if v.get("o"):
+        if not isinstance(v["o"], dict) or any(isinstance(x, (list, dict)) for x in v["o"].values()):
+            raise ValueError
+        out["o"] = _opts(v["o"], 1000)
+    return out
+
+
+def _view(v):
+    if not isinstance(v, dict) or not set(v) <= {"id", "name", "f", "panels", "theme", "kiosk"}:
         raise ValueError
     name = _text(60)(v.get("name"))
     if not name:
         raise ValueError
-    return {"id": _slug(v.get("id")), "name": name, "f": f, "panels": _list(_slug, 20)(v.get("panels", [])),
+    return {"id": _slug(v.get("id")), "name": name, "f": _opts(v.get("f", {}), 2000), "panels": _list(_panel, 40)(v.get("panels", [])),
             "theme": _match(r"[a-z]{0,16}")(v.get("theme", "")), "kiosk": _bool(v.get("kiosk", False))}
 
 
@@ -115,23 +136,23 @@ SCHEMA = {
     "ha": {"enabled": _bool, "url": _url, "token": _text(1000), "gateway": _match(r"[a-z0-9_]{0,60}"),
            "aps": _list(_match(r"[a-z0-9_]{1,60}"), 20), "wifi": _list(_match(r"[a-z0-9_]{1,60}"), 20)},
     "syslog": {"senders": _list(_ip, 20)},
-    "refresh": {"ui": _num(1, 60), "unifi": _num(5, 300), "adguard": _num(2, 60)},
+    "refresh": {"ui": _num(1, 60), "unifi": _num(5, 300), "adguard": _num(2, 60), "isp": _num(1, 30)},
     "keep": {"hours": _num(1, 720), "mb": _num(50, 20480)},
     "wans": Map(_match(r"WAN[2-8]?"), {"name": _text(40), "iface": _match(r"[A-Za-z0-9_.-]{0,15}"), "down": _num(0, 100000), "up": _num(0, 100000)}),
     "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "hidden": _bool, "lan": _bool}),
     "alerts": {"rules": Map(_match(r"[a-z_]{2,20}"), RULE), "cooldown": _num(1, 1440), "sound": _bool,
                "channels": {"ntfy": CHANNEL, "discord": CHANNEL, "webhook": CHANNEL}},
-    "views": _list(_view, 50), "hosts": _list(_host, 20),
+    "overview": _list(_panel, 40), "views": _list(_view, 50), "hosts": _list(_host, 20),
 }
 SECRETS = (("unifi", "key"), ("adguard", "password"), ("ha", "token"),
            ("alerts", "channels", "ntfy", "url"), ("alerts", "channels", "discord", "url"), ("alerts", "channels", "webhook", "url"))
 DEFAULT = {
-    "setup": False, "lang": "auto", "theme": "auto", "auth": {"mode": "", "hash": ""},
+    "setup": False, "lang": "auto", "theme": "auto", "auth": {"mode": "open", "hash": ""},
     "unifi": {"enabled": False, "url": "", "key": "", "site": "default", "pin": ""},
     "adguard": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""},
     "ha": {"enabled": False, "url": "", "token": "", "pin": "", "gateway": "", "aps": [], "wifi": []},
-    "syslog": {"senders": []}, "refresh": {"ui": 1, "unifi": 10, "adguard": 3}, "keep": {"hours": 24, "mb": 1024},
-    "wans": {}, "devices": {}, "views": [], "hosts": [],
+    "syslog": {"senders": []}, "refresh": {"ui": 1, "unifi": 10, "adguard": 3, "isp": 2}, "keep": {"hours": 24, "mb": 1024},
+    "wans": {}, "devices": {}, "overview": [], "views": [], "hosts": [],
     "alerts": {"rules": {}, "cooldown": 30, "sound": False,
                "channels": {c: {"on": False, "url": ""} for c in ("ntfy", "discord", "webhook")}},
 }
@@ -186,7 +207,7 @@ class Config:
         self.path, self.lock, self.seq = path, threading.RLock(), 1
         try:
             with open(path, encoding="utf-8") as f:
-                self.d = _fill(copy.deepcopy(DEFAULT), json.load(f))
+                self.d = _fill(self._closed(), json.load(f))
         except FileNotFoundError:
             self.d = copy.deepcopy(DEFAULT)
             self._from_env(env)
@@ -194,7 +215,14 @@ class Config:
                 self._save()        # le mot de passe repris de l'environnement garde la même empreinte d'un démarrage à l'autre
         except (ValueError, TypeError, AttributeError):
             os.replace(path, path + ".bad")
-            self.d = copy.deepcopy(DEFAULT)
+            self.d = self._closed()
+
+    @staticmethod
+    def _closed():
+        """Fichier abîmé ou incomplet : l'accès reste à choisir, jamais ouvert en silence."""
+        d = copy.deepcopy(DEFAULT)
+        d["auth"]["mode"] = ""
+        return d
 
     def _from_env(self, env):
         """Premier démarrage : reprend les variables d'environnement (anciens noms compris)."""
@@ -218,13 +246,14 @@ class Config:
             except Bad as e:
                 print(f"variable d'environnement ignorée : {e.args[1]}", flush=True)
         pw = g("NETSTAT_PASSWORD", "NETLIVE_PASSWORD")
-        if pw and len(pw) < 10:
+        if g("NETSTAT_AUTH", "NETLIVE_AUTH").lower() == "off":  # choix explicite : il l'emporte sur un mot de passe resté dans la stack
+            self.d["auth"]["mode"], self.d["setup"] = "open", True
+        elif pw and len(pw) < 10:   # un mot de passe était voulu : on ne laisse pas la porte ouverte
+            self.d["auth"]["mode"] = ""
             print("mot de passe ignoré : 10 caractères minimum ; à choisir dans la page", flush=True)
         elif pw:
             self.d["auth"] = {"mode": "password", "hash": _hash(pw)}
             self.d["setup"] = True
-        elif g("NETSTAT_AUTH", "NETLIVE_AUTH") == "off":
-            self.d["auth"]["mode"], self.d["setup"] = "open", True
 
     def __getitem__(self, k):
         return self.d[k]

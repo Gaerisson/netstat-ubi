@@ -9,6 +9,8 @@ UNIFI = {"device": [{"type": "udm", "mac": "aa:01", "name": "GW", "state": 1, "w
 
 
 def unifi(path):
+    if "/device/" in path:
+        return {"meta": {"rc": "ok"}, "data": [d for d in UNIFI["device"] if d["mac"] == path.rsplit("/", 1)[1]]}
     return {"meta": {"rc": "ok"}, "data": UNIFI[path.rsplit("/", 1)[1]]}
 
 
@@ -90,13 +92,28 @@ class WithPassword(Web):
 class FirstRun(Web):
     env = {"WEB_PORT": "0", "SYSLOG_PORT": "0"}
 
+    def test_open_at_once_and_guided(self):
+        b = self.js("GET", "/api/boot")[1]; self.assertEqual((b["need"], b["mode"]), ("setup", "open"))
+        self.assertEqual(self.req("GET", "/api/settings")[0].status, 200)
+        self.assertEqual(self.req("GET", "/api/settings", Host="piege.example")[0].status, 403)
+        self.assertEqual(self.req("POST", "/api/setup", {"mode": "open"})[0].status, 200)
+        self.assertEqual(self.js("GET", "/api/boot")[1]["need"], ""); self.assertEqual(self.req("POST", "/api/setup", {"mode": "open"})[0].status, 409)
+
+    def test_password_can_be_chosen_from_the_start(self):
+        r, _ = self.req("POST", "/api/setup", {"mode": "password", "password": PW}); self.assertEqual(r.status, 200)
+        ck = r.getheader("Set-Cookie").split(";")[0]
+        self.assertEqual(self.req("GET", "/api/settings", Cookie=ck)[0].status, 200); self.assertEqual(self.req("GET", "/api/settings")[0].status, 401)
+
+
+class Undecided(Web):
+    """Mot de passe d'environnement trop court : l'installation n'est ni ouverte ni protégée, il faut choisir."""
+    env = {"NETSTAT_PASSWORD": "court", "WEB_PORT": "0", "SYSLOG_PORT": "0"}
+
     def test_wizard_then_ready(self):
         self.assertEqual(self.js("GET", "/api/boot")[1]["need"], "setup")
         self.assertEqual(self.req("GET", "/api/settings")[0].status, 401)
         self.assertEqual(self.js("POST", "/api/setup", {"mode": "password", "password": "court"})[1]["error"], "password")
         r, _ = self.req("POST", "/api/setup", {"mode": "password", "password": PW}); self.assertEqual(r.status, 200)
-        ck = r.getheader("Set-Cookie").split(";")[0]
-        self.assertEqual(self.req("GET", "/api/settings", Cookie=ck)[0].status, 200); self.assertEqual(self.req("GET", "/api/settings")[0].status, 401)
 
     def test_open_access_must_be_chosen(self):
         self.assertEqual(self.req("POST", "/api/setup", {})[0].status, 400)
@@ -165,6 +182,30 @@ class Open(Web):
         self.assertNotIn("203.0.113.77", json.dumps(m["panels"])); self.assertIsNone(m["status"]["sources"]["unifi"]["error"])
         self.assertEqual(self.js("GET", "/api/search?wan=WAN2")[1]["total"], 1)
         self.assertEqual(self.js("GET", "/api/search?hidden=1")[1]["total"], 2); self.assertEqual(self.js("GET", "/api/search?")[1]["total"], 1)
+
+    def test_isp_measured_every_second_with_history(self):
+        self.app.update({"unifi": {"enabled": True, "url": "https://127.0.0.1:1", "key": "k"}, "refresh": {"isp": 1}}, fetch={"unifi": unifi}); r = self.stream()
+        first, end = self.msg(r)[1], time.time() + 8; self.assertIn("isph", first)
+        while time.time() < end:
+            m = self.msg(r)[1]
+            if "isp" in m and m["isp"]["w"]: break
+        w = m["isp"]["w"]; self.assertEqual([(x["id"], x["down"], x["up"]) for x in w], [("WAN", 8.0, True), ("WAN2", None, True)]); self.assertNotIn("isph", m)
+        h = self.msg(self.stream())[1]["isph"]; self.assertGreaterEqual(len(h), 1); self.assertEqual(h[0][1]["WAN"][:2], [8.0, 0])
+
+    def test_country_of_every_address_and_inbound(self):
+        with open(os.path.join(self.dir.name, "g.csv"), "w") as f: f.write("5.39.0.0,5.39.0.255,FR\n")
+        self.app.set_geo(os.path.join(self.dir.name, "g.csv")); now = time.time()
+        self.app.store.add(ev(now, s="in", b=1, src="5.39.0.7", dst="192.168.1.2")); self.app.store.add(ev(now, dst="5.39.0.9")); self.app.store.flush(True); self.app.slow()
+        m = self.msg(self.stream())[1]
+        self.assertEqual(m["panels"]["cc"], {"5.39.0.7": "FR", "5.39.0.9": "FR"}); self.assertEqual(m["slow"]["inbound"][0]["cc"], "FR"); self.assertIn("volume", m["slow"])
+
+    def test_country_file_only_on_request_and_checked(self):
+        asked = []
+        def get(url): asked.append(url); return gzip.compress(b"5.39.0.0,5.39.0.255,FR\n")
+        self.app.download = get; self.assertFalse(self.app.geo.active)
+        self.assertEqual(self.js("POST", "/api/geo", {}), (200, {"ok": True})); self.assertEqual(self.app.geo.get("5.39.0.4"), "FR"); self.assertIs(self.app.syslog.geo, self.app.geo)
+        self.assertRegex(asked[0], r"^https://download\.db-ip\.com/free/dbip-country-lite-\d{4}-\d\d\.csv\.gz$")
+        self.app.download = lambda u: b"<html>"; self.assertEqual(self.js("POST", "/api/geo", {})[1]["ok"], False); self.assertEqual(self.app.geo.get("5.39.0.4"), "FR")
 
     def test_nothing_configured_is_not_an_error(self):
         _, m = self.msg(self.stream()); self.assertEqual({k: v["on"] for k, v in m["status"]["sources"].items()}, {"unifi": False, "adguard": False, "ha": False})

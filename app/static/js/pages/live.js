@@ -2,7 +2,8 @@ import { h, icon, fill, text, dialog, toast } from "../dom.js";
 import { S, on, save, nameOf } from "../state.js";
 import { L, num, fault } from "../i18n.js";
 import { events } from "../table.js";
-import { PANELS } from "../panels.js";
+import { WIDGETS } from "../widgets.js";
+import { arrange } from "../board.js";
 
 export const presets = () => [
   [L("Tout", "Everything"), {}], [L("Bloqué", "Blocked"), { b: 1 }], [L("Pare-feu", "Firewall"), { s: "fw" }], [L("Entrant", "Inbound"), { s: "in" }], [L("Entrant autorisé", "Inbound allowed"), { s: "in", b: 0 }], [L("DNS refusé", "DNS refused"), { s: "dns", b: 1 }], [L("Entre appareils", "Between devices"), { s: "lan" }],
@@ -46,7 +47,7 @@ export default function (root, p) {
 
 /** Création ou modification d'une vue : filtre, panneaux, thème et mode plein écran, ouverts par un lien. */
 export function editView(v, done) {
-  const views = S.conf.views, old = v.id && views.find(x => x.id === v.id), chosen = new Set(v.panels || (old ? [] : ["pulse"]));
+  const views = S.conf.views, old = v.id && views.find(x => x.id === v.id), now = (v.panels || (old ? [] : ["pulse", "table"])).map(p => p.id ? p : { id: p }), chosen = new Set(now.map(p => p.id));
   const name = h("input", { value: v.name || "", maxlength: 60, required: true, placeholder: L("Ex. Caméras, Attaques, Écran du salon", "E.g. Cameras, Attacks, Living room screen") }), kiosk = h("input", { type: "checkbox", checked: !!v.kiosk });
   const themeSel = h("select", [["", L("Celui de l'appareil", "The device's own")], ...window.theme.list.map(t => [t, t === "neon" ? L("Néon", "Neon") : t[0].toUpperCase() + t.slice(1)])].map(([k, n]) => h("option", { value: k }, n)));
   themeSel.value = v.theme || "";
@@ -55,11 +56,12 @@ export function editView(v, done) {
     e.preventDefault();
     let id = v.id || name.value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "vue";
     if (!old) { const b = id; let i = 2; while (views.some(x => x.id === id)) id = b + "-" + i++; }
-    const n = { id, name: name.value.trim(), f: v.f || {}, panels: Object.keys(PANELS).filter(k => chosen.has(k)), theme: themeSel.value, kiosk: kiosk.checked };
+    const kept = new Set(old ? now.map(p => p.id) : []);
+    const n = { id, name: name.value.trim(), f: v.f || {}, panels: [...now.filter(p => chosen.has(p.id) && kept.has(p.id)), ...arrange(Object.keys(WIDGETS).filter(k => chosen.has(k) && !kept.has(k)))], theme: themeSel.value, kiosk: kiosk.checked };
     try { await save({ views: old ? views.map(x => x.id === id ? n : x) : [...views, n] }); d.close(); toast(L(`Vue « ${n.name} » enregistrée : /v/${id}`, `View “${n.name}” saved: /v/${id}`)); done?.(); } catch (x) { text(err, fault(x.code)); }
   } },
     h("label", L("Nom", "Name"), name),
-    h("fieldset", h("legend", L("Panneaux au-dessus du tableau", "Panels above the table")), h("div.cks", Object.entries(PANELS).map(([k, x]) => h("label.ck", h("input", { type: "checkbox", checked: chosen.has(k), onchange: e => e.target.checked ? chosen.add(k) : chosen.delete(k) }), x.name())))),
+    h("fieldset", h("legend", L("Widgets affichés", "Widgets shown")), h("div.cks", Object.entries(WIDGETS).map(([k, x]) => h("label.ck", h("input", { type: "checkbox", checked: chosen.has(k), onchange: e => e.target.checked ? chosen.add(k) : chosen.delete(k) }), x.name()))), h("small", L("Taille et place se règlent ensuite sur la vue, avec Personnaliser.", "Size and position are then set on the view, with Customize."))),
     h("label", L("Thème", "Theme"), themeSel),
     h("label.sw", kiosk, h("span", h("b", L("Mode écran mural", "Wall screen mode")), h("small", L("Sans menu ni barre, pour une tablette ou un téléviseur.", "No menu or bar, for a tablet or a TV.")))), err,
     h("div.acts", h("button.pri", { type: "submit" }, icon("save"), L("Enregistrer la vue", "Save view")))));

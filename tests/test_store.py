@@ -206,5 +206,28 @@ class More(Base):
         self.assertEqual([x[0] for x in self.st.device(["192.168.1.2"])["dst"]], ["many.example", "some.example", "few.example"])
 
 
+class World(Base):
+    def test_countries_both_ways_without_hidden_devices(self):
+        for k in (dict(cc="US"), dict(cc="US", b=1, src="192.168.1.9"), dict(s="in", b=1, src="203.0.113.7", dst="192.168.1.2", cc="CN"), dict(cc="")):
+            self.st.add(ev(self.now, **k))
+        self.assertEqual(sorted(self.st.panels()["world"]), [["CN", 0, 1, 0, 0], ["US", 0, 0, 1, 1]])
+        self.assertEqual(sorted(self.st.panels(hide=["192.168.1.9"])["world"]), [["CN", 0, 1, 0, 0], ["US", 0, 0, 1, 0]])
+        self.now += 3600; self.assertEqual(self.st.panels()["world"], [])
+
+    def test_inbound_details(self):
+        a = dict(s="in", src="203.0.113.7", dst="192.168.1.2", p=22, rule="Bloquer", b=1, cc="CN")
+        for t in (-7200, -60, -30): self.st.add(ev(self.now + t, **a))
+        self.st.add(ev(self.now - 90000, **{**a, "p": 23})); self.st.add(ev(self.now - 5)); self.st.flush(True)
+        r = self.st.inbound(50); self.assertEqual(len(r), 1)
+        self.assertEqual(r[0], {"src": "203.0.113.7", "cc": "CN", "p": 22, "pr": "TCP", "dst": "192.168.1.2", "rule": "Bloquer", "b": 1, "n": 3,
+                                "t0": int((self.now - 7200) * 1000), "t": int((self.now - 30) * 1000)})
+
+    def test_daily_volume_from_minute_averages(self):
+        for i in range(3):
+            self.st.measure({"down:WAN": 80.0, "up:WAN": 8.0, "cpu": 50}); self.now += 60
+        self.st.flush(True); v = self.st.volume(7)
+        self.assertEqual(sum(r[1] for r in v), 1800); self.assertEqual(sum(r[2] for r in v), 180); self.assertRegex(v[0][0], r"^\d{4}-\d\d-\d\d$")
+
+
 if __name__ == "__main__":
     unittest.main()

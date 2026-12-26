@@ -1,6 +1,6 @@
 // Graphiques en SVG, sans bibliothèque. Les couleurs viennent du thème, donc un changement de thème n'oblige pas à redessiner.
 import { h, s, fill, sync, text } from "./dom.js";
-import { L, num, hm, date, time } from "./i18n.js";
+import { L, num, hm, date, time, country } from "./i18n.js";
 import { now } from "./state.js";
 
 let tipBox;
@@ -16,15 +16,29 @@ export const tip = {
 };
 export const key = (color, label, value) => h("div.tk", h("i", { css: { background: color } }), h("span", label), value != null && h("b", value));
 const nice = v => { if (!(v > 0)) return 1; const p = 10 ** Math.floor(Math.log10(v)), n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; };
-/** Redessine quand la largeur change ; rend une fonction d'arrêt. */
-const sized = (box, draw) => { let w = 0; const o = new ResizeObserver(() => { const n = Math.floor(box.clientWidth); if (n && n !== w) draw(w = n); }); o.observe(box); return () => o.disconnect(); };
+/** Dans un widget, la hauteur du dessin suit celle de la carte ; ailleurs, elle est fixe. */
+const tall = (box, H) => box.closest(".wg") ? Math.max(80, Math.floor(box.clientHeight)) : H;
+/** Redessine quand la taille change ; rend une fonction d'arrêt. */
+const sized = (box, draw) => { let was = ""; const o = new ResizeObserver(() => { const n = Math.floor(box.clientWidth), k = n + "x" + tall(box, 0); if (n && k !== was) { was = k; draw(n); } }); o.observe(box); return () => o.disconnect(); };
+/** Courbe lissée qui passe par chaque mesure sans jamais dépasser (interpolation monotone). */
+const smooth = p => {
+  if (p.length < 3) return p.map((q, i) => (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1)).join("");
+  const n = p.length - 1, m = [], k = [];
+  for (let i = 0; i < n; i++) m[i] = (p[i + 1][1] - p[i][1]) / (p[i + 1][0] - p[i][0] || 1);
+  k[0] = m[0]; k[n] = m[n - 1];
+  for (let i = 1; i < n; i++) k[i] = m[i - 1] * m[i] <= 0 ? 0 : 2 * m[i - 1] * m[i] / (m[i - 1] + m[i]);
+  let d = "M" + p[0][0].toFixed(1) + " " + p[0][1].toFixed(1);
+  for (let i = 0; i < n; i++) { const e = (p[i + 1][0] - p[i][0]) / 3; d += `C${(p[i][0] + e).toFixed(1)} ${(p[i][1] + k[i] * e).toFixed(1)} ${(p[i + 1][0] - e).toFixed(1)} ${(p[i + 1][1] - k[i + 1] * e).toFixed(1)} ${p[i + 1][0].toFixed(1)} ${p[i + 1][1].toFixed(1)}`; }
+  return d;
+};
+let grads = 0;
 
 /** Pouls : une barre toutes les 5 s, autorisé vers le haut, bloqué vers le bas. Le défilement est une seule transition CSS. */
-export function pulse(box, get, H = 170) {
-  let W = 0, k0 = 0, g, axis, max = 1, last = [];
-  const mid = Math.round(H * .6), bw = 7;
+export function pulse(box, get, H0 = 170) {
+  let H = H0, mid = 0, W = 0, k0 = 0, g, axis, max = 1, last = [];
+  const bw = 7;
   const draw = w => {
-    W = w; k0 = Math.floor(now() / 5000);
+    W = w; H = tall(box, H0); mid = Math.round(H * .6); k0 = Math.floor(now() / 5000);
     g = s("g.roll"); axis = s("g.axis");
     const hit = s("rect", { x: 0, y: 0, width: W, height: H, fill: "transparent" });
     const cross = s("line.cross", { y1: 0, y2: H, visibility: "hidden" });
@@ -49,7 +63,7 @@ export function pulse(box, get, H = 170) {
         fill(axis, [.5, 1].map(f => { const y = mid - f * (mid - 14); return [s("line", { x1: 0, x2: W, y1: y, y2: y }), s("text", { x: 2, y: y - 3 }, num(max * f))]; }));
       }
       const ha = mid - 14, hb = H - mid - 6;
-      sync(g, last, d => d.k, d => s("g", { transform: `translate(${(d.k - k0) * bw} ${mid})` }, s("rect.a", { x: 1, y: -100, width: bw - 2, height: 100, rx: 1.5 }), s("rect.b", { x: 1, y: 0, width: bw - 2, height: 100, rx: 1.5 })), (e, d) => {
+      sync(g, last, d => d.k, d => s("g", { transform: `translate(${(d.k - k0) * bw} ${mid})` }, s("rect.a", { x: 1, y: -100, width: bw - 2, height: 100, rx: 2 }), s("rect.b", { x: 1, y: 0, width: bw - 2, height: 100, rx: 1.5 })), (e, d) => {
         const v = d.a + "/" + d.b + "/" + max;
         if (e._v === v) return;
         e._v = v;
@@ -64,11 +78,12 @@ export function pulse(box, get, H = 170) {
 }
 
 /** Courbes sur un axe unique. Une série « neg » est dessinée sous la ligne de base (envoi, sous la réception). */
-export function lines(box, H = 190) {
-  let W = 0, series = [], fmt = num, cfg = {};
+export function lines(box, H0 = 190) {
+  let H = H0, W = 0, series = [], fmt = num, cfg = {};
   const draw = w => {
     W = w || W;
     if (!W) return;
+    H = tall(box, H0);
     const all = series.flatMap(x => x.points), up = Math.max(0, ...series.filter(x => !x.neg).flatMap(x => x.points.map(p => p[1] || 0))), dn = Math.max(0, ...series.filter(x => x.neg).flatMap(x => x.points.map(p => p[1] || 0)));
     if (all.length < 2) return fill(box, h("p.empty", L("Pas encore assez de mesures. La courbe se remplit minute après minute.", "Not enough readings yet. The chart fills in minute by minute.")));
     const top = nice(up * 1.05), bot = dn ? nice(dn * 1.05) : 0, pad = 8, foot = 18, inner = H - pad - foot, y0 = pad + inner * (bot ? top / (top + bot) : 1), ky = inner / (top + bot || 1);
@@ -84,8 +99,9 @@ export function lines(box, H = 190) {
       segs.push(cur);
       for (const g of segs) {
         if (!g.length) continue;
-        const d = g.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1] || 0, x.neg).toFixed(1)).join("");
-        if (x.area) { const a = s("path.area", { d: d + `L${X(g.at(-1)[0]).toFixed(1)} ${y0}L${X(g[0][0]).toFixed(1)} ${y0}Z` }); a.style.fill = x.color; svg.append(a); }
+        const d = smooth(g.map(p => [X(p[0]), Y(p[1] || 0, x.neg)]));
+        if (x.area) { const a = s("path.area", { d: d + `L${X(g.at(-1)[0]).toFixed(1)} ${y0}L${X(g[0][0]).toFixed(1)} ${y0}Z` }); const id = "g" + ++grads, stop = (o, v) => { const e = s("stop", { offset: o }); e.style.stopColor = x.color; e.style.stopOpacity = v; return e; };
+          svg.append(s("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1: 0, x2: 0, y1: x.neg ? H - foot : pad, y2: y0 }, stop(0, .5), stop(1, .04))); a.style.fill = `url(#${id})`; a.style.opacity = 1; svg.append(a); }
         const l = s("path.line", { d }); l.style.stroke = x.color; if (x.dash) l.setAttribute("stroke-dasharray", "5 4"); svg.append(l);
       }
     }
@@ -132,7 +148,7 @@ export function spark(e, values, color = "var(--w1)") {
 }
 
 /** Classement : longueur = total, part bloquée en bout de barre. rows : [clé, autorisé, bloqué] */
-export function bars(box, rows, { label = k => k, sub, onpick, empty, only, title } = {}) {
+export function bars(box, rows, { label = k => k, sub, cc, onpick, empty, only, title } = {}) {
   if (!rows?.length) return fill(box, h("p.empty", empty || L("Rien sur les 15 dernières minutes.", "Nothing in the last 15 minutes.")));
   let ol = box.firstElementChild;
   if (!ol?.classList.contains("bars")) fill(box, ol = h("ol.bars"));
@@ -143,7 +159,9 @@ export function bars(box, rows, { label = k => k, sub, onpick, empty, only, titl
     return e;
   }, (e, r) => {
     const t = [label(r[0]), sub?.(r[0])].filter(Boolean).join(" ");
-    text(e.name, t); e.name.title = title ? title(r[0]) : t;
+    const c = cc?.(r[0]) || "", v = c + t;
+    if (e._n !== v) { e._n = v; fill(e.name, c && h("abbr.cc", { title: country(c) }, c), c && " ", t); }
+    e.name.title = [title ? title(r[0]) : t, c && country(c)].filter(Boolean).join(", ");
     text(e.val, num(r[1] + r[2])); text(e.no, !only && r[2] ? L(`${num(r[2])} bloqué${r[2] > 1 ? "s" : ""}`, `${num(r[2])} blocked`) : ""); e.classList.toggle("only", !!only);
     e.a.style.width = r[1] / max * 100 + "%"; e.b.style.width = r[2] / max * 100 + "%";
   });

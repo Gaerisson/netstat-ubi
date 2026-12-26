@@ -38,10 +38,15 @@ def wave(i, t, speed=1.0):
     return max(.02, day * (.5 + .28 * math.sin(x / 3.1 + i) + .22 * math.sin(x * 1.7 + i * 2.3)))
 
 
+def probes(t, base, avail):
+    return [{"target": x, "type": k, "availability": avail, "latency_average": round(base + j + 2 * wave(20 + j, t, 9), 1)}
+            for j, (x, k) in enumerate((("ping.example.net", "icmp"), ("dns.example.org", "dns"), ("www.example.com", "icmp")))]
+
+
 class Net:
     """État du faux réseau à un instant donné, au format brut de l'API locale UniFi."""
     def __init__(self):
-        self.t0, self.cut = time.time(), False
+        self.t0, self.cut, self.acc = time.time(), False, {}
 
     def clients(self, t):
         for i, (name, oui, net, wired, rate, _) in enumerate(DEVICES):
@@ -58,25 +63,37 @@ class Net:
                       "signal": int(-46 - far - 3 * wave(i, t, 9)), "tx_rate": 1200000 - far * 30000, "wifi_tx_retries_percentage": 1 + far / 5}
             yield c
 
+    def count(self, i, t, down, up):
+        """Compteurs d'octets qui montent au rythme du débit affiché, comme ceux d'une vraie passerelle."""
+        a = self.acc.setdefault(i, [t, 4.1e12 / (1 + 4 * i), 6e11 / (1 + 4 * i)])
+        dt, a[0] = max(0, t - a[0]), t
+        a[1] += down * dt * (.7 + .6 * R.random())
+        a[2] += up * dt * (.7 + .6 * R.random())
+        return {"rx_bytes": int(a[1]), "tx_bytes": int(a[2])}
+
     def devices(self, t):
         total = sum(c.get("wired-tx_bytes-r", c.get("tx_bytes-r", 0)) for c in self.clients(t))
         base = lambda mac, name, model, kind, cpu, mem: {"mac": mac, "name": name, "model": model, "type": kind, "version": "8.4.6", "state": 1, "upgradable": name == "Borne étage",
                                                          "uptime": int(t - self.t0) + 1900000, "system-stats": {"cpu": f"{cpu:.1f}", "mem": f"{mem:.1f}"}}
         one = not self.cut
         wan = lambda n, i, ip, up, act, share, speed, lat: {"ifname": n, "up": up, "is_uplink": act, "ip": ip, "speed": speed, "media": "SFP+" if speed > 2500 else "2.5GBASE-T", "latency": lat,
-                                                           "rx_bytes-r": total * share, "tx_bytes-r": total * share * .16 + 2e5, "rx_bytes": 4.1e12 * share, "tx_bytes": 6e11 * share, "rx_errors": i, "rx_dropped": 12 * i}
+                                                           "rx_bytes-r": total * share, "tx_bytes-r": total * share * .16 + 2e5, **self.count(i, t, total * share, total * share * .16 + 2e5), "rx_errors": i, "rx_dropped": 12 * i}
         s1, s2 = (.82, .18) if one else (0, 1)
         yield {**base(GW, "Passerelle", "UCG Fiber", "udm", 24 + 18 * wave(3, t, 6), 61 + 3 * wave(5, t)), "temperatures": [{"type": "cpu", "value": 52 + 7 * wave(4, t, 2)}],
                "wan1": wan("eth8", 0, "203.0.113.200", one, one, s1, 10000, round(4 + 3 * wave(7, t, 12), 1)),
                "wan2": wan("eth9", 1, "203.0.113.201", True, not one, s2, 2500, round(24 + 14 * wave(8, t, 12), 1)),
                "active_geo_info": {"WAN": {"isp_name": "Fibre Exemple"}, "WAN2": {"isp_name": "Secours 5G"}},
-               "uptime_stats": {"WAN": {"availability": 99.98}, "WAN2": {"availability": 98.7}},
+               "uptime_stats": {"WAN": {"availability": 99.98, "downtime": 0, "monitors": probes(t, 4, 99.98)}, "WAN2": {"availability": 98.7, "downtime": 1140, "monitors": probes(t, 26, 98.7)}},
                "speedtest-status": {"xput_download": 7420, "xput_upload": 4980, "latency": 4, "rundate": int(self.t0) - 7200, "interface_name": "eth8"}}
         cl = list(self.clients(t))
         for mac, name, model in ((AP1, "Borne salon", "U7 Pro"), (AP2, "Borne étage", "U6 Lite")):
             mine = [c for c in cl if c.get("ap_mac") == mac]
             radios = [("ng", 6, 20, 14), ("na", 44, 80, 21)] + ([("6e", 37, 160, 18)] if mac == AP1 else [])
-            yield {**base(mac, name, model, "uap", 6 + 9 * wave(9, t, 5), 47), "num_sta": len(mine), "uplink": {"speed": 2500 if mac == AP1 else 1000},
+            yield {**base(mac, name, model, "uap", 6 + 9 * wave(9, t, 5), 47), "num_sta": len(mine), "ip": "192.0.2.%d" % (3 if mac == AP1 else 4), "satisfaction": 97 if mac == AP1 else 78, "guest-num_sta": 1 if mac == AP1 else 0,
+                   "rx_bytes": 2.1e11, "tx_bytes": 1.9e12, "tx_bytes-r": sum(c.get("tx_bytes-r", 0) for c in mine), "rx_bytes-r": sum(c.get("rx_bytes-r", 0) for c in mine),
+                   "uplink": {"type": "wire", "uplink_device_name": "Switch baie", "uplink_remote_port": 2 if mac == AP1 else 3, "speed": 2500 if mac == AP1 else 1000},
+                   "vap_table": [{"essid": n, "radio": r, "channel": ch, "up": True, "num_sta": sum(c["radio"] == r for c in mine) if n == "Atelier" else 0, "satisfaction": 95, "avg_client_signal": -58}
+                                 for n in ("Atelier", "Atelier-Invités") for r, ch, _, _ in radios if n == "Atelier" or r == "ng"],
                    "radio_table": [{"radio": r, "ht": bw} for r, _, bw, _ in radios],
                    "radio_table_stats": [{"radio": r, "channel": ch, "tx_power": pw, "cu_total": int((62 if r == "ng" else 24) * (.6 + .5 * wave(k, t, 8))), "cu_interf": 22 if r == "ng" else 3,
                                           "satisfaction": 91 if r == "ng" else 98, "num_sta": sum(c["radio"] == r for c in mine), "tx_retries_pct": 9.4 if r == "ng" else 2.1}
@@ -94,7 +111,7 @@ class Net:
     def reply(self, path):
         t = time.time()
         kind = path.rsplit("/", 1)[-1]
-        data = list(self.devices(t)) if kind == "device" else list(self.clients(t)) if kind == "sta" else [
+        data = [next(self.devices(t))] if "/device/" in path else list(self.devices(t)) if kind == "device" else list(self.clients(t)) if kind == "sta" else [
             {"subsystem": "vpn", "remote_user_num_active": 1}, {"subsystem": "wan", "status": "ok"}]
         return {"meta": {"rc": "ok"}, "data": data}
 
