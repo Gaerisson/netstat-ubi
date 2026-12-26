@@ -17,6 +17,7 @@ Home Assistant   <-- facultatif --------- sources.HomeAssistant     |          |
 | `app/store.py` | 15 minutes en mémoire pour le direct, historique SQLite, mesures, alertes |
 | `app/net.py` | Client HTTP : connexion gardée, pas de redirection, certificat contrôlé avant l'envoi d'un secret |
 | `app/unifi.py` | Lecture de `/proxy/network/api/s/<site>/stat/{device,sta,health}` |
+| `app/actions.py` | Actions UniFi : verrou, clé d'écriture, aperçu, exécution, relecture, journal, fermeture automatique |
 | `app/usage.py` | Volumes par appareil, calculés par différence entre deux relevés des compteurs UniFi |
 | `app/apps.py`, `app/kinds.py` | Application et type de communication d'après le domaine et le port ; type d'appareil |
 | `app/sources.py` | Syslog, AdGuard Home, Home Assistant, pays |
@@ -53,6 +54,8 @@ Toutes les adresses demandent une session si un mot de passe est réglé, sauf `
 | `GET` ou `POST /api/settings` | Réglages, secrets masqués |
 | `POST /api/test`, `/api/trust` | Essai d'une source, acceptation d'un certificat |
 | `GET` ou `POST /api/scan` | État de la recherche de switchs, lancement ou arrêt |
+| `GET /api/control` | DHCP, ouvertures de port, état du verrou, journal des actions |
+| `POST /api/act/{unlock,code,lock,forget,plan,do,undo}` | Verrou, aperçu, exécution et annulation d'une action |
 | `GET /healthz` | État du service |
 
 ## Développer

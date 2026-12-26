@@ -41,7 +41,7 @@ export const countries = (box, rows, { limit = 12, go } = {}) => bars(box, rows?
 
 /** Volumes d'un seul appareil, sur les trois périodes. */
 export function volumes(box, graph, note, x) {
-  if (!x.vol) return fill(box, h("p.empty", L("Volumes non fournis : la passerelle UniFi ne connaît pas cet appareil.", "Volumes not provided: the UniFi gateway does not know this device.")));
+  if (!x.vol) return fill(box, h("p.empty", L("La passerelle UniFi ne fournit pas de volume pour cet appareil.", "The UniFi gateway provides no volume for this device.")));
   fill(box, Object.entries(x.vol).map(([s, [rx, tx]]) => h("div.volc", h("span", MAINS()[s]), h("b", bytes(rx + tx)), h("small", h("i", { css: { background: RX } }), bytes(rx), h("i", { css: { background: TX } }), bytes(tx)))));
   text(note, from(x.since, 604800)); curve(graph).set(x.series);
 }

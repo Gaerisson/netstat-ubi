@@ -1,5 +1,5 @@
 import { h, icon, fill, text, toast, dialog } from "../dom.js";
-import { S, on, api, save, connect, nameOf, wanColor } from "../state.js";
+import { S, on, api, save, connect, loadConf, nameOf, wanColor } from "../state.js";
 import { L, num, ago, cur, fault, ruleName, pick } from "../i18n.js";
 import { editView } from "./live.js";
 import { describe } from "./view.js";
@@ -38,7 +38,13 @@ function form(fields, after, extra) {
   const err = h("p.err", { role: "alert" }), b = h("button.pri", { type: "submit" }, icon("save"), L("Enregistrer", "Save"));
   return h("form.set", { onsubmit: async e => {
     e.preventDefault(); b.disabled = true;
-    try { await save(patch(fields)); blame(fields, {}, err); toast(L("Réglages enregistrés", "Settings saved")); after?.(); } catch (x) { blame(fields, x, err); }
+    try {
+      try { await save(patch(fields)); } catch (x) {
+        if (x.code !== "locked") throw x;
+        if (!await (await import("../actions.js")).unlocked()) { b.disabled = false; return; }
+        await save(patch(fields));
+      }
+      blame(fields, {}, err); toast(L("Réglages enregistrés", "Settings saved")); after?.(); } catch (x) { blame(fields, x, err); }
     b.disabled = false;
   } }, fields.map(f => f.el), extra, err, h("div.acts", b));
 }
@@ -118,6 +124,7 @@ const SECTIONS = {
   look: [() => L("Apparence", "Appearance"), "star", () => ({ el: h("div.set", h("h3", L("Sur cet appareil", "On this device")), h("div.fld", h("span", L("Langue", "Language")), langs()), h("div.fld", h("span", L("Thème", "Theme")), themes(theme.own, t => theme.set(t))),
     h("h3", L("Pour tous les nouveaux écrans", "For every new screen")), form([field("lang", L("Langue", "Language"), { opts: [["auto", L("Celle du navigateur", "The browser's")], ["fr", "Français"], ["en", "English"]] }), field("theme", L("Thème", "Theme"), { opts: [["auto", L("Clair ou sombre selon l'appareil", "Light or dark, following the device")], ...theme.list.map(t => [t, NAMES[t]()])] })], () => theme.base(S.conf.theme))) })],
   unifi: [() => L("Passerelle UniFi", "UniFi gateway"), "network", () => source("unifi")],
+  actions: [() => L("Actions UniFi", "UniFi actions"), "lock", () => actions()],
   switches: [() => L("Commutateurs", "Switches"), "d-network", () => switches()],
   log: [() => L("Journal du pare-feu", "Firewall log"), "wall", journal],
   adguard: [() => "AdGuard Home", "dns", () => source("adguard")],
@@ -179,6 +186,24 @@ const SECTIONS = {
   about: [() => L("À propos", "About"), "info", () => ({ el: h("div.aboutbox", h("img", { src: "/icon.svg", width: 72, height: 72, alt: "" }), h("div", h("h3", "NetStat Ubi " + S.boot.version), h("p", L("Vos données restent sur cette machine. La page n'appelle aucun service extérieur, sauf les alertes que vous reliez vous-même.", "Your data stays on this machine. The page calls no outside service, except the alerts you connect yourself.")), h("p.n2", L("Projet indépendant, sans lien avec Ubiquiti.", "Independent project, not affiliated with Ubiquiti.")))) })],
 };
 SECTIONS.data[1] = "settings";
+/** Actions sur la passerelle : clé d'écriture, code, interrupteur. */
+function actions() {
+  const el = h("div"), draw = () => {
+    const a = S.conf.actions, err = h("p.err", { role: "alert" }), c = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: 6, maxlength: 64 });
+    fill(el, h("p.about", L("Réserver une adresse, ouvrir un port, bloquer ou renommer un appareil, redémarrer un port alimenté, sans passer par UniFi. Tout le monde peut consulter ; agir demande le code.", "Reserve an address, open a port, block or rename a device, restart a powered port, without going through UniFi. Anyone can view; acting needs the code.")),
+      h("h3", L("Code d'action", "Action code")), h("form.set", { onsubmit: async e => {
+        e.preventDefault(); text(err, "");
+        try { if (a.code && !await (await import("../actions.js")).unlocked()) return; await api("act/code", { code: c.value }); await loadConf(); toast(L("Code enregistré", "Code saved")); draw(); } catch (x) { text(err, x.code === "code" || x.code === "invalid" ? L("Code refusé : 6 à 64 caractères", "Code refused: 6 to 64 characters") : fault(x.code)); }
+      } }, h("label.fld", h("span", a.code ? L("Nouveau code", "New code") : L("Choisir un code", "Choose a code")), c, h("small", L("Au moins 6 caractères. Il débloque les actions pendant 10 minutes, sur l'appareil où il est saisi.", "At least 6 characters. It unlocks actions for 10 minutes, on the device where it is entered."))), err,
+        h("div.acts", h("button", { type: "submit" }, icon("lock"), a.code ? L("Changer le code", "Change the code") : L("Enregistrer le code", "Save the code")), a.code && h("button", { type: "button", onclick: () => ask(L("Code oublié ?", "Forgotten code?"), L("Le code et la clé d'écriture seront effacés. Il faudra saisir les deux à nouveau.", "The code and the write key will be erased. Both will have to be entered again."), L("Tout effacer", "Erase both"), async () => { await api("act/forget", {}); await loadConf(); draw(); }) }, L("Code oublié", "Forgotten code")))),
+      h("h3", L("Clé d'écriture", "Write key")), h("ol.steps", h("li", L("Dans UniFi, créez un administrateur local réservé à NetStat Ubi, avec le droit de modifier Network.", "In UniFi, create a local administrator just for NetStat Ubi, allowed to change Network.")), h("li", L("Avec ce compte, ouvrez Integrations et créez une clé d'API.", "With that account, open Integrations and create an API key.")), h("li", L("Collez-la ici. Elle reste sur le serveur et n'est jamais renvoyée au navigateur.", "Paste it here. It stays on the server and is never sent back to the browser."))),
+      form([field("actions.key", L("Clé d'API d'écriture", "Write API key"), { type: "secret" }), field("actions.enabled", L("Autoriser les actions", "Allow actions"), { type: "switch", help: L("Éteint, NetStat Ubi ne fait que lire.", "Off, NetStat Ubi only reads.") })], draw),
+      location.protocol === "http:" && h("p.state.warn", icon("warn"), h("span", L("Cette page est en HTTP : le code circule en clair sur votre réseau local. Un accès HTTPS, par exemple derrière un reverse proxy, l'évite.", "This page uses HTTP: the code travels unencrypted on your local network. HTTPS access, for example behind a reverse proxy, avoids that."))),
+      h("p.hint", L("Certaines actions passent par l'interface interne d'UniFi, qui peut changer lors d'une mise à jour. Une réponse inattendue bloque l'action, et un succès n'est affiché qu'après relecture de la passerelle.", "Some actions use UniFi's internal interface, which may change with an update. An unexpected answer blocks the action, and success is shown only after reading the gateway again.")));
+  };
+  draw();
+  return { el };
+}
 export function ask(title, body, yes, fn) {
   const err = h("p.err", { role: "alert" }), d = dialog(title, h("div", h("p", body), err, h("div.acts", h("button.danger", { onclick: async () => { try { await fn(); d.close(); } catch (x) { text(err, fault(x.code)); } } }, yes), h("button", { onclick: () => d.close() }, L("Annuler", "Cancel")))));
 }

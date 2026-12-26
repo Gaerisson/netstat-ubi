@@ -15,12 +15,15 @@ NetStat Ubi queries your UniFi gateway **directly** and receives its firewall lo
 | Usage | Volume received and sent per device over 1 h, 24 h or 7 days, apps, kinds of traffic, countries |
 | Devices | Every device with its icon and its own sheet: volumes, apps, destinations, countries, blocks, Wi-Fi signal, throughput; rename, hide, watch |
 | Topology | Network map drawn on its own: Internet links, gateway, switches, access points, devices, with throughput, port, speed and PoE; move, rename, group or hide anything |
+| DHCP | Ranges, leases, free addresses and conflicts; reserve, change or release an address, rename or block a device |
+| Ports | Port forwards of the gateway and their real traffic; open, pause or close, with limited source and duration |
 | Network | ISP 1 and ISP 2, 7 days of throughput and latency, access points, switches |
 | Alerts | Internet down, latency, new device, burst of blocks and more |
 | Settings | Everything is set in the page, no file to edit |
 
 - French and English, six themes (four dark, two light), phone screens included.
 - Saved views opened by a `/v/name` link, with a full-screen mode for a wall display.
+- Optional UniFi actions, off by default: separate write key, code required, preview before each change, check on the gateway, undo.
 - Switches of any brand read over SNMP v2c or v3, read-only, if they follow the standard tables.
 - Alerts in the page, and to ntfy, Discord or any address you choose.
 - Plain Python, no library to install. No data leaves your home except the alerts you configure.

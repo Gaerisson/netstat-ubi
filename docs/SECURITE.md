@@ -4,7 +4,8 @@ NetStat Ubi montre l'activité de tout le réseau. Gardez-le sur votre réseau l
 
 ## Ce qui protège
 
-- **Observation seulement** : aucune fonction ne modifie UniFi, AdGuard ou Home Assistant.
+- **Observation par défaut** : AdGuard, Home Assistant et les switchs SNMP sont seulement lus. Les actions UniFi sont éteintes tant que vous ne les activez pas.
+- **Actions UniFi** : clé d'écriture distincte, code valable 10 minutes, essais limités, origine de la demande vérifiée, aperçu obligatoire, relecture de la passerelle, journal. Un port d'administration ou la passerelle demandent une confirmation renforcée.
 - **Secrets** : clé et mots de passe ne sont jamais renvoyés à la page. Changer l'adresse d'une source oblige à ressaisir son secret, qui ne peut donc pas être détourné vers une autre machine.
 - **Certificat de la passerelle** : son empreinte est retenue à la première connexion. Si elle change, la clé n'est plus envoyée tant que vous n'avez pas accepté le nouveau certificat.
 - **Journal** : seules les adresses acceptées sont écoutées.
@@ -15,7 +16,7 @@ NetStat Ubi montre l'activité de tout le réseau. Gardez-le sur votre réseau l
 
 ## Limites à connaître
 
-- La page est en HTTP : le mot de passe circule en clair sur le réseau local. Pour du HTTPS, placez un proxy inverse devant et déclarez son nom dans Réglages, Accès.
+- La page est en HTTP : le mot de passe et le code d'action circulent en clair sur le réseau local. Pour du HTTPS, placez un proxy inverse devant et déclarez son nom dans Réglages, Accès.
 - Le syslog UniFi en UDP n'est ni chiffré ni authentifié : une machine du réseau peut imiter l'adresse de la passerelle.
 - SNMP v2c envoie sa communauté en clair, et SNMPv3 est lu sans chiffrement : préférez v3, un compte en lecture seule propre à NetStat Ubi, et limitez l'accès à son adresse.
 - La première connexion à la passerelle fait confiance au certificat présenté.

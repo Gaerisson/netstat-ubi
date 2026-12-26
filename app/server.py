@@ -25,11 +25,12 @@ from urllib.parse import parse_qs, urlsplit
 from . import VERSION
 from .alerts import Alerts, Notifier
 from .apps import APPS, TALKS
-from .config import Bad, Config, _url, check_switch
+from .actions import OPEN, Actions, Gate, Lock, Refus, dhcp_view, motif, ports_view
+from .config import Bad, Config, Tries, _url, check_switch
 from .kinds import kind
 from .modules.scan import Scan
 from .modules.snmp import Agent, Switch
-from .net import code
+from .net import Client, code
 from .sources import AdGuard, Domains, Geo, HomeAssistant, Poller, Syslog
 from .store import Store
 from .topology import build
@@ -69,7 +70,7 @@ class Gateway(Poller, Unifi):
 class Auth:
     """Sessions signées. La clé dépend du mot de passe : le changer ferme toutes les sessions."""
     def __init__(self, conf, key):
-        self.conf, self.key, self.fails, self.lock = conf, key, {}, threading.Lock()
+        self.conf, self.key, self.tries = conf, key, Tries()
 
     @property
     def mode(self):
@@ -92,21 +93,7 @@ class Auth:
 
     def attempt(self, ip, pw):
         """200, 403 (faux) ou 429 (trop d'essais : 5 par tranche de 5 min et par adresse)."""
-        now = time.time()
-        with self.lock:
-            for k in [k for k, d in self.fails.items() if not d or now - d[-1] > 300]:
-                del self.fails[k]
-            d = self.fails.setdefault(ip, deque(maxlen=5))
-            while d and now - d[0] > 300:
-                d.popleft()
-            if len(d) >= 5:
-                return 429
-            d.append(now)               # compté avant le calcul : des essais simultanés ne passent pas entre les mailles
-        if not self.conf.check(pw):
-            return 403
-        with self.lock:
-            self.fails.pop(ip, None)
-        return 200
+        return self.tries.attempt(ip, lambda: self.conf.check(pw))
 
 
 class App:
@@ -129,6 +116,9 @@ class App:
         self.cache, self.cache_t, self.slow_t = {}, 0, -99.
         self.meter, self.known, self.flows, self.flow_lock = Meter(), {}, {}, threading.Lock()
         self.scan = Scan()
+        self.unlock, self.every = Lock(self.conf), 2
+        self.actions = Actions(os.path.join(data, "actions.json"), self._gate, self._vital)
+        self.tables, self.tables_lock = None, threading.Lock()
         self.files = self._files()
         self.reload()
 
@@ -165,7 +155,7 @@ class App:
     def start(self):
         self.started = True
         for f in (lambda: self.syslog.listen(self.sysport, self.stop), lambda: self.syslog.loop(self.stop), lambda: self.notifier.loop(self.stop),
-                  self._writer, self._watcher, self._slower):
+                  self._writer, self._watcher, self._slower, self._closer):
             threading.Thread(target=f, daemon=True).start()
         for name in self.run:
             self._launch(name)
@@ -195,6 +185,10 @@ class App:
     def _watcher(self):
         while not self.stop.wait(5):
             self._guard(self.watch)
+
+    def _closer(self):
+        while not self.stop.wait(self.every):
+            self._guard(self.actions.tick)
 
     def _slower(self):
         while not self.stop.is_set():
@@ -314,6 +308,50 @@ class App:
         """Accepte le nouveau certificat d'une source : il sera mémorisé au prochain contact."""
         self.conf.pin(name, "")
         self.reload((name,))
+
+    # --- actions sur la passerelle ---
+    def _gate(self, force=False):
+        """Passerelle en écriture, avec sa clé à part. `force` : une fermeture promise a lieu même si les actions sont éteintes depuis."""
+        u, a = self.conf["unifi"], self.conf["actions"]
+        if not (u["enabled"] and u["url"] and a["key"] and (a["enabled"] or force)):
+            raise Refus("off")
+        if u["url"].startswith("https:") and not u["pin"]:
+            raise Refus("cert")             # on n'écrit qu'à une passerelle déjà reconnue par la lecture
+        return Gate(Client(u["url"].rstrip("/") + "/proxy/network", {"X-API-KEY": a["key"], "Accept": "application/json"}, pin=u["pin"]), u["site"])
+
+    def _vital(self):
+        """Adresses dont dépend NetStat : les couper se confirme en connaissance de cause."""
+        c = self.conf
+        l = [(urlsplit(c[k]["url"]).hostname, n) for k, n in (("adguard", "AdGuard Home"), ("ha", "Home Assistant")) if c[k]["enabled"] and c[k]["url"]]
+        return {h: n for h, n in l + [(s.get("host"), s.get("name") or "switch") for s in c["switches"].values() if s.get("enabled")] if h}
+
+    def protect(self, patch, tok):
+        """Réglages dont dépend l'écriture : seulement déverrouillé, et jamais au détriment d'une fermeture promise."""
+        a, u = patch.get("actions"), patch.get("unifi")
+        if a and not self.unlock.left(tok):
+            raise Refus("locked")
+        moves = isinstance(u, dict) and any(k in u and u[k] != self.conf["unifi"][k] for k in ("url", "enabled", "site"))
+        if self.actions.pending() and (moves or isinstance(a, dict) and (a.get("enabled") is False or "key" in a and not a["key"])):
+            raise Refus("pending")
+
+    def control(self, tok=""):
+        a, src, err, data = self.conf["actions"], self.source("unifi"), "", (None, None)
+        with self.tables_lock:
+            now, old = time.monotonic(), self.tables
+            if old and old[0] is src and now - old[1] < 10:
+                err, data = old[2]
+            elif not src:
+                err = "off"
+            else:
+                try:
+                    nets, users, rules = src.rest("networkconf"), src.rest("user"), src.rest("portforward")
+                    data = dhcp_view(nets, users, src._get("sta", src.aside), src._get("device", src.aside)), rules
+                except Exception as x:
+                    err = motif(x)
+                self.tables = src, now, (err, data)
+        return {"dhcp": data[0], "ports": None if data[1] is None else ports_view(data[1], self.store.inbound(2000), self.actions.expires()), "error": err,
+                "log": self.actions.log(), "expires": self.actions.expires(),
+                "act": {"enabled": a["enabled"], "key": bool(a["key"]), "code": bool(a["code"]), "left": self.unlock.left(tok), "pending": self.actions.pending()}}
 
     def source(self, name):
         r = self.run.get(name)
@@ -658,19 +696,20 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return False
 
+    def _read(self, name):
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", "")).get(name)
+        except CookieError:
+            return ""
+        return c.value if c else ""
+
     def _ok(self):
         a = self.app.auth
-        if a.mode == "open":
-            return True
-        try:
-            c = SimpleCookie(self.headers.get("Cookie", "")).get("netstat")
-        except CookieError:
-            return False
-        return bool(c) and a.valid(c.value)
+        return a.mode == "open" or a.valid(self._read("netstat"))
 
-    def _cookie(self, tok, age=SESSION):
+    def _cookie(self, tok, age=SESSION, name="netstat"):
         safe = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
-        return [("Set-Cookie", f"netstat={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{safe}")]
+        return [("Set-Cookie", f"{name}={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{safe}")]
 
     # --- lecture ---
     def do_GET(self):
@@ -714,6 +753,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._csv(*app.search(p, 20000))
         if u.path == "/api/scan":
             return self._send(200, app.scan.state({c["ip"]: (c["name"], c["id"]) for c in app.net()["clients"] if c["ip"]}))
+        if u.path == "/api/control":
+            return self._send(200, app.control(self._read("netstat_act")))
         if u.path == "/api/settings":
             return self._send(200, {"conf": app.conf.public(), "rules": app.alerts.rules(), "errors": app.notifier.errors, "syslog_port": app.sysport})
         if u.path == "/api/series":
@@ -784,10 +825,58 @@ class Handler(BaseHTTPRequestHandler):
             self._post()
         except Bad as x:
             self._send(400, {"error": x.args[0], "field": x.args[1]})
+        except Refus as x:
+            self._send(403 if x.motif == "locked" else 409, {"error": x.motif} | ({"field": x.champ} if x.champ else {}))
         except (BrokenPipeError, ConnectionError, TimeoutError):
             self.close_connection = True
         except OSError:
             self._send(500, {"error": "disk"})
+
+    def _act(self, what, b, ip):
+        app, tok = self.app, self._read("netstat_act")
+        opened = lambda t: self._cookie(t, OPEN, "netstat_act")
+        text = lambda k: b[k] if isinstance(b.get(k), str) and len(b[k]) <= 200 else self._bad(k)
+        if what == "unlock":
+            s, t = app.unlock.unlock(ip, text("code"))
+            return self._send(s, {"ok": True, "left": OPEN} if s == 200 else {"error": "code", "field": "code"} if s == 403 else {"error": "attempts"}, head=opened(t) if s == 200 else ())
+        if what == "code":
+            with app.setup_lock:            # le premier code se choisit librement, les suivants demandent l'ancien
+                if app.conf["actions"]["code"] and not app.unlock.left(tok):
+                    raise Refus("locked")
+                app.unlock.set(text("code"))
+            return self._send(200, {"ok": True, "left": OPEN}, head=opened(app.unlock.token()))
+        if what == "lock":
+            app.unlock.close(tok)
+            return self._send(200, {"ok": True}, head=self._cookie("", 0, "netstat_act"))
+        if what == "forget":                # code oublié : la clé d'écriture part avec lui
+            if app.actions.pending():
+                raise Refus("pending")
+            app.conf.drop_actions()
+            app.unlock.close(tok)
+            return self._send(200, {"ok": True})
+        if what not in ("plan", "do", "undo"):
+            return self._send(404, {"error": "unknown"})
+        if not app.unlock.left(tok):
+            raise Refus("locked")
+        try:
+            if what == "plan":
+                r = app.actions.plan(text("kind"), b["args"] if isinstance(b.get("args"), dict) else self._bad("args"), ip)
+            elif what == "undo":
+                r = app.actions.undo(text("id"), ip)
+            else:
+                try:
+                    r = app.actions.do(text("token"), text("word") if "word" in b else "", ip)
+                finally:
+                    app.tables = None
+        except (Bad, Refus):
+            raise
+        except Exception as x:              # passerelle injoignable, clé refusée, réponse inattendue
+            return self._send(502, {"error": motif(x)})
+        self._send(200, r)
+
+    @staticmethod
+    def _bad(field):
+        raise Bad("invalid", field)
 
     def _post(self):
         app, path = self.app, urlsplit(self.path).path
@@ -819,7 +908,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._access(b)
         if not self._ok():
             return self._send(401, {"error": "login"})
+        if path.startswith("/api/act/"):
+            return self._act(path[9:], b, ip)
         if path == "/api/settings":
+            app.protect(b, self._read("netstat_act"))
             app.update(b)
             return self._send(200, {"ok": True, "conf": app.conf.public()})
         if path == "/api/test":

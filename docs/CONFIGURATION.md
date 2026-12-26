@@ -62,6 +62,30 @@ Le plan se dessine tout seul à partir de la passerelle UniFi. Un trait plein es
 
 **Modifier** permet de déplacer, renommer, changer l'icône, rattacher ailleurs, regrouper, masquer, et d'ajouter un équipement ou un lien. Une retouche l'emporte toujours sur la détection ; **Revenir à l'automatique** l'annule.
 
+## Actions UniFi
+
+Éteintes au départ : NetStat Ubi ne fait alors que lire. Pour les activer, Réglages, Actions UniFi :
+
+1. Choisissez un code d'action, de 6 à 64 caractères.
+2. Dans UniFi, créez un administrateur local réservé à NetStat Ubi, avec le droit de modifier Network, puis une clé d'API avec ce compte. Gardez la clé de lecture telle quelle.
+3. Collez cette seconde clé, cochez Autoriser les actions et enregistrez.
+
+La consultation reste libre. Le code débloque les actions pendant 10 minutes, sur l'appareil où il est saisi.
+
+| Où | Actions |
+|---|---|
+| DHCP, fiche d'un appareil | Réserver, modifier ou libérer une adresse, renommer, bloquer, débloquer |
+| Ports | Ouvrir, suspendre, reprendre ou fermer un port |
+| Topologie, switch UniFi | Couper puis rétablir l'alimentation PoE d'un port |
+
+Chaque action montre un aperçu avant et après. « Fait, et vérifié sur la passerelle » n'apparaît qu'après relecture. Le journal garde les 200 dernières actions et propose l'annulation quand elle est possible.
+
+Une ouverture peut être limitée à une source et à une durée. La fermeture automatique demande que NetStat Ubi fonctionne à l'échéance ; sinon, elle a lieu à son redémarrage.
+
+Le redémarrage PoE utilise l'API officielle quand elle répond. Les autres actions passent par l'API interne d'UniFi, qui peut changer lors d'une mise à jour : une réponse inattendue bloque l'action. Si une box en mode routeur précède la passerelle, un port doit aussi être ouvert sur la box.
+
+Code oublié : le bouton du même nom efface le code et la clé d'écriture. Il est refusé tant qu'une fermeture automatique est prévue.
+
 ## Commutateurs
 
 Réglages, Commutateurs. NetStat Ubi lit les ports, les débits, la position des appareils et les voisins des switchs qui suivent les tables standard, quelle que soit la marque. Il n'écrit jamais sur un switch.

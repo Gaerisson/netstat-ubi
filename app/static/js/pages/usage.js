@@ -21,6 +21,7 @@ export default function (root) {
   };
   fill(root, h("header.head", h("h1", L("Consommation", "Usage")), h("span.grow"), seg(RANGES(), span, v => { span = localStorage.useSpan = +v; load(); })),
     h("div.sums", h("div", h("span", L("Total", "Total")), sum), h("div", h("i", { css: { background: U.RX } }), h("span", L("Reçu", "Received")), down), h("div", h("i", { css: { background: U.TX } }), h("span", L("Envoyé", "Sent")), up), note),
+    h("p.hint", L("Ces volumes comptent aussi les échanges à l'intérieur du réseau : ils dépassent donc le chiffre Internet affiché par UniFi.", "These volumes also count traffic inside the network, so they exceed the Internet figure shown by UniFi.")),
     h("div.board", P("z-x", L("Gros consommateurs", "Top devices"), rank), P("z-x", L("Volumes dans le temps", "Volumes over time"), U.legend(), plot),
       P("z-m", L("Applications", "Apps"), apps, an), P("z-m", L("Types de communication", "Kinds of traffic"), talk), P("z-x.pair", L("Pays contactés et entrants", "Countries, out and in"), land)));
   load();

@@ -2,11 +2,14 @@
 
 Aucune adresse ici n'existe sur Internet : elles viennent des plages réservées à la documentation (RFC 5737).
 Quelques noms de domaine connus servent à montrer la reconnaissance des applications ; rien ne leur est demandé."""
+import inspect
 import json, math, random, socket, threading, time
 from collections import deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
+
+from .gateway import Gateway
 
 R = random.Random(7)
 SOCKET = {"NAS": 5, "Télé salon": 5, "Onduleur": 5, "Portier vidéo": 11, "Console": 4, "Serveur maison": 6, "Borne de recharge": 6}     # port 5 : le switch d'une autre marque
@@ -47,25 +50,48 @@ def probes(t, base, avail):
             for j, (x, k) in enumerate((("ping.example.net", "icmp"), ("dns.example.org", "dns"), ("www.example.com", "icmp")))]
 
 
+PORTIER = MAC(1, next(i for i, d in enumerate(DEVICES) if "Portier" in d[0]))
+
+
 class Net:
     """État du faux réseau à un instant donné, au format brut de l'API locale UniFi."""
     def __init__(self):
-        self.t0, self.cut, self.acc = time.time(), False, {}
+        self.t0, self.cut, self.acc, self.off = time.time(), False, {}, {}
+        fix = lambda ip: {"use_fixedip": True, "fixed_ip": ip}
+        rule = lambda name, port, to, to_port, proto="tcp", src="any", on=True: {"name": name, "enabled": on, "pfwd_interface": "wan", "src": src, "dst_port": port, "fwd": to, "fwd_port": to_port, "proto": proto}
+        self.gw = Gateway(users=[{"mac": MAC(1, i), "name": d[0], **(fix(f"192.0.2.{10 + i}") if i % 3 == 0 else {})} for i, d in enumerate(DEVICES)] +
+                                [{"mac": MAC(2, i), "name": n, **fix(f"192.0.2.{141 + i}")} for i, n in enumerate(("Arrosage", "Station météo"))],
+                          rules=[rule("Site web maison", "443", "192.0.2.18", "443"), rule("Serveur de jeu", "27100-27110", "192.0.2.10", "27100-27110", "tcp_udp", on=False),
+                                 rule("Sauvegarde distante", "2222", "192.0.2.18", "22", src="198.51.100.24")])
+        self.gw.devices = list(self.devices(self.t0))
+
+    def handle(self, method, path, body):
+        """Passerelle qui s'écrit : les états viennent du réseau simulé, les réglages de `Gateway`."""
+        if method == "GET" and "/stat/" in path:
+            return 200, self.reply(path)
+        if body and body.get("action") == "POWER_CYCLE":        # .../devices/dev-<mac>/interfaces/ports/<n>/actions
+            p = path.split("/")
+            self.off[p[-5][4:], int(p[-2])] = time.time() + 5
+        return self.gw.handle(method, path, body)
 
     def clients(self, t):
         for i, (name, oui, net, wired, rate, _) in enumerate(DEVICES):
+            u = self.gw.user(MAC(1, i)) if hasattr(self, "gw") else {}
+            if u.get("blocked"):
+                continue
+            real, name = name, u.get("name") or name
             down = rate * wave(i, t, 3) * 125000
             c = {"mac": MAC(1, i), "ip": f"192.0.2.{10 + i}", "name": name, "oui": oui, "network": net, "is_wired": bool(wired), "is_guest": net == "Invités",
-                 "uptime": int(t - self.t0) + 86400 * (1 + i % 9), "satisfaction": 99 - i % 7, "use_fixedip": i % 3 == 0}
+                 "uptime": int(t - self.t0) + 86400 * (1 + i % 9), "satisfaction": 99 - i % 7, "use_fixedip": bool(u.get("use_fixedip")), "fixed_ip": u.get("fixed_ip")}
             if wired:
-                c |= {"wired-tx_bytes-r": down, "wired-rx_bytes-r": down * (4 if "Portier" in name else .09),
-                      "last_uplink_name": "Switch baie" if i % 2 else "Switch bureau", "sw_port": SOCKET.get(name, 2 + i % 7), "wired_rate_mbps": 2500 if i == 0 else 1000}
+                c |= {"wired-tx_bytes-r": down, "wired-rx_bytes-r": down * (4 if "Portier" in real else .09),
+                      "last_uplink_name": "Switch baie" if i % 2 else "Switch bureau", "sw_port": SOCKET.get(real, 2 + i % 7), "wired_rate_mbps": 2500 if i == 0 else 1000}
             else:
                 far = i % 4 * 9
                 c |= {"tx_bytes-r": down, "rx_bytes-r": down * .1, "essid": {"Objets": "Atelier-IoT", "Invités": "Atelier-Invités"}.get(net, "Atelier"),
                       "ap_mac": AP1 if i % 2 else AP2, "radio": "ng" if net == "Objets" else "6e" if i == 2 else "na", "channel": 6 if net == "Objets" else 37 if i == 2 else 44,
                       "signal": int(-46 - far - 3 * wave(i, t, 9)), "tx_rate": 1200000 - far * 30000, "wifi_tx_retries_percentage": 1 + far / 5}
-            n = self.count(MAC(1, i), t, down, down * (4 if "Portier" in name else .09), 9e11 / (1 + i), 8e10 / (1 + i))
+            n = self.count(MAC(1, i), t, down, down * (4 if "Portier" in real else .09), 9e11 / (1 + i), 8e10 / (1 + i))
             yield c | {("wired-" if wired else "") + k: v for k, v in (("tx_bytes", n["rx_bytes"]), ("rx_bytes", n["tx_bytes"]))}
 
     def count(self, i, t, down, up, a0=0, b0=0):
@@ -110,8 +136,9 @@ class Net:
             ports = []
             for i in range(1, n + 1):
                 c = wired.get(i)
-                ports.append({"port_idx": i, "name": c["name"] if c else "Liaison" if i in LINK[n] else f"Port {i}", "up": bool(c) or i in LINK[n], "speed": 10000 if i in LINK[n] else c["wired_rate_mbps"] if c else 0,
-                              "poe_power": "4.8" if c and "Portier" in c["name"] else "0", "tx_bytes-r": c["wired-tx_bytes-r"] if c else total * .4 if i == 1 else 0,
+                cut = self.off.get((mac, i), 0) > t
+                ports.append({"port_idx": i, "port_poe": mac == SW1 and i <= 8, "name": c["name"] if c else "Liaison" if i in LINK[n] else f"Port {i}", "up": not cut and (bool(c) or i in LINK[n]), "speed": 10000 if i in LINK[n] else c["wired_rate_mbps"] if c else 0,
+                              "poe_power": "0" if cut else "4.8" if c and c["mac"] == PORTIER else "7.2" if mac == SW1 and i in (2, 3) else "0", "tx_bytes-r": c["wired-tx_bytes-r"] if c else total * .4 if i == 1 else 0,
                               "rx_bytes-r": c["wired-rx_bytes-r"] if c else total * .06 if i == 1 else 0, "rx_errors": 3 if i == 5 and c else 0})
             yield {**base(mac, name, model, "usw", 8, 38), "ip": "192.0.2.%d" % (5 if mac == SW1 else 6), "port_table": ports,
                    "uplink": {"type": "wire", "uplink_device_name": "Passerelle" if mac == SW1 else "Switch baie", "uplink_mac": GW if mac == SW1 else SW1,
@@ -177,14 +204,25 @@ class Dns:
 
 
 def serve(reply):
+    """`reply(chemin)` pour une source en lecture, `reply(méthode, chemin, corps)` → (statut, réponse) pour une passerelle qui s'écrit."""
+    full = len(inspect.signature(reply).parameters) == 3
+
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
-            d = json.dumps(reply(self.path)).encode()
-            self.send_response(200)
+            status, r = 200, None
+            if full:
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                status, r = reply(self.command, self.path, json.loads(raw) if raw else None)
+            else:
+                r = reply(self.path)
+            d = json.dumps(r).encode()
+            self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(d)))
             self.end_headers()
             self.wfile.write(d)
+
+        do_POST = do_PUT = do_DELETE = do_GET
 
         def log_message(self, *a):
             pass

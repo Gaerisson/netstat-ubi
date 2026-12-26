@@ -8,6 +8,8 @@ import os
 import re
 import secrets
 import threading
+import time
+from collections import deque
 from urllib.parse import urlsplit
 
 from .kinds import TYPES
@@ -138,6 +140,7 @@ RULE = {"on": _bool, "value": _num(0, 1e6, float), "hold": _num(0, 86400)}
 CHANNEL = {"on": _bool, "url": _hook}
 SCHEMA = {
     "lang": _one("auto", "fr", "en"), "theme": _match(r"[a-z]{2,16}"),
+    "actions": {"enabled": _bool, "key": _text(300)},
     "unifi": {"enabled": _bool, "url": _url, "key": _text(300), "site": _match(r"[A-Za-z0-9_-]{1,40}")},
     "adguard": {"enabled": _bool, "url": _url, "user": _text(100), "password": _text(300)},
     "ha": {"enabled": _bool, "url": _url, "token": _text(1000), "gateway": _match(r"[a-z0-9_]{0,60}"),
@@ -157,7 +160,7 @@ SCHEMA = {
                     {"enabled": True, "name": "", "host": "", "port": 161, "version": "3", "community": "", "user": "", "auth": "sha", "password": ""}),
     "overview": _list(_panel, 40), "views": _list(_view, 50), "hosts": _list(_host, 20),
 }
-SECRETS = (("unifi", "key"), ("adguard", "password"), ("ha", "token"),
+SECRETS = (("unifi", "key"), ("actions", "key"), ("actions", "code"), ("adguard", "password"), ("ha", "token"),
            ("alerts", "channels", "ntfy", "url"), ("alerts", "channels", "discord", "url"), ("alerts", "channels", "webhook", "url"),
            ("switches", "*", "community"), ("switches", "*", "password"))
 
@@ -175,6 +178,7 @@ def check_switch(b):
 
 DEFAULT = {
     "setup": False, "lang": "auto", "theme": "auto", "auth": {"mode": "open", "hash": ""},
+    "actions": {"enabled": False, "key": "", "code": ""},      # clé d'écriture à part ; empreinte du code
     "unifi": {"enabled": False, "url": "", "key": "", "site": "default", "pin": ""},
     "adguard": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""},
     "ha": {"enabled": False, "url": "", "token": "", "pin": "", "gateway": "", "aps": [], "wifi": []},
@@ -278,6 +282,8 @@ class Config:
                     if old["url"] and old[field] and not (isinstance(patch[src].get(field), str) and patch[src][field]) and patch[src].get(field, "") is not None:
                         raise Bad("secret", f"{src}.{field}")     # un secret ne part jamais vers une autre adresse
                     new[src]["pin"] = ""
+                    if src == "unifi" and old["url"] and not (isinstance((patch.get("actions") or {}).get("key"), str) and patch["actions"]["key"]):
+                        new["actions"].update(key="", enabled=False)          # la clé d'écriture ne sert qu'à la passerelle pour laquelle elle a été saisie
             for k, s in new["switches"].items():
                 old, typed = self.d["switches"].get(k) or {}, (patch.get("switches") or {}).get(k) or {}
                 if old and (s["host"], s["port"]) != (old["host"], old["port"]):
@@ -321,9 +327,22 @@ class Config:
             self.d["auth"], self.d["setup"] = {"mode": "open", "hash": ""}, True
             self._save()
 
-    def check(self, pw):
+    def set_code(self, code):
+        """Code d'action : il ouvre les modifications de la passerelle, pas la lecture de la page."""
+        if not isinstance(code, str) or not 6 <= len(code) <= 64:
+            raise Bad("code", "code")
+        with self.lock:
+            self.d["actions"]["code"] = _hash(code)
+            self._save()
+
+    def drop_actions(self):
+        with self.lock:
+            self.d["actions"] = copy.deepcopy(DEFAULT["actions"])
+            self._save()
+
+    def check(self, pw, where=("auth", "hash")):
         try:
-            salt, h = self.d["auth"]["hash"].split("$")
+            salt, h = self.d[where[0]][where[1]].split("$")
         except ValueError:
             return False
         return hmac.compare_digest(_hash(pw, salt).split("$")[1], h)
@@ -335,6 +354,30 @@ class Config:
         except ValueError:
             pass
         return list(dict.fromkeys(l + self.d["syslog"]["senders"]))
+
+
+class Tries:
+    """Essais comptés sur 5 minutes, par adresse et, si demandé, toutes adresses confondues."""
+    def __init__(self, each=5, total=0, clock=time.time):
+        self.each, self.total, self.clock, self.fails, self.lock = each, total, clock, {}, threading.Lock()
+
+    def attempt(self, ip, check):
+        """200, 403 (faux) ou 429 (trop d'essais)."""
+        now = self.clock()
+        with self.lock:
+            for k in [k for k, d in self.fails.items() if not d or now - d[-1] > 300]:
+                del self.fails[k]
+            d = self.fails.setdefault(ip, deque(maxlen=self.each))
+            while d and now - d[0] > 300:
+                d.popleft()
+            if len(d) >= self.each or self.total and sum(len(x) for x in self.fails.values()) >= self.total:
+                return 429
+            d.append(now)               # compté avant le calcul : des essais simultanés ne passent pas entre les mailles
+        if not check():
+            return 403
+        with self.lock:
+            self.fails.pop(ip, None)
+        return 200
 
 
 def _hash(pw, salt=None):

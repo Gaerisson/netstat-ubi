@@ -55,8 +55,12 @@ class Unifi:
         self.aside = fetch or Client(url.rstrip("/") + "/proxy/network", {"X-API-KEY": key, "Accept": "application/json"}, pin=pin)
         self.prints, self.prints_t, self.labels = None, -RETRY, {}
 
-    def _get(self, what, fetch=None):
-        r = (fetch or self.fetch)(f"/api/s/{self.site}/stat/{what}")
+    def rest(self, what):
+        """Table de configuration (réseaux, appareils connus, ouvertures), sur la liaison à part."""
+        return self._get(what, self.aside, "rest")
+
+    def _get(self, what, fetch=None, kind="stat"):
+        r = (fetch or self.fetch)(f"/api/s/{self.site}/{kind}/{what}")
         meta = _d(_d(r).get("meta"))
         if meta.get("rc") != "ok":
             raise HttpError(401 if "Login" in str(meta.get("msg")) or "Permission" in str(meta.get("msg")) else 400)

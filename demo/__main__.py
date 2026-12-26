@@ -9,6 +9,9 @@ sys.stdout.reconfigure(encoding="utf-8")
 SETUP = "--setup" in sys.argv     # montre l'assistant de premier démarrage au lieu du réseau déjà réglé
 
 
+CODE = "123456"         # code d'action de la démonstration
+
+
 def history(app, net, hours=24):
     """Remplit les dernières 24 h, pour que les graphiques aient quelque chose à montrer dès l'ouverture."""
     now, rows, R = time.time(), [], random.Random(3)
@@ -55,7 +58,7 @@ def main():
     with open(os.path.join(data, "dbip-country-lite.csv"), "w", encoding="utf8") as f:
         f.write(fake.GEO)
     net, dns, stop = fake.Net(), fake.Dns(), threading.Event()
-    unifi, adguard = fake.serve(net.reply), fake.serve(dns.reply)
+    unifi, adguard = fake.serve(net.handle), fake.serve(dns.reply)
     env = {"WEB_PORT": os.environ.get("WEB_PORT", "8095"), "SYSLOG_PORT": os.environ.get("SYSLOG_PORT", "5514")}
     from app import sources
     from app.server import App, make
@@ -67,12 +70,14 @@ def main():
                          "devices": {ip: {"lan": True} for ip in fake.LOCAL}})
         app.conf.update({"switches": switch.start(stop)})
         app.conf.d["setup"] = True
+        app.conf.set_code(CODE)
+        app.conf.update({"actions": {"enabled": True, "key": "cle-d-ecriture-de-demonstration"}})
         history(app, net)
     app.reload()
     srv = make(app, "127.0.0.1")
     app.start()
     threading.Thread(target=fake.traffic, args=(net, dns, app.sysport, stop), daemon=True).start()
-    print(f"Démonstration : http://localhost:{app.port}   (Ctrl+C pour arrêter)", flush=True)
+    print(f"Démonstration : http://localhost:{app.port}   (Ctrl+C pour arrêter)" + ("" if SETUP else f"\nCode d'action : {CODE}"), flush=True)
     if SETUP:
         print(f"À saisir dans l'assistant : UniFi {unifi} (clé au choix), AdGuard {adguard}", flush=True)
     try:

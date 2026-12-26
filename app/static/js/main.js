@@ -8,14 +8,16 @@ import usage from "./pages/usage.js";
 import devices from "./pages/devices.js";
 import network from "./pages/network.js";
 import topology from "./pages/topology.js";
+import dhcp from "./pages/dhcp.js";
+import ports from "./pages/ports.js";
 import alerts from "./pages/alerts.js";
 import settings from "./pages/settings.js";
 import view from "./pages/view.js";
 
-const app = document.getElementById("app"), PAGES = { overview, live, usage, devices, topology, network, alerts, settings };
+const app = document.getElementById("app"), PAGES = { overview, live, usage, devices, topology, network, dhcp, ports, alerts, settings };
 /** Nom court pour la barre du bas, sur téléphone. */
-const brief = k => ({ overview: L("Accueil", "Home"), usage: L("Conso", "Usage"), topology: L("Plan", "Map"), settings: L("Réglages", "Setup") })[k] || label(k);
-const label = k => ({ overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), usage: L("Consommation", "Usage"), devices: L("Appareils", "Devices"), topology: L("Topologie", "Topology"), network: L("Réseau", "Network"), alerts: L("Alertes", "Alerts"), settings: L("Réglages", "Settings") })[k];
+const brief = k => ({ overview: L("Accueil", "Home"), usage: L("Conso", "Usage"), topology: L("Plan", "Map"), dhcp: "DHCP", ports: "Ports", settings: L("Réglages", "Setup") })[k] || label(k);
+const label = k => ({ overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), usage: L("Consommation", "Usage"), devices: L("Appareils", "Devices"), topology: L("Topologie", "Topology"), network: L("Réseau", "Network"), dhcp: L("Adresses DHCP", "DHCP addresses"), ports: L("Ouvertures de ports", "Port openings"), alerts: L("Alertes", "Alerts"), settings: L("Réglages", "Settings") })[k];
 let leave, gate, shell, seen, known;
 
 function frame() {

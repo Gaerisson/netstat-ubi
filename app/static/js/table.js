@@ -5,6 +5,15 @@ import { dir, appIcon, appName, appCat, talkIcon, talkName, devIcon, typeName, T
 import { flag } from "./flags.js";
 import { L, num, time, date, rule, port, country } from "./i18n.js";
 
+/** Actions UniFi sur un appareil ; le module n'est chargé qu'au premier clic. */
+function deviceActs(c, close) {
+  if (!S.conf?.actions?.enabled || !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(c?.id || "")) return false;
+  const act = f => async () => { const m = await import("./actions.js"); if (await f(m)) close(); };
+  const b = (i, t, f) => h("button", { type: "button", onclick: act(f) }, icon(i), t);
+  return h("div.dacts", b("lock", L("Réserver l'adresse", "Reserve address"), async () => (await import("./pages/dhcp.js")).reserve(c.id, c.name, c.ip)),
+    b("edit", L("Renommer dans UniFi", "Rename in UniFi"), m => m.rename(c.id, c.name)), b("stop", L("Bloquer ou débloquer", "Block or unblock"), m => m.block(c.id)));
+}
+
 export const verdict = r => h("span.vd." + (r.b ? "no" : "ok"), icon(r.b ? "stop" : "check"), h("span", r.b ? L("Bloqué", "Blocked") : L("Autorisé", "Allowed")));
 const who = (ip, extra) => { const n = nameOf(ip); return h("span.who", h("span.n1", n || extra || ip || "–"), (n || extra) && ip && h("span.n2", ip)); };
 const cols = () => [["t", L("Heure", "Time")], ["v", L("Décision", "Decision")], ["k", L("Type", "Type")], ["src", L("De", "From")], ["dst", L("Vers", "To")], ["svc", L("Service", "Service")], ["why", L("Règle", "Rule")], ["wan", "Internet"]];
@@ -62,9 +71,10 @@ export function detail(r) {
 export const sig = v => { const n = v == null ? 0 : v > -55 ? 4 : v > -65 ? 3 : v > -73 ? 2 : 1; return h("span.sig.s" + n, { title: v == null ? "" : v + " dBm" }, [1, 2, 3, 4].map(i => h("i" + (i <= n ? ".on" : "")))); };
 
 /** Fiche d'un appareil : identité, volumes, applications, réglages et dernières connexions. */
-export async function device(ip) {
+/** Fiche d'un appareil. `known` : ce que l'appelant en sait, quand il n'est pas connecté. */
+export async function device(ip, known) {
   const { bars } = await import("./charts.js"), { rate, bytes, ago } = await import("./i18n.js");
-  const c = client(ip) || S.net?.clients.find(x => x.id === ip), id = c?.id || ip, own = S.conf?.devices[id.toLowerCase()] || S.conf?.devices[id] || {};
+  const live = client(ip) || S.net?.clients.find(x => x.id === ip), c = live || known, id = c?.id || ip, own = S.conf?.devices[id.toLowerCase()] || S.conf?.devices[id] || {};
   const name = h("input", { value: own.name || "", placeholder: c?.name || ip, maxlength: 60 }), hid = h("input", { type: "checkbox", checked: !!own.hidden }), lan = h("input", { type: "checkbox", checked: !!own.lan });
   const dst = h("div"), ports = h("div"), evb = h("div.mini"), vol = h("div.vols"), volg = h("div.plot"), since = h("p.hint"), apps = h("div"), appn = h("p.hint"), talks = h("div"), lands = h("div"), al = h("div");
   const no = v => v || h("span.off", L("non fournie", "not provided"));
@@ -78,15 +88,15 @@ export async function device(ip) {
     h("section", h("h3", L("Volumes", "Volumes")), vol, volg, since),
     h("div.dgrid", h("dl",
       row("IP", c?.ip || ip), row("MAC", c?.id), row(L("Marque", "Brand"), no(c?.brand || c?.oui)), row(L("Modèle", "Model"), no(c?.model)), row(L("Système", "System"), no(c?.os)), row(L("Nom annoncé", "Host name"), c?.host), row(L("Adresse réservée", "Fixed address"), c && (c.fixed ? L("oui", "yes") : L("non", "no"))), row(L("Réseau", "Network"), c?.net),
-      row(L("Raccordement", "Connected to"), c && (c.wired ? [c.sw, c.port && L("port ", "port ") + c.port].filter(Boolean).join(", ") : [c.ssid, c.ap].filter(Boolean).join(", "))),
-      row("Wi-Fi", c && !c.wired && [sig(c.sig), ` ${c.sig ?? "–"} dBm, ${c.band || "–"} GHz, ${L("canal", "channel")} ${c.ch ?? "–"}`]), row(L("Lien", "Link"), c?.link && num(c.link) + " Mbit/s"), row(L("Réémissions", "Retries"), c?.retry != null && num(c.retry, 1) + " %"),
-      row(L("Débit actuel", "Current rate"), c && L(`${rate(c.down)} reçus, ${rate(c.upl)} envoyés`, `${rate(c.down)} down, ${rate(c.upl)} up`)), row(L("Depuis la connexion", "Since connecting"), c && L(`${bytes(c.rx)} reçus, ${bytes(c.tx)} envoyés`, `${bytes(c.rx)} received, ${bytes(c.tx)} sent`)), row(L("Connecté depuis", "Connected for"), c?.uptime && ago(c.uptime))),
+      row(L("Raccordement", "Connected to"), live && (c.wired ? [c.sw, c.port && L("port ", "port ") + c.port].filter(Boolean).join(", ") : [c.ssid, c.ap].filter(Boolean).join(", "))),
+      row("Wi-Fi", live && !c.wired && [sig(c.sig), ` ${c.sig ?? "–"} dBm, ${c.band || "–"} GHz, ${L("canal", "channel")} ${c.ch ?? "–"}`]), row(L("Lien", "Link"), c?.link && num(c.link) + " Mbit/s"), row(L("Réémissions", "Retries"), c?.retry != null && num(c.retry, 1) + " %"),
+      row(L("Débit actuel", "Current rate"), live && L(`${rate(c.down)} reçus, ${rate(c.upl)} envoyés`, `${rate(c.down)} down, ${rate(c.upl)} up`)), row(L("Depuis la connexion", "Since connecting"), live && L(`${bytes(c.rx)} reçus, ${bytes(c.tx)} envoyés`, `${bytes(c.rx)} received, ${bytes(c.tx)} sent`)), row(L("Connecté depuis", "Connected for"), c?.uptime && ago(c.uptime))),
       h("form.devset", { onsubmit: e => { e.preventDefault(); set({ name: name.value.trim() }); } },
         h("label", L("Nom affiché", "Display name"), h("span.inl", name, h("button", { type: "submit" }, L("Enregistrer", "Save")))),
         h("label", L("Type d'appareil", "Device type"), typ),
         h("label.sw", hid, h("span", h("b", L("Masquer cet appareil", "Hide this device")), h("small", L("Il disparaît des listes et du direct. Ses connexions restent enregistrées.", "It leaves the lists and the live view. Its connections are still stored.")))),
         h("label.sw", lan, h("span", h("b", L("Doit rester en local", "Must stay local")), h("small", L("Vous êtes alerté s'il atteint Internet. NetStat Ubi observe, il ne bloque rien lui-même.", "You get an alert if it reaches the Internet. NetStat Ubi observes, it does not block anything itself.")))),
-        h("button", { type: "button", onclick: () => { d.close(); go({ dev: c?.ip || ip }); } }, icon("live"), L("Suivre en direct", "Follow live")))),
+        h("button", { type: "button", onclick: () => { d.close(); go({ dev: c?.ip || ip }); } }, icon("live"), L("Suivre en direct", "Follow live")), deviceActs(c, () => d.close()))),
     h("div.duo", h("section", h("h3", L("Applications", "Apps")), apps, appn), h("section", h("h3", L("Types de communication", "Kinds of traffic")), talks)),
     h("div.duo", h("section", h("h3", L("Pays", "Countries")), lands), h("section", h("h3", L("Alertes", "Alerts")), al)),
     h("div.duo", h("section", h("h3", L("Destinations", "Destinations")), dst), h("section", h("h3", "Services"), ports)),

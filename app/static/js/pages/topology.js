@@ -250,7 +250,7 @@ export default function (root) {
     if (!n.ports?.length) return n.k === "sw" && h("p.hint", L("Ports : non fournis par cet équipement.", "Ports: not provided by this equipment."));
     return h("div", h("h3", "Ports"), h("ul.tports", n.ports.map(p => {
       const at = S.topo.nodes.filter(x => x.p === n.id && x.port === p.i), say = [p.name || "Port " + p.i, p.up ? speed(p.speed) || L("actif", "up") : L("libre", "down"), p.poe > 0 && "PoE " + num(p.poe, 1) + " W", p.errors > 0 && L(`${num(p.errors)} erreurs`, `${num(p.errors)} errors`), at.map(title).join(", ")].filter(Boolean).join(", ");
-      return h("li" + (p.up ? ".up" : "") + (p.errors > 0 ? ".err" : ""), { title: say }, h("b", p.i), h("span", p.up ? at.map(title).join(", ") || L("actif", "up") : L("libre", "down")), h("small", p.up ? speed(p.speed) : ""));
+      return h("li" + (p.up ? ".up" : "") + (p.errors > 0 ? ".err" : ""), { title: say }, h("b", p.i), h("span", p.up ? at.map(title).join(", ") || L("actif", "up") : L("libre", "down")), h("small", p.up ? speed(p.speed) : ""), n.k === "sw" && p.poe > 0 && S.conf?.actions?.enabled && h("button.icon", { type: "button", title: L("Redémarrer l'alimentation", "Restart the power"), "aria-label": L(`Redémarrer l'alimentation du port ${p.i}`, `Restart the power of port ${p.i}`), onclick: async () => (await import("../actions.js")).run("poe", { mac: n.id, port: p.i }) }, icon("bolt")));
     })));
   }
   const legend = () => [h("ul.tleg",
