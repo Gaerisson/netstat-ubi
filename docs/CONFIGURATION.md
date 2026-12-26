@@ -13,7 +13,7 @@ Tout se règle dans la page, menu Réglages. Les changements s'appliquent sans r
 
 Dans `compose.yml`, `WEB_PORT` et `SYSLOG_PORT` changent les ports de la machine ; ceux du conteneur ne bougent pas.
 
-Pour une installation sans assistant, les variables suivantes sont lues **au premier démarrage seulement**, si vous les ajoutez au conteneur : `UNIFI_URL`, `UNIFI_API_KEY`, `ADGUARD_URL`, `ADGUARD_USER`, `ADGUARD_PASSWORD`, `HA_URL`, `HA_TOKEN`, `SYSLOG_FROM` (adresses autorisées à envoyer le journal), `CAMERAS` (appareils qui doivent rester en local), `NETSTAT_PASSWORD` (10 caractères minimum) ou `NETSTAT_AUTH=off` (page ouverte ; l'emporte si les deux sont présents). Ensuite, la page fait foi.
+Aucune autre variable n'est lue : adresses, clés et mots de passe se saisissent dans la page (assistant au premier démarrage, puis Réglages) et restent dans `config.json`, dans le volume.
 
 ## Rafraîchissement et historique
 
@@ -93,6 +93,7 @@ Sans ce fichier, tout fonctionne sauf les pays et la carte du monde.
 
 - fichier `portainer.yml`, référence `refs/heads/stable`, « GitOps updates » par interrogation (5 min) ;
 - un accès au dépôt et au registre `ghcr.io` enregistré dans Portainer ;
-- un volume `netlive_data` déjà créé : il n'est jamais supprimé avec la stack.
+- aucune variable à remplir : l'assistant s'ouvre au premier démarrage ;
+- les données vivent dans le volume `netstat-ubi_data`. En supprimant la stack, ne cochez pas la suppression des volumes si vous voulez les garder.
 
 Pour publier une version : changer le numéro dans `app/__init__.py`, `compose.yml` et `portainer.yml` (un test vérifie qu'ils concordent). Un numéro déjà publié n'est jamais remplacé. Pour revenir en arrière : remettre l'ancien numéro d'image dans `portainer.yml`, sur la branche `stable`.

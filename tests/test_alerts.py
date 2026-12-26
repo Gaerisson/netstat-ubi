@@ -9,7 +9,7 @@ WAN = {"id": "WAN", "name": "Fibre", "up": True, "active": True, "lat": 5.0}
 class Check(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory(ignore_cleanup_errors=True); self.now = 1.8e9; self.sent = []
-        self.conf = Config(os.path.join(self.d.name, "c.json"), {}); self.st = Store(os.path.join(self.d.name, "n.db"), clock=lambda: self.now)
+        self.conf = Config(os.path.join(self.d.name, "c.json")); self.st = Store(os.path.join(self.d.name, "n.db"), clock=lambda: self.now)
         self.a = Alerts(self.conf, self.st, lambda *x: self.sent.append(x), clock=lambda: self.now)
 
     def tearDown(self): self.st.close(); self.d.cleanup()
@@ -39,9 +39,9 @@ class Check(unittest.TestCase):
         self.conf.update({"alerts": {"rules": {"gw_cpu": {"on": False}}}}); self.assertEqual(self.tick(gateway={"cpu": 60}), [])
 
     def test_cooldown_keeps_the_history_but_not_the_noise(self):
-        for _ in range(3): self.tick(60, lan_out=[{"id": "x", "name": "Cam"}])
+        for _ in range(3): self.tick(60, lan_out=[{"id": "x", "name": "TV"}])
         self.assertEqual(len(self.sent), 1)
-        self.tick(3600, lan_out=[{"id": "x", "name": "Cam"}]); self.assertEqual(len(self.sent), 2)
+        self.tick(3600, lan_out=[{"id": "x", "name": "TV"}]); self.assertEqual(len(self.sent), 2)
 
     def test_restart_does_not_leave_alerts_open(self):
         dn = [{**WAN, "up": False}]; self.tick(wans=dn); self.tick(60, wans=dn)

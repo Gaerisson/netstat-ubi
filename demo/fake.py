@@ -15,11 +15,11 @@ DEVICES = [
     ("Poste atelier", "Intel", "Maison", 1, 42, 9), ("NAS", "Synology", "Maison", 1, 18, 5), ("Portable Lina", "Apple", "Maison", 0, 12, 8),
     ("Téléphone Sacha", "Samsung", "Maison", 0, 4, 7), ("Tablette salon", "Apple", "Maison", 0, 7, 4), ("Télé salon", "LG Electronics", "Maison", 1, 24, 6),
     ("Console", "Sony", "Maison", 1, 31, 3), ("Imprimante", "Brother", "Maison", 0, 0, 1), ("Serveur maison", "ASRock", "Maison", 1, 9, 6),
-    ("Caméra portail", "Reolink", "Objets", 1, 6, 3), ("Caméra jardin", "Reolink", "Objets", 1, 5, 3), ("Caméra garage", "Reolink", "Objets", 1, 5, 2),
+    ("Portier vidéo", "Ubiquiti", "Objets", 1, 6, 3), ("Borne de recharge", "Schneider", "Objets", 1, 1, 2), ("Onduleur", "Eaton", "Objets", 1, 1, 2),
     ("Thermostat", "Espressif", "Objets", 0, 0, 1), ("Prise bureau", "Tuya", "Objets", 0, 0, 2), ("Ampoule entrée", "Signify", "Objets", 0, 0, 1),
     ("Aspirateur", "Roborock", "Objets", 0, 0, 1), ("Enceinte cuisine", "Sonos", "Maison", 0, 1, 2), ("Invité 1", "Google", "Invités", 0, 2, 2),
     ("Portable travail", "Dell", "Maison", 0, 15, 6), ("Montre", "Garmin", "Maison", 0, 0, 1)]
-CAMERAS = {f"192.0.2.{10 + i}" for i, d in enumerate(DEVICES) if d[0].startswith("Caméra")}
+LOCAL = {f"192.0.2.{10 + i}" for i, d in enumerate(DEVICES) if d[1] in ("Brother", "Tuya", "Signify")}     # réservés au réseau local
 SITES = ["video.example", "cdn.video.example", "mail.example", "photos.example", "musique.example", "api.meteo.example", "jeux.example", "maj.systeme.example",
          "forum.example", "docs.example", "boutique.example", "carte.example", "actus.example", "sauvegarde.example", "chat.example", "visio.example"]
 ADS = ["pub.regie.example", "suivi.mesure.example", "telemetrie.objets.example", "ads.reseau.example", "pixel.social.example"]
@@ -54,7 +54,7 @@ class Net:
             c = {"mac": MAC(1, i), "ip": f"192.0.2.{10 + i}", "name": name, "oui": oui, "network": net, "is_wired": bool(wired), "is_guest": net == "Invités",
                  "uptime": int(t - self.t0) + 86400 * (1 + i % 9), "satisfaction": 99 - i % 7, "use_fixedip": i % 3 == 0}
             if wired:
-                c |= {"wired-tx_bytes-r": down, "wired-rx_bytes-r": down * (4 if "Caméra" in name else .09), "wired-tx_bytes": 9e9 * (i + 1), "wired-rx_bytes": 8e8 * (i + 1),
+                c |= {"wired-tx_bytes-r": down, "wired-rx_bytes-r": down * (4 if "Portier" in name else .09), "wired-tx_bytes": 9e9 * (i + 1), "wired-rx_bytes": 8e8 * (i + 1),
                       "last_uplink_name": "Switch baie" if i % 2 else "Switch bureau", "sw_port": 2 + i % 12, "wired_rate_mbps": 2500 if i == 0 else 1000}
             else:
                 far = i % 4 * 9
@@ -104,7 +104,7 @@ class Net:
             for i in range(1, n + 1):
                 c = wired.get(i)
                 ports.append({"port_idx": i, "name": c["name"] if c else "Liaison" if i == 1 else f"Port {i}", "up": bool(c) or i == 1, "speed": 10000 if i == 1 else c["wired_rate_mbps"] if c else 0,
-                              "poe_power": "4.8" if c and "Caméra" in c["name"] else "0", "tx_bytes-r": c["wired-tx_bytes-r"] if c else total * .4 if i == 1 else 0,
+                              "poe_power": "4.8" if c and "Portier" in c["name"] else "0", "tx_bytes-r": c["wired-tx_bytes-r"] if c else total * .4 if i == 1 else 0,
                               "rx_bytes-r": c["wired-rx_bytes-r"] if c else total * .06 if i == 1 else 0, "rx_errors": 3 if i == 5 and c else 0})
             yield {**base(mac, name, model, "usw", 8, 38), "port_table": ports}
 
@@ -130,8 +130,8 @@ def connection(cut=False):
     if x < .16:
         return "in", 0, R.choice(SCAN[:6]), "192.0.2.18", 443, "TCP", "Site web maison", wan, ""
     ip, d = pick()
-    if ip in CAMERAS:
-        return "out", 1, ip, R.choice(list(ADDR.values())), R.choice([443, 8883]), "TCP", "Caméras - Pas d'Internet", wan, ""
+    if ip in LOCAL:
+        return "out", 1, ip, R.choice(list(ADDR.values())), R.choice([443, 8883]), "TCP", "Appareils locaux - Pas d'Internet", wan, ""
     if x < .22:
         return "out", 1, ip, R.choice(SCAN), R.choice([25, 6881, 1900]), R.choice(["TCP", "UDP"]), "Ports interdits", wan, ""
     s = R.choice(SITES)

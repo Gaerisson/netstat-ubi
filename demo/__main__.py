@@ -51,15 +51,18 @@ def main():
         f.write(fake.GEO)
     net, dns, stop = fake.Net(), fake.Dns(), threading.Event()
     unifi, adguard = fake.serve(net.reply), fake.serve(dns.reply)
-    env = {"WEB_PORT": os.environ.get("WEB_PORT", "8095"), "SYSLOG_PORT": os.environ.get("SYSLOG_PORT", "5514"), "SYSLOG_FROM": "127.0.0.1"}
-    if not SETUP:
-        env |= {"NETSTAT_AUTH": "off", "UNIFI_URL": unifi, "UNIFI_API_KEY": "cle-de-demonstration", "ADGUARD_URL": adguard, "CAMERAS": ",".join(sorted(fake.CAMERAS))}
+    env = {"WEB_PORT": os.environ.get("WEB_PORT", "8095"), "SYSLOG_PORT": os.environ.get("SYSLOG_PORT", "5514")}
     from app import sources
     from app.server import App, make
     sources.is_lan = lambda ip: ip.startswith("192.0.2.")     # Python range ces adresses d'exemple parmi les privées
     app = App(env, data)
+    app.conf.update({"syslog": {"senders": ["127.0.0.1"]}})
     if not SETUP:
+        app.conf.update({"unifi": {"enabled": True, "url": unifi, "key": "cle-de-demonstration"}, "adguard": {"enabled": True, "url": adguard},
+                         "devices": {ip: {"lan": True} for ip in fake.LOCAL}})
+        app.conf.d["setup"] = True
         history(app, net)
+    app.reload()
     srv = make(app, "127.0.0.1")
     app.start()
     threading.Thread(target=fake.traffic, args=(net, dns, app.sysport, stop), daemon=True).start()

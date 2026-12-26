@@ -1,11 +1,12 @@
 import gzip, http.client, json, os, tempfile, threading, time, unittest
+from app.config import DEFAULT, Config
 from app.server import App, make
 from tests.test_store import ev
 
 PW = "mot de passe de test"
 UNIFI = {"device": [{"type": "udm", "mac": "aa:01", "name": "GW", "state": 1, "wan1": {"ifname": "eth6", "up": True, "is_uplink": True, "rx_bytes-r": 1000000, "tx_bytes-r": 0},
                      "wan2": {"ifname": "eth1", "up": True}}],
-         "sta": [{"mac": "aa:02", "ip": "192.168.1.2", "name": "PC", "is_wired": True}, {"mac": "aa:03", "ip": "192.168.1.3", "name": "Cam", "is_wired": True}], "health": []}
+         "sta": [{"mac": "aa:02", "ip": "192.168.1.2", "name": "PC", "is_wired": True}, {"mac": "aa:03", "ip": "192.168.1.3", "name": "TV", "is_wired": True}], "health": []}
 
 
 def unifi(path):
@@ -15,10 +16,13 @@ def unifi(path):
 
 
 class Web(unittest.TestCase):
-    env = {"NETSTAT_PASSWORD": PW, "WEB_PORT": "0", "SYSLOG_PORT": "0"}
+    env = {"WEB_PORT": "0", "SYSLOG_PORT": "0"}
+
+    def prepare(self, path): Config(path).set_password(PW)
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.prepare(os.path.join(self.dir.name, "config.json"))
         self.app = App(self.env, self.dir.name); self.app.start()
         self.srv = make(self.app, "127.0.0.1", 0); self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -90,7 +94,7 @@ class WithPassword(Web):
 
 
 class FirstRun(Web):
-    env = {"WEB_PORT": "0", "SYSLOG_PORT": "0"}
+    def prepare(self, path): pass
 
     def test_open_at_once_and_guided(self):
         b = self.js("GET", "/api/boot")[1]; self.assertEqual((b["need"], b["mode"]), ("setup", "open"))
@@ -106,8 +110,9 @@ class FirstRun(Web):
 
 
 class Undecided(Web):
-    """Mot de passe d'environnement trop court : l'installation n'est ni ouverte ni protégée, il faut choisir."""
-    env = {"NETSTAT_PASSWORD": "court", "WEB_PORT": "0", "SYSLOG_PORT": "0"}
+    """Fichier de réglages sans choix d'accès : l'installation n'est ni ouverte ni protégée, il faut choisir."""
+    def prepare(self, path):
+        with open(path, "w") as f: f.write("{}")
 
     def test_wizard_then_ready(self):
         self.assertEqual(self.js("GET", "/api/boot")[1]["need"], "setup")
@@ -123,8 +128,21 @@ class Undecided(Web):
         self.assertEqual(self.req("POST", "/api/setup", {"mode": "open"}, Host="piege.example")[0].status, 403)
 
 
+class IgnoredVariables(Web):
+    """Tout se règle dans la page : une variable d'environnement ne change ni l'accès ni les sources."""
+    env = {**Web.env, "NETSTAT_PASSWORD": PW, "NETSTAT_AUTH": "off", "UNIFI_URL": "https://192.168.1.1", "UNIFI_API_KEY": "k", "ADGUARD_URL": "http://192.168.1.2",
+           "HA_URL": "http://192.168.1.3", "HA_TOKEN": "t", "SYSLOG_FROM": "192.168.1.1", "CAMERAS": "192.168.1.60"}
+
+    def prepare(self, path): pass
+
+    def test_first_start_is_the_same_for_everybody(self):
+        self.assertEqual(self.app.conf.d, DEFAULT)
+        self.assertEqual(self.js("GET", "/api/boot")[1]["need"], "setup")
+
+
 class Open(Web):
-    env = {"NETSTAT_AUTH": "off", "WEB_PORT": "0", "SYSLOG_PORT": "0"}
+    def prepare(self, path):
+        with open(path, "w") as f: json.dump({"setup": True, "auth": {"mode": "open", "hash": ""}}, f)
 
     def test_only_reachable_by_known_address(self):
         for h in ("piege.example", "piege.example:8095", "192.168.1.21.piege.example", "[", ""):
@@ -214,7 +232,7 @@ class Open(Web):
     def test_lan_only_device_seen_outside(self):
         self.link(); self.app.update({"devices": {"aa:03": {"lan": True}}}); self.app.store.add(ev(time.time(), src="192.168.1.3")); self.app.store.flush(True)
         self.app.slow(); self.app.watch()
-        a = self.js("GET", "/api/alerts")[1]["rows"]; self.assertEqual([(x["kind"], x["data"]["name"]) for x in a], [("lan_out", "Cam")])
+        a = self.js("GET", "/api/alerts")[1]["rows"]; self.assertEqual([(x["kind"], x["data"]["name"]) for x in a], [("lan_out", "TV")])
 
     def test_connection_test_reports_reason(self):
         s, d = self.js("POST", "/api/test", {"src": "unifi", "url": "https://127.0.0.1:1", "key": "x"}); self.assertEqual((s, d["ok"], d["error"]), (200, False, "unreachable"))

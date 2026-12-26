@@ -1,25 +1,15 @@
 # Stack Portainer reliée au dépôt : suivre la branche « stable », que GitHub avance une fois l'image publiée.
-# Les réglages vivent dans le volume (config.json) ; ces variables ne servent qu'à un premier démarrage.
-# Leurs valeurs se saisissent dans Portainer (Environment variables), jamais ici.
+# Aucune variable à remplir : tout se règle dans la page. WEB_PORT, SYSLOG_PORT et TZ sont facultatives.
 services:
-  netlive:
-    image: ghcr.io/gaerisson/netstat-ubi:1.1.0
-    container_name: netlive
+  netstat-ubi:
+    image: ghcr.io/gaerisson/netstat-ubi:1.1.1
+    container_name: netstat-ubi
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-8095}:8095/tcp"
       - "${SYSLOG_PORT:-5514}:5514/udp"
     environment:
       TZ: ${TZ:-Europe/Paris}
-      NETLIVE_AUTH: ${NETLIVE_AUTH:-off}
-      NETLIVE_PASSWORD: ${NETLIVE_PASSWORD:-}
-      GATEWAY_IP: ${GATEWAY_IP:-}
-      ADGUARD_URL: ${ADGUARD_URL:-}
-      ADGUARD_USER: ${ADGUARD_USER:-}
-      ADGUARD_PASSWORD: ${ADGUARD_PASSWORD:-}
-      HA_URL: ${HA_URL:-}
-      HA_TOKEN: ${HA_TOKEN:-}
-      CAMERAS: ${CAMERAS:-}
     volumes:
       - data:/data
     read_only: true
@@ -41,5 +31,4 @@ services:
       start_period: 10s
 volumes:
   data:
-    external: true        # volume existant : jamais supprimé avec la stack
-    name: netlive_data
+    name: netstat-ubi_data        # réglages et historique

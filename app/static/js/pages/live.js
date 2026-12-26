@@ -48,7 +48,7 @@ export default function (root, p) {
 /** Création ou modification d'une vue : filtre, panneaux, thème et mode plein écran, ouverts par un lien. */
 export function editView(v, done) {
   const views = S.conf.views, old = v.id && views.find(x => x.id === v.id), now = (v.panels || (old ? [] : ["pulse", "table"])).map(p => p.id ? p : { id: p }), chosen = new Set(now.map(p => p.id));
-  const name = h("input", { value: v.name || "", maxlength: 60, required: true, placeholder: L("Ex. Caméras, Attaques, Écran du salon", "E.g. Cameras, Attacks, Living room screen") }), kiosk = h("input", { type: "checkbox", checked: !!v.kiosk });
+  const name = h("input", { value: v.name || "", maxlength: 60, required: true, placeholder: L("Ex. Bureau, Attaques, Écran du salon", "E.g. Office, Attacks, Living room screen") }), kiosk = h("input", { type: "checkbox", checked: !!v.kiosk });
   const themeSel = h("select", [["", L("Celui de l'appareil", "The device's own")], ...window.theme.list.map(t => [t, t === "neon" ? L("Néon", "Neon") : t[0].toUpperCase() + t.slice(1)])].map(([k, n]) => h("option", { value: k }, n)));
   themeSel.value = v.theme || "";
   const err = h("p.err", { role: "alert" });

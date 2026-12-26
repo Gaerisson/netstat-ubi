@@ -203,16 +203,13 @@ def _fill(base, data):
 
 
 class Config:
-    def __init__(self, path, env):
+    def __init__(self, path):
         self.path, self.lock, self.seq = path, threading.RLock(), 1
         try:
             with open(path, encoding="utf-8") as f:
                 self.d = _fill(self._closed(), json.load(f))
         except FileNotFoundError:
             self.d = copy.deepcopy(DEFAULT)
-            self._from_env(env)
-            if self.d != DEFAULT:
-                self._save()        # le mot de passe repris de l'environnement garde la même empreinte d'un démarrage à l'autre
         except (ValueError, TypeError, AttributeError):
             os.replace(path, path + ".bad")
             self.d = self._closed()
@@ -223,37 +220,6 @@ class Config:
         d = copy.deepcopy(DEFAULT)
         d["auth"]["mode"] = ""
         return d
-
-    def _from_env(self, env):
-        """Premier démarrage : reprend les variables d'environnement (anciens noms compris)."""
-        g = lambda *n: next((env[x].strip() for x in n if env.get(x, "").strip()), "")
-        split = lambda s: [x.strip() for x in s.split(",") if x.strip()]
-        p = {}
-        if g("UNIFI_URL"):
-            p["unifi"] = {"enabled": bool(g("UNIFI_API_KEY")), "url": g("UNIFI_URL"), "key": g("UNIFI_API_KEY")}
-        if g("ADGUARD_URL"):
-            p["adguard"] = {"enabled": True, "url": g("ADGUARD_URL"), "user": g("ADGUARD_USER"), "password": g("ADGUARD_PASSWORD")}
-        if g("HA_URL") and g("HA_TOKEN"):
-            p["ha"] = {"enabled": True, "url": g("HA_URL"), "token": g("HA_TOKEN"), "gateway": g("HA_GATEWAY"),
-                       "aps": split(g("HA_APS")), "wifi": split(g("HA_WIFI"))}
-        if g("SYSLOG_FROM", "GATEWAY_IP"):
-            p["syslog"] = {"senders": split(g("SYSLOG_FROM", "GATEWAY_IP"))}
-        if g("CAMERAS"):
-            p["devices"] = {i: {"lan": True} for i in split(g("CAMERAS"))}
-        for k, v in p.items():
-            try:
-                self._apply({k: v}, save=False)
-            except Bad as e:
-                print(f"variable d'environnement ignorée : {e.args[1]}", flush=True)
-        pw = g("NETSTAT_PASSWORD", "NETLIVE_PASSWORD")
-        if g("NETSTAT_AUTH", "NETLIVE_AUTH").lower() == "off":  # choix explicite : il l'emporte sur un mot de passe resté dans la stack
-            self.d["auth"]["mode"], self.d["setup"] = "open", True
-        elif pw and len(pw) < 10:   # un mot de passe était voulu : on ne laisse pas la porte ouverte
-            self.d["auth"]["mode"] = ""
-            print("mot de passe ignoré : 10 caractères minimum ; à choisir dans la page", flush=True)
-        elif pw:
-            self.d["auth"] = {"mode": "password", "hash": _hash(pw)}
-            self.d["setup"] = True
 
     def __getitem__(self, k):
         return self.d[k]

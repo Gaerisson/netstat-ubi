@@ -122,7 +122,7 @@ class Disk(Base):
         self.st.add(ev(self.now, cc="US", p=1)); self.st.add(ev(self.now, cc="FR", p=2)); self.st.flush(True)
         self.assertEqual(self.st.search("pays:us")["total"], 1); self.assertEqual(self.st.search("pays:DE")["total"], 0)
 
-    def test_opened_and_cameras(self):
+    def test_opened_and_local_only(self):
         self.st.add(ev(self.now, s="in", redir=1, src="1.2.3.4", rule="Web proxy")); self.st.add(ev(self.now, s="lan", redir=1, rule="Web proxy"))
         self.st.add(ev(self.now, b=1, src="192.168.1.60")); self.st.flush(True)
         self.assertEqual([(o["rule"], o["p"], o["n"], o["ips"]) for o in self.st.opened()], [("Web proxy", 443, 1, 1)])

@@ -103,9 +103,8 @@ class Auth:
 
 class App:
     def __init__(self, env, data):
-        self.conf = Config(os.path.join(data, "config.json"), env)
-        old = os.path.join(data, "netlive.db")
-        self.path = old if os.path.isfile(old) else os.path.join(data, "netstat.db")
+        self.conf = Config(os.path.join(data, "config.json"))
+        self.path = os.path.join(data, "netstat.db")
         self.store = Store(self.path)
         self.domains = Domains(self.store)
         self.data, self.download, self.geo_lock = data, download, threading.Lock()
