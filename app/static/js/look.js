@@ -1,0 +1,19 @@
+// Aspect de la carte en direct : choix enregistrés dans ce navigateur, couleurs et tailles qui en découlent.
+export const CHOICES = { dns: ["right", "mid"], hue: ["way", "verdict"], size: ["rate", "count", "same"], link: [true, false], pace: [1, .5, 2] };
+
+/** Choix lus du navigateur ; ce qui manque ou n'existe plus reprend la première valeur. */
+export const read = raw => {
+  let v = null;
+  try { v = JSON.parse(raw || "null"); } catch { /* réglage illisible : valeurs d'origine */ }
+  return Object.fromEntries(Object.entries(CHOICES).map(([k, l]) => [k, l.includes(v?.[k]) ? v[k] : l[0]]));
+};
+/** Couleur d'une connexion : par sens, ou seulement autorisée et bloquée. Un refus reste toujours visible. */
+export const hue = (r, by) => r.b ? "no" : r.s === "dns" ? "dns" : by === "way" ? r.s : "ok";
+/** Importance de 0 à 1 : débit en Mbit/s ou nombre de connexions, sur une échelle logarithmique. */
+export const bulk = (v, by) => by === "same" || !(v > 0) ? 0 : Math.min(1, by === "rate" ? Math.log10(1 + v * 10) / 5 : Math.log10(1 + v) / 5);
+
+/** Vitesse des liens filaires, par adresse. Le plan ne porte pas l'adresse des appareils : elle vient de leur fiche. */
+export function speeds(nodes, clients) {
+  const at = new Map((clients || []).map(c => [c.id, c.ip]));
+  return new Map((nodes || []).filter(n => n.link?.speed && !n.link.wifi).map(n => [n.ip || at.get(n.id), n.link.speed]).filter(([ip]) => ip));
+}

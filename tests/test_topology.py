@@ -45,6 +45,13 @@ class Auto(unittest.TestCase):
         n = tree(net([cl(10, via=AP, wired=False)], [ap()]))
         self.assertEqual((n[m(10)]["p"], n[m(10)]["link"]["wifi"], n[AP]["p"], n[AP]["port"]), (AP, True, GW, 1))
 
+    def test_link_carries_network_and_signal(self):
+        far = {**ap(kind="wireless"), "uplink": {**ap(kind="wireless")["uplink"], "signal": -61}}
+        n = tree(net([cl(10, 1, net="Objets", vlan=20), cl(11, via=AP, wired=False, sig=-52, net="Maison", vlan=None)], [far]))
+        self.assertEqual([n[m(10)]["link"].get(k) for k in ("net", "vlan", "sig")], ["Objets", 20, None])
+        self.assertEqual([n[m(11)]["link"].get(k) for k in ("net", "vlan", "sig")], ["Maison", None, -52])
+        self.assertEqual(n[AP]["link"].get("sig"), -61)
+
     def test_unknown_attachment_goes_to_the_gateway_and_says_so(self):
         n = tree(net([cl(10, via="")]))[m(10)]
         self.assertEqual((n["p"], n["how"], n["sure"]), (GW, "none", False))

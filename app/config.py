@@ -13,6 +13,7 @@ from collections import deque
 from urllib.parse import urlsplit
 
 from .kinds import TYPES
+from .plan import fault
 
 
 class Bad(ValueError):
@@ -87,6 +88,13 @@ def _list(item, n):
     return f
 
 
+def _note(v):
+    """Texte libre sur plusieurs lignes."""
+    if not isinstance(v, str) or len(v) > 500 or any(ord(c) < 32 and c not in "\n\t" for c in v):
+        raise ValueError
+    return v.strip()
+
+
 def _match(rx):
     def f(v):
         if not isinstance(v, str) or not re.fullmatch(rx, v):
@@ -96,6 +104,12 @@ def _match(rx):
 
 
 _ip = lambda v: str(ipaddress.ip_address(v))
+_ip4 = lambda v: str(ipaddress.IPv4Address(v)) if isinstance(v, str) else _bool(None)
+def _page(v):
+    """Nom d'une page de statut Uptime Kuma, ou son adresse complète collée telle quelle."""
+    return _match(r"[a-z0-9-]{0,80}")(_text(500)(v).rsplit("/status/", 1)[-1].strip("/").lower())
+
+
 _slug = _match(r"[a-z0-9][a-z0-9-]{0,39}")
 _host = _match(r"[A-Za-z0-9.-]{1,120}")
 
@@ -125,13 +139,14 @@ def _panel(v):
 
 
 def _view(v):
-    if not isinstance(v, dict) or not set(v) <= {"id", "name", "f", "panels", "theme", "kiosk"}:
+    if not isinstance(v, dict) or not set(v) <= {"id", "name", "f", "panels", "theme", "kiosk", "cols"}:
         raise ValueError
     name = _text(60)(v.get("name"))
     if not name:
         raise ValueError
     return {"id": _slug(v.get("id")), "name": name, "f": _opts(v.get("f", {}), 2000), "panels": _list(_panel, 40)(v.get("panels", [])),
-            "theme": _match(r"[a-z]{0,16}")(v.get("theme", "")), "kiosk": _bool(v.get("kiosk", False))}
+            "theme": _match(r"[a-z]{0,16}")(v.get("theme", "")), "kiosk": _bool(v.get("kiosk", False)),
+            "cols": _match(r"[a-z0-9:,-]{0,200}")(v.get("cols", ""))}
 
 
 class Map(dict):
@@ -146,18 +161,22 @@ def _maybe(f):
 
 
 _node = _match(r"[0-9A-Za-z:._-]{1,60}")
-RULE = {"on": _bool, "value": _num(0, 1e6, float), "hold": _num(0, 86400)}
+RULE = {"on": _bool, "value": _num(0, 1e6, float), "hold": _num(0, 86400), "wall": _one("", "yes", "no")}
 CHANNEL = {"on": _bool, "url": _hook}
 SCHEMA = {
     "lang": _one("auto", "fr", "en"), "theme": _match(r"[a-z]{2,16}"),
     "actions": {"enabled": _bool, "key": _text(300)}, "packets": {"enabled": _bool},
-    "unifi": {"enabled": _bool, "url": _url, "key": _text(300), "site": _match(r"[A-Za-z0-9_-]{1,40}")},
+    "unifi": {"enabled": _bool, "url": _url, "key": _text(300), "site": _match(r"[A-Za-z0-9_-]{1,40}"), "images": _bool},
     "adguard": {"enabled": _bool, "url": _url, "user": _text(100), "password": _text(300)},
     "ha": {"enabled": _bool, "url": _url, "token": _text(1000), "gateway": _match(r"[a-z0-9_]{0,60}"),
            "aps": _list(_match(r"[a-z0-9_]{1,60}"), 20), "wifi": _list(_match(r"[a-z0-9_]{1,60}"), 20)},
-    "kuma": {"enabled": _bool, "url": _url, "key": _text(300)},
-    "proxmox": {"enabled": _bool, "url": _url, "token": _text(300)},
+    "kuma": {"enabled": _bool, "url": _url, "key": _text(300), "page": _page},
+    "proxmox": Map(_slug, {"enabled": _bool, "name": _text(60), "url": _url, "token": _text(300)}, 20,
+                   {"enabled": True, "name": "", "url": "", "token": "", "pin": ""}),
     "npm": {"enabled": _bool, "url": _url, "user": _text(100), "password": _text(300)},
+    "frp": {"enabled": _bool, "url": _url, "user": _text(100), "password": _text(300)}, "portainer": {"enabled": _bool, "url": _url, "key": _text(300)},
+    "outages": {"enabled": _bool, "apps": Map(_match(r"[a-z0-9_-]{1,40}"), {"show": _one("always", "never")}, 200),
+                "pages": Map(_slug, {"name": _text(60), "url": _url}, 20, {"name": "", "url": ""})},
     "monitors": Map(_slug, {"name": _text(60), "kind": _one("ping", "tcp", "http", "dns", "cert"), "target": _target, "port": _num(0, 65535),
                             "every": _num(20, 3600), "timeout": _num(1, 30), "retries": _num(0, 10), "on": _bool, "pause": _bool,
                             "dev": _text(60), "expect": _text(100)}, 100,
@@ -167,19 +186,22 @@ SCHEMA = {
     "refresh": {"ui": _num(1, 60), "unifi": _num(5, 300), "adguard": _num(2, 60), "isp": _num(1, 30)},
     "keep": {"hours": _num(1, 720), "mb": _num(50, 20480)},
     "wans": Map(_match(r"WAN[2-8]?"), {"name": _text(40), "iface": _match(r"[A-Za-z0-9_.-]{0,15}"), "down": _num(0, 100000), "up": _num(0, 100000)}),
-    "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "hidden": _bool, "lan": _bool, "type": _one("", *TYPES)}),
-    "alerts": {"rules": Map(_match(r"[a-z_]{2,20}"), RULE), "cooldown": _num(1, 1440), "sound": _bool,
+    "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "note": _note, "hidden": _bool, "quiet": _bool, "lan": _bool, "type": _one("", *TYPES)}),
+    "alerts": {"rules": Map(_match(r"[a-z_]{2,20}"), RULE), "cooldown": _num(1, 1440), "sound": _bool, "normal": _list(_ip, 200),
+               "wall": {"on": _bool, "min": _one("info", "warn", "bad"), "secs": _num(0, 3600)},
                "channels": {"ntfy": CHANNEL, "discord": CHANNEL, "webhook": CHANNEL}},
+    "plan": {"ranges": Map(_slug, {"name": _text(40), "from": _ip4, "to": _ip4, "types": _list(_one(*TYPES), len(TYPES))}, 60, {"name": "", "from": "", "to": "", "types": []}),
+             "ok": Map(_match(r"[0-9a-f:]{17}"), {"in": _match(r"-|[a-z0-9][a-z0-9-]{0,39}")})},
     "topo": {"nodes": Map(_node, {"name": _text(60), "icon": _one("", *TYPES), "group": _text(40), "parent": _match(r"[0-9A-Za-z:._-]{0,60}"), "port": _maybe(_num(0, 9999)),
                                   "hidden": _bool, "x": _maybe(_num(-50000, 50000)), "y": _maybe(_num(-50000, 50000)), "added": _one("", "sw", "ap", "dev")}),
              "links": Map(_slug, {"a": _node, "b": _node, "label": _text(60)}, 200)},
-    "switches": Map(_slug, {"enabled": _bool, "name": _text(60), "host": _host, "port": _num(1, 65535), "version": _one("2c", "3"), "community": _text(200),
+    "switches": Map(_slug, {"enabled": _bool, "name": _text(60), "host": _host, "port": _num(1, 65535), "version": _one("2c", "3", "web"), "community": _text(200),
                             "user": _text(100), "auth": _one("md5", "sha", "sha256", "sha512"), "password": _text(200)}, 50,
                     {"enabled": True, "name": "", "host": "", "port": 161, "version": "3", "community": "", "user": "", "auth": "sha", "password": ""}),
     "overview": _list(_panel, 40), "views": _list(_view, 50), "hosts": _list(_host, 20),
 }
-SECRETS = (("unifi", "key"), ("actions", "key"), ("actions", "code"), ("adguard", "password"), ("ha", "token"),
-           ("kuma", "key"), ("proxmox", "token"), ("npm", "password"),
+SECRETS = (("events", "key"), ("unifi", "key"), ("actions", "key"), ("actions", "code"), ("adguard", "password"), ("ha", "token"),
+           ("kuma", "key"), ("proxmox", "*", "token"), ("npm", "password"), ("frp", "password"), ("portainer", "key"),
            ("alerts", "channels", "ntfy", "url"), ("alerts", "channels", "discord", "url"), ("alerts", "channels", "webhook", "url"),
            ("switches", "*", "community"), ("switches", "*", "password"))
 
@@ -196,18 +218,21 @@ def check(name, b):
 
 
 DEFAULT = {
+    "events": {"key": ""},      # empreinte du jeton qui permet d'envoyer des événements
     "setup": False, "lang": "auto", "theme": "auto", "auth": {"mode": "open", "hash": ""},
-    "actions": {"enabled": False, "key": "", "code": ""},      # clé d'écriture à part ; empreinte du code
+    "actions": {"enabled": False, "key": "", "code": "", "retype": False},      # clé d'écriture à part ; empreinte du code ; code oublié : clé à ressaisir
     "packets": {"enabled": False},
-    "unifi": {"enabled": False, "url": "", "key": "", "site": "default", "pin": ""},
+    "unifi": {"enabled": False, "url": "", "key": "", "site": "default", "images": True, "pin": ""},
     "adguard": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""},
     "ha": {"enabled": False, "url": "", "token": "", "pin": "", "gateway": "", "aps": [], "wifi": []},
-    "kuma": {"enabled": False, "url": "", "key": "", "pin": ""},
-    "proxmox": {"enabled": False, "url": "", "token": "", "pin": ""},
-    "npm": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""}, "monitors": {},
+    "kuma": {"enabled": False, "url": "", "key": "", "page": "", "pin": ""},
+    "proxmox": {},
+    "npm": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""},
+    "frp": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""}, "portainer": {"enabled": False, "url": "", "key": "", "pin": ""}, "monitors": {},
+    "outages": {"enabled": False, "apps": {}, "pages": {}},
     "syslog": {"senders": []}, "refresh": {"ui": 1, "unifi": 10, "adguard": 3, "isp": 2}, "keep": {"hours": 24, "mb": 1024},
-    "wans": {}, "devices": {}, "topo": {"nodes": {}, "links": {}}, "switches": {}, "overview": [], "views": [], "hosts": [],
-    "alerts": {"rules": {}, "cooldown": 30, "sound": False,
+    "wans": {}, "devices": {}, "plan": {"ranges": {}, "ok": {}}, "topo": {"nodes": {}, "links": {}}, "switches": {}, "overview": [], "views": [], "hosts": [],
+    "alerts": {"rules": {}, "cooldown": 30, "sound": False, "normal": [], "wall": {"on": True, "min": "bad", "secs": 120},
                "channels": {c: {"on": False, "url": ""} for c in ("ntfy", "discord", "webhook")}},
 }
 
@@ -252,6 +277,14 @@ def _merge(cur, patch, schema, path=""):
             raise Bad("invalid", at) from None
 
 
+def _former(d):
+    """Réglages d'une version précédente : jusqu'à la 1.6, un seul serveur Proxmox."""
+    p = d.get("proxmox")
+    if isinstance(p, dict) and isinstance(p.get("url"), str):
+        d["proxmox"] = {"pve": {"enabled": bool(p.get("enabled")), "name": "", "url": p["url"], "token": p.get("token") or "", "pin": p.get("pin") or ""}} if p["url"] else {}
+    return d
+
+
 def _fill(base, data):
     for k, v in data.items():
         if isinstance(v, dict) and isinstance(base.get(k), dict):
@@ -266,7 +299,7 @@ class Config:
         self.path, self.lock, self.seq = path, threading.RLock(), 1
         try:
             with open(path, encoding="utf-8") as f:
-                self.d = _fill(self._closed(), json.load(f))
+                self.d = _fill(self._closed(), _former(json.load(f)))
         except FileNotFoundError:
             self.d = copy.deepcopy(DEFAULT)
         except (ValueError, TypeError, AttributeError):
@@ -293,13 +326,14 @@ class Config:
             for x in l:
                 x[last] = bool(x.get(last))
         d["auth"] = {"mode": d["auth"]["mode"]}
+        d["actions"].pop("retype")
         return d
 
     def _apply(self, patch, save=True):
         with self.lock:
             new = copy.deepcopy(self.d)
             _merge(new, patch, SCHEMA)
-            for src, field in (("unifi", "key"), ("adguard", "password"), ("ha", "token"), ("kuma", "key"), ("proxmox", "token"), ("npm", "password")):
+            for src, field in (("unifi", "key"), ("adguard", "password"), ("ha", "token"), ("kuma", "key"), ("npm", "password"), ("frp", "password"), ("portainer", "key")):
                 old = self.d[src]
                 if new[src]["url"] != old["url"]:
                     if old["url"] and old[field] and not (isinstance(patch[src].get(field), str) and patch[src][field]) and patch[src].get(field, "") is not None:
@@ -307,12 +341,27 @@ class Config:
                     new[src]["pin"] = ""
                     if src == "unifi" and old["url"] and not (isinstance((patch.get("actions") or {}).get("key"), str) and patch["actions"]["key"]):
                         new["actions"].update(key="", enabled=False)          # la clé d'écriture ne sert qu'à la passerelle pour laquelle elle a été saisie
+            typed = (patch.get("unifi") or {}).get("key")
+            if isinstance(typed, str) and typed:
+                new["actions"]["retype"] = False      # qui ressaisit la clé prouve qu'il la détient
+            for k, s in new["proxmox"].items():
+                old, typed = self.d["proxmox"].get(k) or {}, (patch.get("proxmox") or {}).get(k) or {}
+                if old and s["url"] != old["url"]:
+                    if old["url"] and old["token"] and s["token"] and not (isinstance(typed.get("token"), str) and typed["token"]):
+                        raise Bad("secret", f"proxmox.{k}.token")
+                    s["pin"] = ""
             for k, s in new["switches"].items():
                 old, typed = self.d["switches"].get(k) or {}, (patch.get("switches") or {}).get(k) or {}
                 if old and (s["host"], s["port"]) != (old["host"], old["port"]):
                     for field in ("community", "password"):
                         if old[field] and s[field] and not (isinstance(typed.get(field), str) and typed[field]):
                             raise Bad("secret", f"switches.{k}.{field}")
+                if old and s["version"] == "web" != old["version"] and old["password"] and s["password"] and not (isinstance(typed.get("password"), str) and typed["password"]):
+                    raise Bad("secret", f"switches.{k}.password")       # une page web le reçoit sans chiffrement : à redonner exprès
+            if "plan" in patch:
+                if wrong := fault(new["plan"]["ranges"]):
+                    raise Bad(wrong[0], f"plan.ranges.{wrong[1]}")
+                new["plan"]["ok"] = {m: o for m, o in new["plan"]["ok"].items() if o.get("in") == "-" or o.get("in") in new["plan"]["ranges"]}
             gone = {k for k, n in self.d["topo"]["nodes"].items() if n.get("added") and k not in new["topo"]["nodes"]}      # un équipement ajouté part avec ses liens
             new["topo"]["links"] = {k: l for k, l in new["topo"]["links"].items() if not {l["a"], l["b"]} & gone}
             self.d = new
@@ -334,8 +383,10 @@ class Config:
 
     def pin(self, src, value):
         with self.lock:
-            if self.d[src]["pin"] != value:
-                self.d[src]["pin"] = value
+            kind, _, k = src.partition(":")
+            c = self.d[kind].get(k) if k else self.d[kind]
+            if c and c["pin"] != value:
+                c["pin"] = value
                 self._save()
 
     def set_password(self, pw):
@@ -350,6 +401,18 @@ class Config:
             self.d["auth"], self.d["setup"] = {"mode": "open", "hash": ""}, True
             self._save()
 
+    def set_events(self, on):
+        """Nouveau jeton d'envoi, rendu une seule fois ; l'ancien cesse de fonctionner."""
+        tok = secrets.token_urlsafe(32) if on else ""
+        with self.lock:
+            self.d["events"]["key"] = hashlib.sha256(tok.encode()).hexdigest() if tok else ""
+            self._save()
+        return tok
+
+    def may_send(self, tok):
+        k = self.d["events"]["key"]
+        return bool(k) and hmac.compare_digest(hashlib.sha256(tok.encode("utf8", "replace")).hexdigest(), k)
+
     def set_code(self, code):
         """Code d'action : il ouvre les modifications de la passerelle, pas la lecture de la page."""
         if not isinstance(code, str) or not 6 <= len(code) <= 64:
@@ -359,8 +422,9 @@ class Config:
             self._save()
 
     def drop_actions(self):
+        """Sans cela, oublier le code suffirait pour en choisir un autre et écrire avec la clé de lecture enregistrée."""
         with self.lock:
-            self.d["actions"] = copy.deepcopy(DEFAULT["actions"])
+            self.d["actions"] = {**copy.deepcopy(DEFAULT["actions"]), "retype": True}
             self._save()
 
     def check(self, pw, where=("auth", "hash")):

@@ -19,7 +19,10 @@ export function usage(span) {
 }
 export const legend = () => h("div.legend", key(RX, L("Reçu", "Received")), key(TX, L("Envoyé", "Sent")));
 export const from = (t, span) => !t ? L("Les volumes se remplissent minute après minute dès que la passerelle UniFi répond.", "Volumes fill in minute by minute once the UniFi gateway answers.")
-  : now() - t < (span || 604800) * 1000 ? L(`Mesuré depuis le ${date(t)} : la période n'est pas encore complète.`, `Measured since ${date(t)}: the period is not complete yet.`) : "";
+  : now() - t < (span || 604800) * 1000 ? L(`Mesuré depuis le ${date(t)} : la période n'est pas encore complète.`, `Measured since ${date(t)}: the period is not complete yet.`) : L(`Depuis le ${date(now() - (span || 604800) * 1000)}.`, `Since ${date(now() - (span || 604800) * 1000)}.`);
+/** Début réel de ce qu'un classement montre. `k` : v volumes, a applications, y types, c pays, d destinations. */
+export const begun = (d, span, k) => k === "a" && (Array.isArray(d.traffic) ? d.traffic : d.traffic?.apps)?.length ? from(1, span)
+  : k === "v" ? from(d.since, span) : d.counted?.[k] ? from(d.counted[k], span) : L("Rien n'a encore été compté.", "Nothing counted yet.");
 export const curve = box => { const g = lines(box, 180); return { stop: g.stop, set: s => g.set([{ name: L("Reçu", "Received"), color: RX, points: s.points.map(p => [p[0], p[1]]), step: s.step, area: true }, { name: L("Envoyé", "Sent"), color: TX, points: s.points.map(p => [p[0], p[2]]), step: s.step, area: true, neg: true }], bytes, { label: L("Volumes reçus et envoyés", "Received and sent volumes") }) }; };
 
 /** Applications : volumes donnés par UniFi, sinon nombre de connexions et de requêtes reconnues par leur nom de domaine. */
@@ -35,6 +38,11 @@ export function apps(box, note, x, { limit = 12, go } = {}) {
   bars(box, x.apps?.slice(0, limit), { label: appName, icon: k => appIcon(k, true), onpick: go, empty: L("Aucune application reconnue sur cette période.", "No app recognised over this period.") });
 }
 export const talks = (box, rows, { limit = 13, go } = {}) => bars(box, rows?.slice(0, limit), { label: talkName, icon: talkIcon, onpick: go, empty: L("Aucune communication sur cette période.", "No traffic over this period.") });
+/** Destinations contactées : le nom de domaine quand il est connu, sinon l'adresse. */
+export const dests = (box, rows, { limit = 12, go } = {}) => {
+  const by = new Map(rows?.map(r => [r[0], r])), app = k => by.get(k)?.[4];
+  return bars(box, rows?.slice(0, limit), { icon: k => app(k) ? appIcon(app(k)) : h("span.kd.s-out", icon("globe")), sub: k => { const n = by.get(k)?.[3]; return n > 1 ? L(`· ${num(n)} appareils`, `· ${num(n)} devices`) : ""; }, onpick: go, out: true, empty: L("Aucune destination comptée sur cette période.", "No destination counted over this period.") });
+};
 export const countries = (box, rows, { limit = 12, go } = {}) => bars(box, rows?.slice(0, limit), {
   label: k => country(k.slice(1)), icon: k => { const s = k[0] === "i" ? "in" : "out"; return h("span.kd.s-" + s, { title: way(s) }, icon(s, way(s)), flag(k.slice(1), true)); }, title: k => way(k[0] === "i" ? "in" : "out"),
   onpick: go && (k => go(k.slice(1), k[0] === "i" ? "in" : "out")), empty: S.status?.geo ? L("Aucun pays sur cette période.", "No country over this period.") : L("Activez les pays dans Réglages, Pays des adresses.", "Turn on countries in Settings.") });
@@ -54,7 +62,7 @@ export function ranking(box, { limit = 25, open } = {}) {
   return { live, set(x) {
     d = x;
     const rows = d.devices.slice(0, limit), max = Math.max(1, ...rows.map(r => r.rx + r.tx)), all = d.total[0] + d.total[1] || 1;
-    if (!rows.length) { fill(ol); return text(more, from(d.since) || L("Aucun volume mesuré sur cette période.", "No volume measured over this period.")); }
+    if (!rows.length) { fill(ol); return text(more, d.since ? L("Aucun volume mesuré sur cette période.", "No volume measured over this period.") : from(0)); }
     const was = new Map([...ol.children].map(e => [e, e.offsetTop]));
     sync(ol, rows, r => r.id, r => {
       const e = h("li"), c = S.net?.clients.find(c => c.id === r.id);

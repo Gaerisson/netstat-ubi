@@ -14,7 +14,7 @@ export async function api(path, body) {
   const d = await r.json().catch(() => ({ error: "http:" + r.status }));
   if (!r.ok) {
     if (r.status === 401 && d.error === "login") dispatchEvent(new Event("login"));
-    throw Object.assign(new Error(d.error), { code: d.error, field: d.field });
+    throw Object.assign(new Error(d.error), { code: d.error, field: d.field, by: d.by });
   }
   return d;
 }
@@ -93,12 +93,17 @@ export function match(r, f) {
   if (f.s && (f.s === "fw" ? r.s === "dns" : r.s !== f.s)) return false;
   if (f.wan && wanOf(r) !== f.wan) return false;
   if (f.dev && r.src !== f.dev && r.dst !== f.dev) return false;
-  if (!f.hidden && (client(r.src)?.hidden || client(r.dst)?.hidden)) return false;
+  if (!f.hidden && [r.src, r.dst].some(ip => ip !== f.dev && (client(ip)?.hidden || client(ip)?.quiet))) return false;
   if (f.app && r.a !== f.app) return false;
   if (f.type && r.y !== f.type) return false;
   if (f.cc && String(r.cc || "").toUpperCase() !== String(f.cc).toUpperCase()) return false;
   if (f.pr && String(r.pr || "").toUpperCase() !== String(f.pr).toUpperCase()) return false;
   if (f.port && +r.p !== +f.port) return false;
+  if (f.risk && !String(f.risk).includes(r.x?.[0] || "-")) return false;
+  const has = (v, ...in_) => in_.some(x => String(x || "").toLowerCase().includes(String(v).trim().toLowerCase()));
+  if (f.src && !has(f.src, r.src, nameOf(r.src))) return false;
+  if (f.dst && !has(f.dst, r.dst, r.dom, nameOf(r.dst))) return false;
+  if (f.rule && !has(f.rule, r.rule)) return false;
   if (f.since && r.t < now() - f.since * 1000) return false;
   if (f.q) {
     const m = /^(?:pays|country):([a-z]{2})$/i.exec(f.q.trim());

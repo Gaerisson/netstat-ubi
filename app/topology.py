@@ -79,7 +79,7 @@ class Tree:
             p = u.get("mac") if u.get("mac") in self.n else self.gw if near(u.get("mac"), self.gw) else self.names.get(u.get("name") or None)
             if p and d["id"] not in self.above(p):
                 self.put(d["id"], p, u.get("port"), "unifi", True)
-            self.n[d["id"]]["link"] = {"speed": u.get("speed"), "wifi": u.get("type") == "wireless", "down": d.get("down"), "upl": d.get("upl")}
+            self.n[d["id"]]["link"] = {"speed": u.get("speed"), "wifi": u.get("type") == "wireless", "sig": u.get("signal"), "down": d.get("down"), "upl": d.get("upl")}
 
     def snmp(self, switches):
         self.all = {c["id"]: c for c in self.net.get("clients") or [] if c.get("id")}
@@ -112,7 +112,7 @@ class Tree:
                 continue
             p, port = (None, None) if off else self.attach(c)
             self.add(c["id"], "dev", c.get("name") or c.get("ip") or c["id"], p or self.root(), port, "unifi" if p else "none", bool(p), up=not off,
-                     link={"speed": c.get("link"), "wifi": c.get("wired") is False})
+                     link={"speed": c.get("link"), "wifi": c.get("wired") is False, "net": c.get("net") or "", "vlan": c.get("vlan"), "sig": c.get("sig")})
         if not self.gw:
             seen = [x for r in self.sw.values() for x in r.get("fdb") or {} if x not in self.n and not any(x == o.get("mac") for o in self.sw.values())]
             for x in list(dict.fromkeys(seen))[:FOREIGN]:

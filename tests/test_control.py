@@ -36,6 +36,49 @@ class Control(Web):
         self.assertIn("HttpOnly", c); self.assertIn("SameSite=Strict", c); self.assertIn("Max-Age=600", c)
         return c.split(";")[0]
 
+    def scan(self, **b):
+        self.app.scan.rate = 5000; self.seen = []; self.app.scan.probe = lambda ip: self.seen.append(ip)
+        r = self.js("POST", "/api/scan", b); end = time.time() + 5
+        while self.app.scan.on and time.time() < end: time.sleep(.01)
+        return r
+
+    def test_the_search_leaves_honeypots_alone(self):
+        self.gw.settings[1]["honeypot"][0]["ip_address"] = "192.168.9.3"
+        self.assertEqual(self.scan(net="192.168.9.0/29")[0], 200)
+        self.assertNotIn("192.168.9.3", self.seen); self.assertEqual(len(self.seen), 5)
+        d = self.js("GET", "/api/scan")[1]; self.assertEqual(d["skipped"], ["192.168.9.3"]); self.assertNotIn("ne-doit-jamais-sortir", str(d))
+
+    def test_an_unreadable_honeypot_list_asks_first(self):
+        self.gw.settings = []
+        self.assertEqual(self.scan(net="192.168.9.0/29"), (409, {"error": "honeypot"})); self.assertEqual(self.seen, [])
+        self.assertEqual(self.scan(net="192.168.9.0/29", force="oui")[0], 409)
+        self.assertEqual(self.scan(net="192.168.9.0/29", force=True)[0], 200); self.assertEqual(len(self.seen), 6)
+
+    def test_a_known_honeypot_stays_avoided_when_the_gateway_goes_silent(self):
+        self.gw.settings[1]["honeypot"][0]["ip_address"] = "192.168.9.3"; self.scan(net="192.168.9.0/29")
+        self.gw.settings = []; self.app.traps = (*self.app.traps[:1], -1e9, *self.app.traps[2:])
+        self.assertEqual(self.scan(net="192.168.9.0/29")[0], 409); self.scan(net="192.168.9.0/29", force=True)
+        self.assertNotIn("192.168.9.3", self.seen); self.assertEqual(len(self.seen), 5)
+
+    def test_a_monitor_test_never_touches_a_honeypot(self):
+        for t in ({"kind": "tcp", "target": "192.0.2.90", "port": 80}, {"kind": "http", "target": "http://192.0.2.90/"}):
+            self.assertEqual(self.js("POST", "/api/test", {"src": "monitor", **t})[1], {"ok": False, "error": "honeypot"})
+
+    def test_without_unifi_the_search_just_runs(self):
+        self.app.update({"unifi": {"enabled": False}}); self.assertEqual(self.scan(net="192.168.9.0/29")[0], 200); self.assertEqual(len(self.seen), 6)
+
+    def test_vpn_clients_are_listed_without_their_secrets(self):
+        self.assertEqual(self.js("GET", "/api/vpn"), (200, {"list": [], "on": {}, "error": ""}))
+        self.gw.rest["networkconf"].append({"_id": "v1", "name": "Tunnel", "purpose": "vpn-client", "x_wireguard_private_key": "ne-doit-jamais-sortir"})
+        s, d = self.js("GET", "/api/vpn"); self.assertEqual((s, d["list"]), (200, [{"id": "v1", "name": "Tunnel"}])); self.assertNotIn("ne-doit-jamais-sortir", str(d))
+        self.app.update({"unifi": {"enabled": False}})
+        s, d = self.js("GET", "/api/vpn"); self.assertEqual((s, d["list"], bool(d["error"])), (200, [], True))
+
+    def test_the_actions_follow_a_replaced_country_file(self):
+        class New:
+            def get(self, ip): return "ZZ"
+        self.app.geo = New(); self.assertEqual(self.app.actions.geo("203.0.113.1"), "ZZ")
+
     def plan(self, kind, args, **h): return self.js("POST", "/api/act/plan", {"kind": kind, "args": args}, **h)
 
     def test_reading_needs_no_code_and_leaks_nothing(self):
@@ -43,9 +86,20 @@ class Control(Web):
         self.assertEqual([n["name"] for n in d["dhcp"]["nets"]], ["Maison", "Objets"])
         self.assertEqual({r["mac"] for r in d["dhcp"]["nets"][0]["rows"]}, {A, B})
         self.assertEqual([(r["port"], r["to"]) for r in d["ports"]], [("443", "192.0.2.10")])
-        self.assertEqual(d["act"], {"enabled": True, "key": True, "code": True, "left": 0, "pending": 0})
+        self.assertEqual(d["act"], {"enabled": True, "key": True, "own": True, "rights": "yes", "code": True, "left": 0, "pending": 0})
         raw = json.dumps(d)
         for x in (KEY, CODE, "cle-de-lecture", "ne-doit-jamais-sortir"): self.assertNotIn(x, raw)
+
+    def test_the_address_plan_follows_a_saved_range_at_once(self):
+        row = lambda: next(r for r in self.js("GET", "/api/control")[1]["dhcp"]["nets"][0]["rows"] if r["mac"] == A)
+        self.assertIsNone(row()["plan"])
+        r = {"name": "Serveurs", "from": "192.0.2.50", "to": "192.0.2.50", "types": ["server"]}
+        self.assertEqual(self.js("POST", "/api/settings", {"plan": {"ranges": {"srv": r}}})[0], 200)
+        self.app.update({"devices": {A: {"type": "server"}}}); self.assertEqual((row()["plan"]["st"], row()["plan"]["in"]), ("ok", "srv"))
+        self.app.update({"devices": {A: {"type": "camera"}}}); self.assertEqual(row()["plan"]["st"], "ask")
+        self.app.update({"plan": {"ok": {A: {"in": "srv"}}}}); self.assertEqual((row()["plan"]["st"], row()["plan"]["hand"]), ("ok", True))
+        s, e = self.js("POST", "/api/settings", {"plan": {"ranges": {"two": r}}}); self.assertEqual((s, e["error"]), (400, "overlap"))
+        self.assertEqual(self.gw.writes, [])
 
     def test_everything_that_writes_asks_for_the_code(self):
         for p in ("plan", "do", "undo"):
@@ -105,7 +159,18 @@ class Control(Web):
 
     def test_forgetting_works_without_the_code(self):
         self.assertEqual(self.js("POST", "/api/act/forget", {})[0], 200)
-        self.assertEqual(self.js("GET", "/api/control")[1]["act"], {"enabled": False, "key": False, "code": False, "left": 0, "pending": 0})
+        self.assertEqual(self.js("GET", "/api/control")[1]["act"], {"enabled": False, "key": False, "own": False, "rights": "unknown", "code": False, "left": 0, "pending": 0})
+
+    def test_forgetting_the_code_is_not_a_way_around_it(self):
+        """Sans le code, on peut l'oublier, mais pas s'en choisir un autre pour écrire avec la clé déjà enregistrée."""
+        self.assertEqual(self.js("POST", "/api/act/forget", {})[0], 200)
+        r, _ = self.req("POST", "/api/act/code", {"code": "abcdef"}); ck = r.getheader("Set-Cookie").split(";")[0]
+        self.assertEqual(self.js("POST", "/api/settings", {"actions": {"enabled": True}}, Cookie=ck)[0], 200)
+        self.assertEqual(self.plan("block", {"mac": A}, Cookie=ck), (409, {"error": "off"}))
+        self.js("POST", "/api/settings", {"unifi": {"enabled": True}}, Cookie=ck); self.js("POST", "/api/settings", {"unifi": {"key": ""}}, Cookie=ck)
+        self.assertEqual(self.plan("block", {"mac": A}, Cookie=ck)[0], 409)
+        self.assertEqual(self.js("POST", "/api/settings", {"unifi": {"key": "cle-de-lecture"}}, Cookie=ck)[0], 200)
+        self.assertEqual(self.plan("block", {"mac": A}, Cookie=ck)[0], 200)
 
     def test_a_port_that_closes_by_itself(self):
         ck = self.cookie()
@@ -131,6 +196,29 @@ class Control(Web):
         s, d = self.js("GET", "/api/control"); self.assertEqual((s, d["dhcp"], d["ports"]), (200, None, None)); self.assertTrue(d["error"])
         s, d = self.plan("block", {"mac": A}, Cookie=ck); self.assertEqual((s, d["error"]), (502, "unreachable"), d)
 
+    def test_one_key_is_enough(self):
+        """La clé de lecture sert aussi à écrire ; une clé à part, si elle existe, passe avant."""
+        ck = self.cookie()
+        self.assertEqual(self.app._gate().client.headers["X-API-KEY"], KEY)
+        self.app.conf.update({"actions": {"key": None, "enabled": True}})
+        self.assertEqual(self.app._gate().client.headers["X-API-KEY"], "cle-de-lecture")
+        a = self.js("GET", "/api/control")[1]["act"]; self.assertEqual((a["key"], a["own"], a["enabled"]), (True, False, True))
+        self.assertEqual(self.plan("block", {"mac": A}, Cookie=ck)[0], 200)
+
+    def test_rights_of_the_key(self):
+        """« yes », « no » ou « unknown » : jamais deviné, jamais déduit d'une écriture d'essai."""
+        for row, want in (({"is_super": True}, "yes"), ({"role": "admin"}, "yes"), ({"role": "readonly"}, "no"), ({"role": "autre"}, "unknown"), ({"is_super": "oui"}, "unknown"), (None, "unknown")):
+            self.gw.me = row; self.app.tables = self.app.rights = None
+            self.assertEqual(self.js("GET", "/api/control")[1]["act"]["rights"], want, row)
+        self.assertEqual(self.gw.writes, [])
+
+    def test_a_promised_close_keeps_its_key(self):
+        ck = self.cookie(); self.app.conf.update({"actions": {"key": None, "enabled": True}})
+        a = {"name": "Essai", "proto": "tcp", "port": "8123", "to": "192.0.2.50", "to_port": "8123", "source": "198.51.100.7", "wan": "wan", "minutes": 5}
+        p = self.plan("port.open", a, Cookie=ck)[1]
+        self.assertEqual(self.js("POST", "/api/act/do", {"token": p["token"], "word": p.get("strong") or ""}, Cookie=ck)[1]["state"], "ok")
+        self.assertEqual(self.js("POST", "/api/settings", {"unifi": {"key": None}}, Cookie=ck), (409, {"error": "pending"}))
+
 
 class Off(Control):
     """Rien n'est réglé : tout se lit, rien ne s'écrit, et le premier code se choisit librement."""
@@ -139,13 +227,13 @@ class Off(Control):
 
     def test_first_code(self):
         d = self.js("GET", "/api/control")[1]
-        self.assertEqual(d["act"], {"enabled": False, "key": False, "code": False, "left": 0, "pending": 0}); self.assertEqual(len(d["ports"]), 1)
+        self.assertEqual(d["act"], {"enabled": False, "key": True, "own": False, "rights": "yes", "code": False, "left": 0, "pending": 0}); self.assertEqual(len(d["ports"]), 1)
         self.assertEqual(self.js("POST", "/api/settings", {"actions": {"enabled": True}}), (403, {"error": "locked"}))
         self.assertEqual(self.js("POST", "/api/act/code", {"code": "12"})[0], 400)
         r, _ = self.req("POST", "/api/act/code", {"code": CODE}); self.assertEqual(r.status, 200)
         ck = r.getheader("Set-Cookie").split(";")[0]             # le premier code déverrouille, pour poursuivre les réglages
         self.assertEqual(self.plan("block", {"mac": A}, Cookie=ck), (409, {"error": "off"}))
-        self.assertEqual(self.js("POST", "/api/settings", {"actions": {"key": KEY, "enabled": True}}, Cookie=ck)[0], 200)
+        self.assertEqual(self.js("POST", "/api/settings", {"actions": {"enabled": True}}, Cookie=ck)[0], 200)
         self.assertEqual(self.plan("block", {"mac": A}, Cookie=ck)[0], 200)
 
     def test_no_gateway(self):

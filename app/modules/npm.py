@@ -1,14 +1,34 @@
 """Nginx Proxy Manager et NPMplus : domaines publiés, destination, certificat. Seule la session est ouverte, rien n'est modifié."""
-import json, ssl, time
+import json, socket, ssl, time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
-from ..net import Client, HttpError, Motif
+from ..net import Client, HttpError, Motif, code
 from ..sources import Poller
 from .monitor import served
 
 COOKIE = "__Host-Http-token"            # NPMplus rend sa session dans ce cookie, NPM dans le corps de la réponse
 ZONE, QUARTER = 14 * 3600, 900         # un fuseau s'écarte d'UTC de quatorze heures au plus, par quarts d'heure
 AGAIN, CLOSED = 600, 3600              # nouvel essai : certificat non reconnu, port HTTPS injoignable
+
+MORE = {"redirects": "redirection-hosts", "streams": "streams", "dead": "dead-hosts", "lists": "access-lists", "certs": "certificates"}
+HERE = ("localhost", "127.0.0.1", "::1")
+
+
+def reach(host, port):
+    """Temps, en millisecondes, pour ouvrir le port du service ; rien ne lui est envoyé."""
+    t = time.monotonic()
+    socket.create_connection((host, port), 2).close()
+    return round((time.monotonic() - t) * 1000)
+
+
+def _names(v):
+    return [str(d)[:200] for d in v[:50]] if isinstance(v, list) else []
+
+
+def _state(h):
+    m = h.get("meta") if isinstance(h.get("meta"), dict) else {}
+    return {"id": h["id"], "domains": _names(h.get("domain_names")), "on": bool(h.get("enabled")), "ok": m.get("nginx_online"), "err": str(m.get("nginx_err") or "")[:200]}
 
 
 def _when(v):
@@ -22,11 +42,12 @@ def _when(v):
 class Npm(Poller):
     period = 60
 
-    def __init__(self, url, user, password, fetch=None, period=None, pin="", on_pin=None, port=443):
+    def __init__(self, url, user, password, fetch=None, period=None, pin="", on_pin=None, port=443, probe=reach):
         super().__init__(period)
         self.fetch = fetch or Client(url, {}, pin=pin, on_pin=on_pin)
         self.user, self.password, self.head, self.plus, self.net = user, password, None, False, None
         self.host, self.port, self.known, self.wait, self.closed = urlsplit(url).hostname, port, {}, {}, 0
+        self.probe = probe
 
     def _login(self):
         try:
@@ -86,10 +107,60 @@ class Npm(Poller):
             rows = self.fetch.send("GET", path, None, self.head)
         out = []
         for h in json.loads(rows):
-            m, c = h.get("meta") or {}, h.get("certificate") if h.get("certificate_id") else None
-            out.append({"id": h["id"], "domains": [str(d)[:200] for d in h.get("domain_names") or ()][:50], "scheme": h.get("forward_scheme", ""), "host": str(h.get("forward_host", ""))[:200],
-                        "port": h.get("forward_port"), "on": bool(h.get("enabled")), "ok": m.get("nginx_online"), "err": str(m.get("nginx_err") or "")[:200],
-                        "ssl": bool(h.get("ssl_forced")), "access": bool(h.get("access_list_id")),
+            c = h.get("certificate") if h.get("certificate_id") else None
+            out.append({**_state(h), "scheme": h.get("forward_scheme", ""), "host": str(h.get("forward_host", ""))[:200],
+                        "port": h.get("forward_port"), "ssl": bool(h.get("ssl_forced")), "access": bool(h.get("access_list_id")), "list": h.get("access_list_id"),
                         "cert": {"id": h["certificate_id"], "name": str(c.get("nice_name") or "")[:100], "by": str(c.get("provider") or "")[:40], "start": None, "end": _when(c.get("expires_on"))} if c else None})
         self._check(out)
-        self.net = {"plus": self.plus, "hosts": out}
+        more = self._more()
+        lists, certs = {x["id"]: x for x in more["lists"]}, {x["id"]: x for x in more["certs"]}
+        for h in out:                                              # le certificat servi a pu corriger la date annoncée
+            if h["cert"] and h["cert"]["id"] in certs:
+                certs[h["cert"]["id"]].update(start=h["cert"]["start"], end=h["cert"]["end"])
+        for h in out + more["redirects"] + more["streams"] + more["dead"]:
+            i = h["cert"]["id"] if isinstance(h.get("cert"), dict) else h.get("cert")
+            if i in certs:
+                certs[i]["used"] += 1
+            if not isinstance(h.get("cert"), dict):
+                h["cert"] = {k: certs[i][k] for k in ("id", "name", "by", "start", "end")} if i in certs else None
+        for h in out:
+            x = lists.get(h["list"])
+            h["list"] = x and x["name"]
+            if x:
+                x["hosts"] += h["domains"][:1]
+        self._reach(out + more["streams"])
+        self.net = {"plus": self.plus, "hosts": out, **more}
+
+    def _more(self):
+        """Le reste de ce que NPM publie. Un compte restreint n'en voit qu'une partie ; seuls les champs utiles sont gardés, jamais les identifiants."""
+        out, miss = {}, {}
+        make = {"redirects": lambda h: {**_state(h), "to": f"{h['forward_scheme']}://{h['forward_domain_name']}" if h.get("forward_scheme") in ("http", "https") else str(h["forward_domain_name"])[:200],
+                                        "code": h.get("forward_http_code"), "path": bool(h.get("preserve_path")), "ssl": bool(h.get("ssl_forced")), "cert": h.get("certificate_id")},
+                "streams": lambda h: {**_state(h), "port": h["incoming_port"], "host": str(h["forwarding_host"])[:200], "to": h["forwarding_port"], "tcp": bool(h.get("tcp_forwarding")), "udp": bool(h.get("udp_forwarding")), "cert": h.get("certificate_id")},
+                "dead": lambda h: {**_state(h), "cert": h.get("certificate_id")},
+                "lists": lambda h: {"id": h["id"], "name": str(h.get("name") or "")[:100], "any": bool(h.get("satisfy_any")), "auth": bool(h.get("pass_auth")), "hosts": []},
+                "certs": lambda h: {"id": h["id"], "name": str(h.get("nice_name") or "")[:100], "by": str(h.get("provider") or "")[:40], "domains": _names(h.get("domain_names")), "start": None, "end": _when(h.get("expires_on")), "used": 0}}
+        for k, path in MORE.items():
+            try:
+                out[k] = [make[k](h) for h in json.loads(self.fetch.send("GET", "/api/nginx/" + path, None, self.head))[:1000]]
+            except Exception as x:
+                out[k], miss[k] = [], code(x)
+        return {**out, "miss": miss}
+
+    def _reach(self, rows):
+        """Le service derrière chaque domaine répond-il ? Une machine « localhost » est celle de NPM."""
+        def ask(at):
+            try:
+                return True, self.probe(*at)
+            except (ConnectionError, TimeoutError):
+                return False, None
+            except Exception:                                       # nom propre à Docker, réseau hors de portée : on ne peut rien en dire
+                return None, None
+        for h in rows:
+            h["at"] = self.host if h["host"] in HERE else h["host"]
+            h["key"] = (h["at"], h.get("to") or h.get("port")) if h["on"] and h.get("tcp", True) else None
+        keys = list({h["key"] for h in rows if h["key"]})[:300]
+        with ThreadPoolExecutor(16) as pool:
+            got = dict(zip(keys, pool.map(ask, keys)))
+        for h in rows:
+            h["up"], h["ms"] = got.get(h.pop("key"), (None, None))

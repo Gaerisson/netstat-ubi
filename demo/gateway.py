@@ -3,6 +3,8 @@ import copy
 import itertools
 import json
 import threading
+import uuid
+from urllib.parse import parse_qs
 
 NETS = [{"_id": "n1", "name": "Maison", "purpose": "corporate", "ip_subnet": "192.0.2.1/25", "vlan_enabled": False, "dhcpd_enabled": True, "dhcpd_start": "192.0.2.10", "dhcpd_stop": "192.0.2.99",
          "dhcpd_leasetime": 86400},
@@ -17,6 +19,15 @@ class Gateway:
         self.lock, self.base, self.official = threading.RLock(), base, official
         self.ids = (f"{n:024x}" for n in itertools.count(0xa0))
         self.rest = {"user": [{"_id": next(self.ids), **u} for u in users], "portforward": [{"_id": next(self.ids), **r} for r in rules], "networkconf": copy.deepcopy(list(nets))}
+        self.me = {"name": "netstat", "is_super": False, "role": "admin"}       # compte de la clé ; None : la passerelle refuse de le dire
+        self.settings = [{"_id": next(self.ids), "key": "rsyslogd", "enabled": False, "this_controller": True, "ip": "", "port": 514, "debug": False,
+                          "contents": ["device", "client", "admin_activity"]},
+                         {"_id": next(self.ids), "key": "ips", "honeypot_enabled": True, "honeypot": [{"ip_address": "192.0.2.90", "network_id": "n1", "version": "v4"}]},
+                         {"_id": next(self.ids), "key": "mgmt", "x_ssh_password": "ne-doit-jamais-sortir"}]
+        # Pare-feu par zones, tel que l'API officielle le présente
+        self.zones = [{"id": "z-in", "name": "Internal", "networkIds": ["o1"]}, {"id": "z-out", "name": "External", "networkIds": []}, {"id": "z-iot", "name": "Objets", "networkIds": ["o2"]}]
+        self.apps = [{"id": 1, "name": "YouTube"}, {"id": 2, "name": "Net-flix"}]
+        self.policies, self.order, self.routes = [], {}, []             # order : (zone source, zone de destination) -> identifiants, dans l'ordre
         self.devices, self.blocked, self.writes, self.ignore = list(devices), set(), [], ()      # ignore : champs que cette passerelle oublie
 
     @staticmethod
@@ -32,13 +43,26 @@ class Gateway:
 
     def handle(self, method, path, body=None):
         body = json.loads(body) if isinstance(body, (bytes, str)) and body else body or {}
-        path = path.split("?")[0].removeprefix("/proxy/network")
+        path, _, query = path.partition("?")
+        path, query = path.removeprefix("/proxy/network"), {k: v[0] for k, v in parse_qs(query).items()}
         with self.lock:
             if method != "GET":
                 self.writes.append((method, path, body))
             if path.startswith("/integration/v1"):
-                return self.v1(method, path[15:].strip("/").split("/"), body) if self.official else (404, {})
+                return self.v1(method, path[15:].strip("/").split("/"), body, query) if self.official else (404, {})
+            if path.startswith("/v2/api/site/default/trafficroutes"):
+                return self.v2(method, path.split("/")[6:], body)
             p = path.strip("/").split("/")[3:]                  # /api/s/<site>/...
+            if p == ["self"]:
+                return self.ok([self.me]) if self.me else (403, {})
+            if p == ["get", "setting"]:
+                return self.ok(self.settings)
+            if p[:2] == ["rest", "setting"] and method == "PUT" and len(p) == 4:
+                row = next((r for r in self.settings if r["key"] == p[2] and r["_id"] == p[3]), None)
+                if not row:
+                    return self.no("api.err.IdInvalid")
+                row.update({k: v for k, v in body.items() if k not in self.ignore})
+                return self.ok([row])
             if p[0] == "rest" and p[1] in self.rest:
                 return self.table(method, p[1], p[2] if len(p) > 2 else "", body)
             if p == ["cmd", "stamgr"] and body.get("cmd") in ("block-sta", "unblock-sta"):
@@ -74,8 +98,53 @@ class Gateway:
         row.update(body)
         return self.ok([row])
 
-    def v1(self, method, p, body):
-        page = lambda l: (200, {"offset": 0, "limit": 25, "count": len(l), "totalCount": len(l), "data": l})
+    def v2(self, method, p, body):
+        if self.routes is None:
+            return 404, {}
+        if method == "GET":
+            return 200, copy.deepcopy(self.routes)
+        if method == "POST":
+            self.routes.append({**body, "_id": next(self.ids)})
+            return 200, self.routes[-1]
+        row = next((r for r in self.routes if p and r["_id"] == p[0]), None)
+        if not row or method != "PUT":
+            return 404, {}
+        row.update(body)
+        return 200, row
+
+    def firewall(self, method, p, body, query, page):
+        if p == ["zones"]:
+            return page(self.zones)
+        if p == ["policies", "ordering"]:
+            k = query.get("sourceFirewallZoneId"), query.get("destinationFirewallZoneId")
+            if method == "PUT" and "order" not in self.ignore:
+                self.order[k] = list(body["orderedFirewallPolicyIds"]["beforeSystemDefined"])
+            return 200, {"orderedFirewallPolicyIds": {"beforeSystemDefined": list(self.order.get(k, [])), "afterSystemDefined": []}}
+        if p == ["policies"] and method == "GET":
+            return page(copy.deepcopy(self.policies))
+        if p == ["policies"] and method == "POST":
+            row = {**{k: v for k, v in body.items() if k not in self.ignore}, "id": str(uuid.uuid4()), "index": 1, "metadata": {"origin": "USER_DEFINED"}}
+            self.policies.append(row)
+            self.order.setdefault((body["source"]["firewallZoneId"], body["destination"]["firewallZoneId"]), []).append(row["id"])
+            return 200, row
+        row = next((r for r in self.policies if p[0] == "policies" and len(p) == 2 and r["id"] == p[1]), None)
+        if not row:
+            return 404, {}
+        if method == "DELETE":
+            self.policies.remove(row)
+            for l in self.order.values():
+                l[:] = [i for i in l if i != row["id"]]
+        return 200, row
+
+    def v1(self, method, p, body, query):
+        n, size = int(query.get("offset", 0)), int(query.get("limit", 25))
+        page = lambda l: (200, {"offset": n, "limit": size, "count": len(l[n:n + size]), "totalCount": len(l), "data": l[n:n + size]})
+        if p[:3] == ["sites", "site-1", "firewall"]:
+            return self.firewall(method, p[3:], body, query, page)
+        if p == ["dpi", "applications"]:
+            return page(self.apps)
+        if p == ["sites", "site-1", "networks"]:
+            return page([{"id": "o" + r["_id"][1:], "name": r["name"], "vlanId": r.get("vlan", 1)} for r in self.rest["networkconf"] if r["purpose"] != "wan"])
         if p == ["sites"]:
             return page([{"id": "site-1", "internalReference": "default", "name": "Default"}])
         if p == ["sites", "site-1", "devices"]:

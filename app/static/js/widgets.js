@@ -4,13 +4,14 @@ import { h, icon, fill, sync, text } from "./dom.js";
 import { S, isp, nameOf, wanColor, client, api } from "./state.js";
 import { L, num, rate, bytes, date, ago, country, rule, port, hm, fault, way } from "./i18n.js";
 import { PANELS, seg } from "./panels.js";
-import { events, device } from "./table.js";
+import { events, ownCols, device } from "./table.js";
 import { roll, stream } from "./canvas.js";
 import { world } from "./world.js";
 import { tip, key } from "./charts.js";
 import { flag } from "./flags.js";
 import { appName } from "./marks.js";
 import * as U from "./usage.js";
+import { sortable } from "./sortable.js";
 
 const go = f => { location.hash = "#/live?" + new URLSearchParams(f); };
 const unifi = () => h("p.empty", L("Reliez votre passerelle UniFi pour voir ces mesures en direct.", "Connect your UniFi gateway to see these readings live."), " ", h("a", { href: "#/settings/unifi" }, L("Relier la passerelle", "Connect the gateway")));
@@ -76,7 +77,7 @@ const table = {
   make(el, f, o) {
     const own = Object.fromEntries(["s", "b", "q"].filter(k => o[k]).map(k => [k, o[k]])), box = h("div");
     const x = { ...f, ...own }; if (f?.q && own.q) x.q = own.q;
-    const t = events(box, { filter: () => x, limit: +(o.n || 60) });
+    const t = events(box, { filter: () => x, limit: +(o.n || 60), cols: S.cols || ownCols, menu: !document.body.classList.contains("kiosk") });
     fill(el, box); t.load();
     return { on: "rows", draw: t.draw };
   },
@@ -88,7 +89,7 @@ const worldWidget = {
   opts: () => [{ k: "top", name: L("Afficher le classement des pays", "Show the country ranking"), d: true, type: "check" }, { k: "bar", name: L("Afficher les filtres de la carte", "Show the map filters"), d: true, type: "check" }],
   make(el, f, o) {
     const box = h("div.world"), top = h("ol.wtop"), say = h("small.muted"), by = { s: "", dev: "", app: "" };
-    const pick = cc => go({ cc, ...Object.fromEntries(Object.entries(by).filter(e => e[1])) });
+    const pick = o.pick || (cc => go({ cc, ...Object.fromEntries(Object.entries(by).filter(e => e[1])) }));
     let seen = [], some = null, asked = 0, stopped = false;
     const all = () => some || S.panels?.world || [];
     // avec un appareil ou une application, les pays sont recomptés sur les mêmes 15 minutes
@@ -139,7 +140,7 @@ const inbound = {
   make(el, f, o) {
     const sum = h("div.sums"), body = h("tbody"), none = h("p.empty");
     const th = (c, t) => h("th." + c, { scope: "col" }, t);
-    const tw = h("div.tw", h("table.inb", h("thead", h("tr", th("c-v", L("Résultat", "Result")), th("c-src", L("Origine", "Origin")), th("c-svc", "Service"), th("c-dst", L("Vers", "To")), th("c-why", L("Règle", "Rule")), th("c-n", L("Tentatives", "Attempts")), th("c-t", L("Dernière", "Last")))), body));
+    let grid; const tw = h("div.tw", grid = sortable("inbound", h("table.inb", h("thead", h("tr", th("c-v", L("Résultat", "Result")), th("c-src", L("Origine", "Origin")), th("c-svc", "Service"), th("c-dst", L("Vers", "To")), th("c-why", L("Règle", "Rule")), th("c-n", L("Tentatives", "Attempts")), th("c-t", L("Dernière", "Last")))), body)));
     fill(el, sum, none, tw);
     const tile = (n, t, c) => h("div.sum" + (c || ""), h("b", num(n)), h("span", t));
     return { on: "slow", draw() {
@@ -157,7 +158,8 @@ const inbound = {
           h("td.c-svc", port(x.p, x.pr) || "–"), h("td.c-dst", client(x.dst) ? h("button.lk", { type: "button", onclick: () => device(x.dst) }, nameOf(x.dst) || x.dst) : nameOf(x.dst) || x.dst),
           h("td.c-why", rule(x.rule) || "–"), h("td.c-n", h("span.meter", e.g), e.n), e.t);
         return e;
-      }, (e, x) => { text(e.n, num(x.n)); e.g.style.width = Math.max(3, x.n / max * 100) + "%"; text(e.t, hm(x.t)); e.t.title = L("Première : ", "First: ") + date(x.t0) + L(", dernière : ", ", last: ") + date(x.t); });
+      }, (e, x) => { text(e.n, num(x.n)); e.n.parentElement.dataset.v = x.n; e.t.dataset.v = x.t; e.g.style.width = Math.max(3, x.n / max * 100) + "%"; text(e.t, hm(x.t)); e.t.title = L("Première : ", "First: ") + date(x.t0) + L(", dernière : ", ", last: ") + date(x.t); });
+      grid.resort();
     } };
   },
 };
@@ -261,33 +263,38 @@ const volume = {
 /* Blocs de consommation : ils partagent une même requête et se relisent toutes les 30 secondes. */
 const SPAN = [{ k: "s", name: () => L("Période", "Period"), d: "86400", pick: () => [["3600", "1 h"], ["86400", "24 h"], ["604800", L("7 jours", "7 days")]] }];
 const period = () => SPAN.map(o => ({ ...o, name: o.name(), pick: o.pick() }));
-const used = (build, live) => (el, f, o = {}) => {
-  const span = +(o.s || 86400), b = build(el, f, span); let dead = false;
-  const load = async () => { try { const d = await U.usage(span); if (!dead) b.set(d); } catch (e) { if (!dead) { console.error(e); b.fail?.(); } } };
+/** `S.span` : période commune choisie en tête de la vue d'ensemble ; elle passe avant celle du bloc. */
+const used = (build, k, live) => (el, f, o = {}) => {
+  const span = S.span || +(o.s || 86400), b = build(el, f, span), since = h("p.hint"); let dead = false; el.append(since);
+  const load = async () => { try { const d = await U.usage(span); if (!dead) { b.set(d); text(since, U.begun(d, span, k)); } } catch (e) { if (!dead) { console.error(e); text(since, L("Mesures indisponibles pour l'instant. Nouvel essai dans 30 secondes.", "Readings unavailable right now. Trying again in 30 seconds.")); } } };
   load(); const t = setInterval(load, 30e3);
   return { on: live ? "net" : "", draw() { b.live?.(); }, stop() { dead = true; clearInterval(t); } };
 };
 const top = {
   name: () => L("Gros consommateurs", "Top devices"), about: () => L("Volumes reçus et envoyés par appareil", "Data received and sent by device"), icon: "usage", w: 6, h: 9, opts: period,
-  make: used(el => { const box = h("div"); fill(el, U.legend(), box); return U.ranking(box, { limit: 12, open: device }); }, true),
+  make: used(el => { const box = h("div"); fill(el, U.legend(), box); return U.ranking(box, { limit: 12, open: device }); }, "v", true),
 };
 const appsWidget = {
   name: () => L("Applications", "Apps"), about: () => L("Les services les plus utilisés", "The most used services"), icon: "apps", w: 4, h: 7, opts: period,
-  make: used((el, f, span) => { const box = h("div"), note = h("p.hint"); fill(el, box, note); return { set: d => U.apps(box, note, d, { limit: 10, go: app => go({ app, since: span }) }) }; }),
+  make: used((el, f, span) => { const box = h("div"), note = h("p.hint"); fill(el, box, note); return { set: d => U.apps(box, note, d, { limit: 10, go: app => go({ app, since: span }) }) }; }, "a"),
 };
 const talksWidget = {
   name: () => L("Types de communication", "Kinds of traffic"), about: () => L("Web, visio, jeu, courrier, objets connectés", "Web, calls, games, mail, smart home"), icon: "filter", w: 4, h: 7, opts: period,
-  make: used((el, f, span) => { const box = h("div"); fill(el, box); return { set: d => U.talks(box, d.types, { limit: 10, go: type => go({ type, since: span }) }) }; }),
+  make: used((el, f, span) => { const box = h("div"); fill(el, box); return { set: d => U.talks(box, d.types, { limit: 10, go: type => go({ type, since: span }) }) }; }, "y"),
 };
 const lands = {
   name: () => L("Pays, sortant et entrant", "Countries, out and in"), about: () => L("Où vont et d'où viennent les connexions", "Where connections go and come from"), icon: "world", w: 4, h: 7, opts: period,
-  make: used((el, f, span) => { const box = h("div"); fill(el, box); return { set: d => U.countries(box, d.countries, { limit: 10, go: (cc, s) => go({ cc, s, since: span }) }) }; }),
+  make: used((el, f, span) => { const box = h("div"); fill(el, box); return { set: d => U.countries(box, d.countries, { limit: 10, go: (cc, s) => go({ cc, s, since: span }) }) }; }, "c"),
+};
+const dests = {
+  name: () => L("Destinations", "Destinations"), about: () => L("Les sites et serveurs les plus contactés sur la période", "The most contacted sites and servers over the period"), icon: "out", w: 4, h: 7, opts: period,
+  make: used((el, f, span) => { const box = h("div"); fill(el, box); return { set: d => U.dests(box, d.dests, { limit: 10, go: dst => go({ dst, since: span }) }) }; }, "d"),
 };
 
-export const WIDGETS = { isp: ispWidget, kpi, table, world: worldWidget, inbound, aps, clients, volume, top, apps: appsWidget, talks: talksWidget, lands, ...PANELS };
+export const WIDGETS = { isp: ispWidget, kpi, table, world: worldWidget, inbound, aps, clients, volume, top, apps: appsWidget, talks: talksWidget, lands, dests, ...PANELS };
 /** Disposition de départ, celle que « Remettre d'origine » rétablit. */
 export const LAYOUT = [
   { id: "kpi", w: 12, h: 5 }, { id: "flow", w: 6, h: 9 }, { id: "isp", w: 6, h: 9 }, { id: "table", w: 12, h: 7 },
   { id: "top", w: 7, h: 9 }, { id: "apps", w: 5, h: 9 }, { id: "world", w: 7, h: 9 }, { id: "clients", w: 5, h: 9 }, { id: "inbound", w: 12, h: 7 }, { id: "pulse", w: 12, h: 4 },
-  { id: "aps", w: 7, h: 11 }, { id: "volume", w: 5, h: 6 }, { id: "alerts", w: 5, h: 5 }, { id: "dst", w: 3, h: 6 }, { id: "att", w: 3, h: 6 }, { id: "why", w: 3, h: 6 }, { id: "ads", w: 3, h: 6 },
+  { id: "aps", w: 7, h: 11 }, { id: "volume", w: 5, h: 6 }, { id: "alerts", w: 5, h: 5 }, { id: "dests", w: 3, h: 6 }, { id: "att", w: 3, h: 6 }, { id: "why", w: 3, h: 6 }, { id: "ads", w: 3, h: 6 },
 ];

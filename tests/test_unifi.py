@@ -24,6 +24,80 @@ def api(dev=(GW, AP, SW), sta=(WIFI, WIRED)):
     return fetch
 
 
+class Honeypots(unittest.TestCase):
+    def read(self, *rows):
+        seen = []
+        def fetch(path):
+            seen.append(path)
+            return {"meta": {"rc": "ok"}, "data": list(rows)}
+        return Unifi("https://x", "k", fetch=fetch).honeypots(), seen
+
+    def test_addresses(self):
+        l, seen = self.read({"key": "mgmt", "x_ssh_password": "secret"},
+                            {"key": "ips", "honeypot_enabled": True, "honeypot": [{"ip_address": "192.0.2.90"}, {"ip_address": "192.0.2.90"}, {"ip_address": "2001:db8::9"}]})
+        self.assertEqual((l, seen), (["192.0.2.90", "2001:db8::9"], ["/api/s/default/get/setting"]))
+
+    def test_none_when_off_or_empty(self):
+        self.assertEqual(self.read({"key": "ips", "honeypot_enabled": False, "honeypot": [{"ip_address": "192.0.2.90"}]})[0], [])
+        self.assertEqual(self.read({"key": "ips", "honeypot_enabled": True})[0], [])
+
+    def test_an_unexpected_shape_is_never_read_as_none(self):
+        for rows in ((), ({"key": "ips"},), ({"key": "ips", "honeypot_enabled": True, "honeypot": [{"ip": "192.0.2.90"}]},), ({"key": "ips", "honeypot_enabled": True, "honeypot": "x"},)):
+            with self.assertRaises(ValueError, msg=str(rows)): self.read(*rows)
+
+
+class Everything(unittest.TestCase):
+    """Ce que la passerelle sait en plus : opérateur, stockage, noms et notes des appareils connus."""
+    def read(self, users=(), dev=None, sta=(WIFI, WIRED), fail=False):
+        base, self.asked = api(dev or (GW, AP, SW), sta), []
+        def fetch(path):
+            if path.endswith("rest/user"):
+                self.asked.append(path)
+                if fail: raise HttpError(403)
+                return {"meta": {"rc": "ok"}, "data": list(users)}
+            return base(path)
+        self.u = Unifi("https://x", "k", fetch=fetch); self.u.poll()
+        return self.u.net
+
+    def test_operator(self):
+        g = {**GW, "active_geo_info": {"WAN": {"isp_name": "Fibre Un", "isp_organization": "Fibre Un SA", "asn": 64500, "city": "Lyon", "country_name": "France", "country_code": "FR"}}}
+        a, b = self.read(dev=(g, AP, SW))["wans"]
+        self.assertEqual((a["asn"], a["org"], a["city"], a["country"]), (64500, "Fibre Un SA", "Lyon", "FR"))
+        self.assertEqual((b["asn"], b["org"], b["city"], b["country"]), (None, "", "", ""))
+
+    def test_gateway_details(self):
+        g = {**GW, "storage": [{"name": "Data", "mount_point": "/data", "size": 1000, "used": 250}, {"name": "?", "size": 0, "used": 0}, "x"],
+             "sys_stats": {"loadavg_1": "1.25", "loadavg_5": "0.5", "loadavg_15": "0.4", "mem_total": 4000, "mem_used": 1000}}
+        n = self.read(dev=(g, AP, SW))["gateway"]
+        self.assertEqual(n["disks"], [{"name": "Data", "size": 1000, "used": 250}])
+        self.assertEqual((n["load"], n["ram"]), ([1.25, .5, .4], 4000))
+        self.assertEqual(n["temps"], [{"name": "CPU", "v": 61.5}, {"name": "x", "v": 40.0}])
+        n = self.read()["gateway"]
+        self.assertEqual((n["disks"], n["load"], n["ram"]), ([], None, None))
+
+    def test_picture_number(self):
+        n = self.read(sta=({**WIFI, "dev_id": 12, "dev_id_override": 34}, {**WIRED, "dev_id": 12}, {**WIRED, "mac": "02:00:00:00:01:03", "dev_id": -1}))
+        self.assertEqual([c["dev"] for c in n["clients"]], [34, 12, None])
+
+    def test_names_and_notes_come_from_the_known_devices(self):
+        n = self.read([{"mac": WIRED["mac"].upper(), "name": "Stockage", "note": "Au grenier"}, {"mac": WIFI["mac"], "name": "Vieux nom", "note": "x" * 900}, {"name": "sans adresse"}])
+        a, b = n["clients"]
+        self.assertEqual((a["name"], b["name"], b["note"], len(a["note"])), ("Téléphone", "Stockage", "Au grenier", 500))
+        self.u.poll(); self.assertEqual(len(self.asked), 1)      # la table n'est pas relue à chaque relevé
+
+    def test_known_devices_are_optional(self):
+        n = self.read(fail=True); self.assertEqual([(c["name"], c["note"]) for c in n["clients"]], [("Téléphone", ""), ("nas", "")])
+        self.u.poll(); self.assertEqual(len(self.asked), 1)
+
+    def test_a_note_just_written_is_read_again(self):
+        self.read(); self.u.stale(); self.u.poll(); self.assertEqual(len(self.asked), 2)
+
+    def test_access_point_history(self):
+        self.read(); m = self.u.measures(); k = AP["mac"]
+        self.assertEqual({x: v for x, v in m.items() if x.startswith("ap")}, {f"apn:{k}": 3, f"apu:{k}:2.4": 30, f"api:{k}:2.4": 10, f"apr:{k}:2.4": 4.2})
+        self.assertNotIn(f"apn:{k}", (self.read(dev=(GW, {**AP, "state": 0}, SW)), self.u.measures())[1])
+
+
 class Shape(unittest.TestCase):
     def setUp(self):
         self.u = Unifi("https://x", "k", fetch=api()); self.u.poll(); self.n = self.u.net
@@ -50,6 +124,12 @@ class Shape(unittest.TestCase):
         self.assertEqual((a["name"], a["ip"], a["down"], a["upl"], a["band"], a["ap"], a["sig"]), ("Téléphone", "192.168.1.20", 2.0, .1, "5", "Salon", -55))
         self.assertEqual((b["name"], b["ip"], b["wired"], b["down"], b["sw"], b["port"], b["fixed"]), ("nas", "192.168.1.30", True, 8.0, "Switch", 1, True))
         self.assertEqual(self.n["vpn"], 2); self.assertEqual(self.n["wifi"], {"Maison": 1})
+
+    def test_client_vlan(self):
+        got = []
+        for v in ({"vlan": 20}, {}, {"vlan": 0}, {"vlan": "abc"}):
+            u = Unifi("https://x", "k", fetch=api(sta=[{**WIRED, **v}])); u.poll(); got.append(u.net["clients"][0]["vlan"])
+        self.assertEqual(got, [20, None, None, None])
 
     def test_access_point_details(self):
         ap = {**AP, "ip": "192.168.1.5", "satisfaction": 96, "guest-num_sta": 1, "rx_bytes": 7, "tx_bytes": 9, "rx_bytes-r": 125000, "tx_bytes-r": 250000,
@@ -154,6 +234,32 @@ class Http(unittest.TestCase):
         self.s.shutdown(); self.s.server_close(); self.c.close()
         try: self.c("/ok"); self.fail()
         except Exception as x: self.assertEqual(code(x), "unreachable")
+
+
+class Said(unittest.TestCase):
+    def test_reason_given_by_the_gateway(self):
+        from app.net import said
+        self.assertEqual([said(x) for x in (b'{"meta":{"rc":"error","msg":"api.err.NoPermission"}}', b'{"meta":{"msg":"secret 192.0.2.1"}}', b'{"meta":{"msg":5}}', b'[]', b'<html>', b'')],
+                         ["api.err.NoPermission", "", "", "", "", ""])
+
+    def test_refusals_reach_the_page_even_with_a_200_answer(self):
+        from app.gate import Gate
+        for status in (200, 400):
+            class H(BaseHTTPRequestHandler):
+                def log_message(self, *a): pass
+                def do_GET(self):
+                    b = b'{"meta":{"rc":"error","msg":"api.err.FixedIpAlreadyUsedByClient"},"data":[]}'
+                    self.send_response(status); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+            s = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=s.serve_forever, daemon=True).start()
+            c = Client(f"http://127.0.0.1:{s.server_port}", {})
+            try:
+                with self.subTest(status=status), self.assertRaises(HttpError) as x: c("/x") if status == 400 else self.gate(Gate, c).read("rest/user")
+                self.assertEqual(code(x.exception), "held")
+            finally: c.close(); s.shutdown(); s.server_close()
+
+    @staticmethod
+    def gate(Gate, c):
+        g = Gate.__new__(Gate); g.site = "default"; g._call = lambda m, p, b=None: c(p); return g
 
 
 if __name__ == "__main__": unittest.main()

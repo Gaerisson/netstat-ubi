@@ -1,9 +1,10 @@
 """Lecture directe de la passerelle UniFi (API locale, clé en lecture). Aucun appel ne modifie quoi que ce soit."""
-import time
+import ipaddress, time
 from urllib.parse import quote
 from .net import Client, HttpError
 
 RETRY = 3600    # une information facultative refusée n'est redemandée qu'une heure plus tard
+KNOWN = 600     # les noms et les notes des appareils connus sont relus toutes les dix minutes
 STILL = 10      # secondes sans changement des compteurs avant de conclure « aucun trafic »
 GATEWAYS = ("udm", "uxg", "ucg", "ugw", "usg")
 BANDS = {"ng": "2.4", "na": "5", "6e": "6", "ad": "60"}
@@ -54,10 +55,37 @@ class Unifi:
         # et une pour les gros tableaux facultatifs (noms des modèles, volumes par application)
         self.aside = fetch or Client(url.rstrip("/") + "/proxy/network", {"X-API-KEY": key, "Accept": "application/json"}, pin=pin)
         self.prints, self.prints_t, self.labels = None, -RETRY, {}
+        self.users, self.users_t = {}, -KNOWN
+
+    def stale(self):
+        """À appeler quand un nom ou une note vient d'être écrit : la table est relue au prochain relevé."""
+        self.users_t = -KNOWN
+
+    def people(self):
+        """Noms et notes posés dans UniFi. Le relevé des appareils connectés ne les donne pas toujours."""
+        if time.monotonic() - self.users_t < KNOWN:
+            return
+        self.users_t = time.monotonic()
+        try:
+            self.users = {_s(u.get("mac")).lower(): (_s(u.get("name")), _s(u.get("note"), 500)) for u in self.rest("user") if u.get("mac") and (u.get("name") or u.get("note"))}
+        except Exception:       # facultatif : le relevé continue sans
+            pass
+
+    def _more(self, c):
+        name, note = self.users.get(_s(c.get("mac")).lower(), ("", ""))
+        dev = whole(c.get("dev_id_override")) or whole(c.get("dev_id"))
+        return {"name": _s(c.get("name")) or name or _s(c.get("hostname")), "note": _s(c.get("note"), 500) or note, "dev": dev if dev and dev > 0 else None}
 
     def rest(self, what):
         """Table de configuration (réseaux, appareils connus, ouvertures), sur la liaison à part."""
         return self._get(what, self.aside, "rest")
+
+    def honeypots(self):
+        """Adresses pièges de la passerelle, à ne jamais solliciter. ValueError si la réponse n'est pas celle attendue."""
+        c = next((x for x in self._get("setting", self.aside, "get") if _d(x).get("key") == "ips"), None)       # le reste, dont des secrets, est oublié ici
+        if not c or not isinstance(c.get("honeypot_enabled"), bool) or not isinstance(c.get("honeypot") or [], list):
+            raise ValueError("honeypot")
+        return list(dict.fromkeys(str(ipaddress.ip_address(_d(x).get("ip_address"))) for x in c.get("honeypot") or [])) if c["honeypot_enabled"] else []
 
     def _get(self, what, fetch=None, kind="stat"):
         r = (fetch or self.fetch)(f"/api/s/{self.site}/{kind}/{what}")
@@ -75,7 +103,8 @@ class Unifi:
         aps = [self._ap(d) for d in devs if d.get("type") == "uap"]
         names = {d.get("mac"): _s(d.get("name") or d.get("model")) for d in devs}
         wifi = {}
-        clients = [{**self._client(c, names), **self._print(c)} for c in stas if c.get("mac")]
+        self.people()
+        clients = [{**self._client(c, names), **self._print(c), **self._more(c)} for c in stas if c.get("mac")]
         for c in clients:
             if c["ssid"]:
                 wifi[c["ssid"]] = wifi.get(c["ssid"], 0) + 1
@@ -169,9 +198,14 @@ class Unifi:
     def _gateway(self, d):
         if not d:
             return {}
-        t = _l(d.get("temperatures"))
+        l = t = _l(d.get("temperatures"))
         t = [x for x in (num(x.get("value")) for x in ([x for x in t if x.get("type") == "cpu"] or t)) if x is not None]
-        return {**self._base(d), "ports": self._ports(d), "temp": max(t, default=None)}
+        sy = _d(d.get("sys_stats"))
+        load = [num(sy.get(f"loadavg_{i}"), 2) for i in (1, 5, 15)]
+        return {**self._base(d), "ports": self._ports(d), "temp": max(t, default=None),
+                "temps": [{"name": _s(x.get("name"), 30), "v": num(x.get("value"))} for x in l[:8] if num(x.get("value")) is not None],
+                "disks": [{"name": _s(x.get("name") or x.get("mount_point"), 30), "size": whole(x["size"]), "used": whole(x.get("used")) or 0} for x in _l(d.get("storage"))[:8] if whole(x.get("size"))],
+                "load": load if None not in load else None, "ram": whole(sy.get("mem_total"))}
 
     def _wans(self, d):
         out, geo, stats, test = [], _d(d.get("active_geo_info")), _d(d.get("uptime_stats")), _d(d.get("speedtest-status"))
@@ -180,12 +214,13 @@ class Unifi:
             if not isinstance(w, dict):
                 continue
             wid = "WAN" if i == 1 else f"WAN{i}"
-            up, st = bool(w.get("up")), _d(stats.get(wid))
+            up, st, at = bool(w.get("up")), _d(stats.get(wid)), _d(geo.get(wid))
             if up:
                 self.seen.add(wid)
             ifaces = list(dict.fromkeys(_s(w.get(k), 15) for k in ("ifname", "uplink_ifname", "name") if w.get(k)))
             lat = num(w.get("latency")) or num(st.get("latency_average"))
-            out.append({"id": wid, "isp": _s(_d(geo.get(wid)).get("isp_name")), "ifaces": ifaces, "up": up, "active": bool(w.get("is_uplink")),
+            out.append({"id": wid, "isp": _s(at.get("isp_name") or at.get("isp_organization")), "org": _s(at.get("isp_organization")), "asn": whole(at.get("asn")) or None,
+                        "city": _s(at.get("city"), 40), "country": _s(at.get("country_code") or at.get("country_name"), 40), "ifaces": ifaces, "up": up, "active": bool(w.get("is_uplink")),
                         "ever": wid in self.seen, "ip": _s(w.get("ip"), 45), "speed": whole(w.get("speed")), "media": _s(w.get("media"), 20),
                         "down": mbit(w.get("rx_bytes-r")) if up else None, "upl": mbit(w.get("tx_bytes-r")) if up else None, "lat": lat if up else None,
                         "avail": num(w.get("availability") or st.get("availability"), 2), "rx": whole(w.get("rx_bytes")), "tx": whole(w.get("tx_bytes")),
@@ -233,7 +268,7 @@ class Unifi:
         g = lambda k: c.get(pre + k, c.get(k))
         return {"id": _s(c.get("mac")), "ip": _s(c.get("ip") or c.get("last_ip") or c.get("fixed_ip"), 45), "name": _s(c.get("name") or c.get("hostname")), "host": _s(c.get("hostname")), "os": _s(c.get("os_name")) if isinstance(c.get("os_name"), str) else "",
                 "first": whole(c.get("first_seen")), "seen": whole(c.get("last_seen")), "oui": _s(c.get("oui"), 40),
-                "wired": wired, "guest": bool(c.get("is_guest")), "net": _s(c.get("network"), 40), "ssid": "" if wired else _s(c.get("essid"), 40),
+                "wired": wired, "guest": bool(c.get("is_guest")), "net": _s(c.get("network"), 40), "vlan": whole(c.get("vlan")) or None, "ssid": "" if wired else _s(c.get("essid"), 40),
                 "ap": "" if wired else names.get(c.get("ap_mac"), ""), "ch": whole(c.get("channel")), "band": "" if wired else BANDS.get(c.get("radio"), ""),
                 "sig": None if wired else whole(c.get("signal")), "sat": score(c.get("satisfaction")), "uptime": whole(c.get("uptime")),
                 "link": whole((num(c.get("tx_rate")) or 0) / 1000) or whole(c.get("wired_rate_mbps")), "retry": num(c.get("wifi_tx_retries_percentage")),
@@ -255,4 +290,9 @@ def measures(n):
     m = {"cpu": g.get("cpu"), "mem": g.get("mem"), "temp": g.get("temp"), "clients": len(n["clients"]) or None}
     for w in n["wans"]:
         m.update({f"down:{w['id']}": w["down"], f"up:{w['id']}": w["upl"], f"lat:{w['id']}": w["lat"]})
+    for a in n["aps"]:
+        if a["up"]:
+            m["apn:" + a["id"]] = a["n"]
+            for r in a["radios"]:
+                m.update({f"{k}:{a['id']}:{r['band']}": r[f] for k, f in (("apu", "util"), ("api", "interf"), ("apr", "retry"))})
     return {k: v for k, v in m.items() if v is not None}

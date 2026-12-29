@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from app.net import Client, HttpError, code
 from app.modules.kuma import Kuma, metrics
 from app.modules.npm import Npm
+from app.modules.outages import Outages, PAGES, summary
 from app.modules.proxmox import Proxmox
 
 METRICS = '''# HELP monitor_status Monitor Status (1 = UP, 0= DOWN, 2= PENDING, 3= MAINTENANCE)
@@ -100,6 +101,65 @@ class TestKuma(Base):
         k.poll()
         self.assertEqual(k.net["monitors"], [])
 
+    PAGE = {"config": {"slug": "maison", "title": "État de la maison", "description": "x"}, "incident": {"title": "Travaux", "content": "Coupure prévue", "style": "warning"},
+            "publicGroupList": [{"id": 7, "name": "Sites", "weight": 1, "monitorList": [{"id": 1, "name": "Site public", "sendUrl": 0, "type": "http"}, {"id": 5, "name": "Neuf", "type": "ping"}]},
+                                {"id": 8, "name": "Vide", "weight": 2, "monitorList": []}], "maintenanceList": []}
+    BEATS = {"heartbeatList": {"1": [{"status": 0, "time": "2026-12-28 10:00:00.123", "msg": "", "ping": None}, {"status": 1, "time": "2026-12-28 10:01:00", "msg": "", "ping": 41.6}], "5": []},
+             "uptimeList": {"1_24": 0.9912}}
+
+    def status(self, seen=None, page=None, beats=None, key="uk1_abc", slug="maison"):
+        def f(m, p, h, b):
+            if seen is not None:
+                seen.append((p, h.get("Authorization")))
+            if p == "/metrics":
+                return 200, METRICS, []
+            return (page or (200, self.PAGE, [])) if p == "/api/status-page/maison" else beats or (200, self.BEATS, [])
+        return self.close(Kuma(self.web(f), key, page=slug))
+
+    def test_the_status_page_gives_the_groups_the_bars_and_the_uptime(self):
+        seen = []
+        k = self.status(seen)
+        k.poll()
+        p = k.net["page"]
+        self.assertEqual((p["title"], p["slug"], p["error"], [g["name"] for g in p["groups"]]), ("État de la maison", "maison", None, ["Sites", "Vide"]))
+        a, b = p["groups"][0]["monitors"]
+        self.assertEqual((a["id"], a["state"], a["ms"], a["up24"]), ("1", "up", 42, 99.12))
+        self.assertEqual(a["beats"], [[0, None, 1798452000], [1, 42, 1798452060]])
+        self.assertEqual((b["state"], b["ms"], b["up24"], b["beats"]), ("wait", None, None, []))
+        self.assertEqual(p["incidents"], [{"title": "Travaux", "text": "Coupure prévue", "tone": "warning"}])
+        k.poll()
+        self.assertEqual(len([x for x in seen if "status-page" in x[0]]), 2, "Uptime Kuma garde ces réponses une minute : inutile de redemander avant")
+
+    def test_a_missing_status_page_keeps_the_key_states(self):
+        k = self.status(page=(404, {"msg": "Not Found"}, []))
+        k.poll()
+        self.assertEqual((len(k.net["monitors"]), k.net["page"]["error"], k.net["page"]["groups"]), (3, "nopage", []))
+
+    def test_the_status_page_works_without_a_key(self):
+        seen = []
+        k = self.status(seen, key="")
+        k.poll()
+        self.assertNotIn("/metrics", [x[0] for x in seen])
+        self.assertEqual([(m["name"], m["state"]) for m in k.net["monitors"]], [("Site public", "up"), ("Neuf", "wait")])
+        self.assertEqual({x[1] for x in seen}, {None})
+        with self.assertRaises(Exception) as x:
+            self.status(key="", page=(404, {}, [])).poll()
+        self.assertEqual(code(x.exception), "nopage")
+
+    def test_an_unexpected_status_page_is_told_apart(self):
+        for bad in ([], {"config": []}, {"publicGroupList": 3}, "<html>"):
+            k = self.status(page=(200, bad, []))
+            k.poll()
+            self.assertEqual(k.net["page"]["error"], "parse", bad)
+        k = self.status(beats=(200, {"heartbeatList": {"1": [3, {"status": "x"}, {"status": 1, "time": "hier"}]}, "uptimeList": []}, []))
+        k.poll()
+        self.assertEqual(k.net["page"]["groups"][0]["monitors"][0]["beats"], [])
+
+    def test_no_page_asked_no_page_shown(self):
+        k = self.status(slug="")
+        k.poll()
+        self.assertNotIn("page", k.net)
+
 
 RES = [
     {"type": "node", "id": "node/pve", "node": "pve", "status": "online", "cpu": .12, "maxcpu": 8, "mem": 4, "maxmem": 16, "disk": 1, "maxdisk": 10, "uptime": 99},
@@ -168,8 +228,82 @@ HOSTS = [{"id": 1, "domain_names": ["site.example"], "forward_scheme": "http", "
           "meta": {"nginx_online": False, "nginx_err": "host not found"}, "certificate": None}]
 
 
+class TestOutages(unittest.TestCase):
+    """Pages d'état publiques : réponses recopiées de leur format, pannes inventées."""
+    INC = {"name": "Messages lents", "impact": "major", "status": "monitoring", "created_at": "2026-12-29T08:05:00.000Z", "started_at": "2026-12-29T08:00:00Z", "shortlink": "https://stspg.io/x"}
+
+    @staticmethod
+    def page(level="none", inc=(), comp=(), maint=()):
+        return {"page": {"name": "x"}, "status": {"indicator": level, "description": "Texte"}, "components": list(comp), "incidents": list(inc), "scheduled_maintenances": list(maint)}
+
+    def make(self, answers, seen=("discord", "github"), apps=None, pages=None):
+        self.asked = []
+        def fetch(url):
+            self.asked.append(url)
+            r = answers.get(url.split("//")[1], self.page())
+            if isinstance(r, Exception):
+                raise r
+            return r
+        return Outages(apps or {}, pages or {}, lambda: {k: n + 1 for n, k in enumerate(seen)}, fetch=fetch)
+
+    def rows(self, o):
+        o.poll()
+        return {r["id"]: r for r in o.net["rows"]}
+
+    def test_a_summary_gives_level_incidents_and_affected_parts(self):
+        comp = [{"name": "API", "status": "operational"}, {"name": "Voix", "status": "partial_outage"}, {"name": "Tout", "status": "major_outage", "group": True}]
+        r = summary(self.page("major", [self.INC], comp))
+        self.assertEqual((r["state"], r["level"], r["text"], r["parts"]), ("major", 2, "Texte", ["Voix"]))
+        self.assertEqual(r["incidents"], [{"name": "Messages lents", "since": 1798531200000, "link": "https://stspg.io/x", "impact": "major"}])
+
+    def test_a_dangerous_link_is_dropped(self):
+        self.assertEqual(summary(self.page("minor", [{**self.INC, "shortlink": "javascript:alert(1)"}]))["incidents"][0]["link"], "")
+
+    def test_ongoing_maintenance_is_not_an_outage(self):
+        r = summary(self.page(maint=[{"name": "Travaux", "status": "in_progress"}, {"name": "Plus tard", "status": "scheduled"}]))
+        self.assertEqual((r["state"], r["level"], [i["name"] for i in r["incidents"]]), ("maintenance", 0, ["Travaux"]))
+
+    def test_another_format_is_an_error(self):
+        for x in ({}, [], {"status": "ok"}, {"status": {"indicator": "bizarre"}}):
+            with self.assertRaises(Exception):
+                summary(x)
+
+    def test_only_services_seen_on_the_network_are_asked(self):
+        r = self.rows(self.make({}, seen=("discord", "youtube")))
+        self.assertEqual(self.asked, ["https://" + PAGES["discord"]])
+        self.assertEqual((list(r), r["discord"]["name"], r["discord"]["devices"], r["discord"]["state"]), (["discord"], "Discord", 1, "ok"))
+
+    def test_choices_force_or_silence_a_service(self):
+        r = self.rows(self.make({}, apps={"github": {"show": "never"}, "zoom": {"show": "always"}}))
+        self.assertEqual((sorted(r), r["zoom"]["devices"]), (["discord", "zoom"], 0))
+
+    def test_a_page_of_ones_own_is_added(self):
+        r = self.rows(self.make({"etat.example": self.page("critical")}, seen=(), pages={"a": {"name": "Hébergeur", "url": "https://etat.example"}, "b": {"name": "Vide", "url": ""}}))
+        self.assertEqual((list(r), r["page:a"]["name"], r["page:a"]["level"]), (["page:a"], "Hébergeur", 3))
+
+    def test_one_page_down_keeps_its_last_state_and_spares_the_others(self):
+        a = {PAGES["discord"]: self.page("major")}
+        o = self.make(a); self.rows(o)
+        a[PAGES["discord"]] = OSError(); r = self.rows(o)
+        self.assertEqual((r["discord"]["state"], r["discord"]["err"], r["github"]["err"]), ("major", "unreachable", None))
+
+    def test_a_page_never_read_has_no_state(self):
+        r = self.rows(self.make({PAGES["discord"]: {}}))
+        self.assertEqual((r["discord"]["state"], r["discord"]["level"], r["discord"]["err"]), (None, 0, "parse"))
+
+    def test_every_page_down_is_a_source_failure(self):
+        o = self.make({PAGES["discord"]: OSError(), PAGES["github"]: OSError()})
+        with self.assertRaises(Exception) as x:
+            o.poll()
+        self.assertEqual(code(x.exception), "unreachable")
+        self.assertEqual(len(o.net["rows"]), 2)
+
+    def test_nothing_seen_asks_nothing(self):
+        self.assertEqual((self.rows(self.make({}, seen=())), self.asked), ({}, []))
+
+
 class TestNpm(Base):
-    def npm(self, login, ok=lambda h: h.get("Authorization") == "Bearer jeton", hosts=HOSTS, port=1):
+    def npm(self, login, ok=lambda h: h.get("Authorization") == "Bearer jeton", hosts=HOSTS, port=1, more=None, probe=None):
         self.logins = 0
 
         def f(m, p, h, b):
@@ -177,8 +311,49 @@ class TestNpm(Base):
                 self.logins += 1
                 self.sent = json.loads(b)
                 return login()
+            if ok(h) and p in (more or {}):
+                return (*more[p], []) if isinstance(more[p], tuple) else (200, more[p], [])
             return (200, hosts, []) if ok(h) and p == "/api/nginx/proxy-hosts?expand=certificate" else (401, {}, [])
-        return self.close(Npm(self.web(f), "lecture@site.example", "secret", port=port))
+        return self.close(Npm(self.web(f), "lecture@site.example", "secret", port=port, probe=probe or (lambda host, port: 3)))
+
+    MORE = {"/api/nginx/redirection-hosts": [{"id": 1, "domain_names": ["vieux.example"], "forward_http_code": 301, "forward_scheme": "https", "forward_domain_name": "site.example", "preserve_path": 1, "ssl_forced": 1, "enabled": 1, "certificate_id": 7, "meta": {"nginx_online": True}}],
+            "/api/nginx/streams": [{"id": 2, "incoming_port": 25565, "forwarding_host": "192.0.2.9", "forwarding_port": 25566, "tcp_forwarding": 1, "udp_forwarding": 0, "enabled": 1, "certificate_id": 0, "meta": {}}],
+            "/api/nginx/dead-hosts": [{"id": 3, "domain_names": ["rien.example"], "enabled": 0, "certificate_id": 0, "meta": {}}],
+            "/api/nginx/access-lists": [{"id": 4, "name": "Famille", "satisfy_any": 1, "pass_auth": 0, "items": [{"username": "alice", "password": "tres-secret"}], "clients": [{"address": "192.0.2.0/24"}]}],
+            "/api/nginx/certificates": [{"id": 7, "nice_name": "vieux.example", "provider": "letsencrypt", "domain_names": ["vieux.example"], "expires_on": "2030-01-01 02:04:05", "meta": {"dns_provider_credentials": "jeton-tres-secret"}}]}
+
+    def test_everything_npm_publishes_without_its_secrets(self):
+        n = self.npm(lambda: (200, {"token": "jeton"}, []), more=self.MORE, hosts=[{**HOSTS[0], "access_list_id": 4}])
+        n.poll()
+        r, s, d = n.net["redirects"][0], n.net["streams"][0], n.net["dead"][0]
+        self.assertEqual((r["domains"], r["to"], r["code"], r["path"], r["on"], r["ok"], r["cert"]["name"]), (["vieux.example"], "https://site.example", 301, True, True, True, "vieux.example"))
+        self.assertEqual((s["port"], s["host"], s["to"], s["tcp"], s["udp"], s["on"], s["cert"]), (25565, "192.0.2.9", 25566, True, False, True, None))
+        self.assertEqual((d["domains"], d["on"]), (["rien.example"], False))
+        self.assertEqual(n.net["lists"], [{"id": 4, "name": "Famille", "any": True, "auth": False, "hosts": ["site.example"]}])
+        self.assertEqual([(c["id"], c["name"], c["by"], c["domains"], c["used"]) for c in n.net["certs"]], [(7, "vieux.example", "letsencrypt", ["vieux.example"], 1)])
+        self.assertEqual((n.net["hosts"][0]["list"], n.net["miss"]), ("Famille", {}))
+        self.assertNotIn("secret", json.dumps(n.net)); self.assertNotIn("alice", json.dumps(n.net))
+
+    def test_a_restricted_account_still_shows_what_it_may_see(self):
+        n = self.npm(lambda: (200, {"token": "jeton"}, []), more={**self.MORE, "/api/nginx/streams": (403, {}), "/api/nginx/certificates": (200, {"pas": "une liste"})})
+        n.poll()
+        self.assertEqual((n.net["miss"], n.net["streams"], n.net["certs"], len(n.net["hosts"]), len(n.net["redirects"])), ({"streams": "auth", "certs": "parse"}, [], [], 2, 1))
+
+    def test_the_state_of_each_published_service(self):
+        seen = []
+        def probe(host, port):
+            seen.append((host, port))
+            if port == 25566:
+                raise ConnectionRefusedError()
+            if port == 81:
+                raise OSError(11001, "getaddrinfo failed")
+            return 4
+        one = lambda i, h, p, on=1: {**HOSTS[0], "id": i, "forward_host": h, "forward_port": p, "enabled": on}
+        n = self.npm(lambda: (200, {"token": "jeton"}, []), more=self.MORE, probe=probe, hosts=[one(1, "127.0.0.1", 8080), one(2, "localhost", 8080), one(3, "conteneur", 81), one(4, "192.0.2.8", 80, 0)])
+        n.poll()
+        self.assertEqual([(h["up"], h["ms"]) for h in n.net["hosts"]], [(True, 4), (True, 4), (None, None), (None, None)])
+        self.assertEqual((n.net["streams"][0]["up"], n.net["hosts"][0]["at"]), (False, n.host))
+        self.assertEqual(sorted(seen), sorted({(n.host, 8080), ("conteneur", 81), ("192.0.2.9", 25566)}))   # une seule fois par service, jamais ceux qui sont éteints
 
     def test_npm_with_a_token(self):
         n = self.npm(lambda: (200, {"token": "jeton", "expires": "2030-01-01T00:00:00Z"}, []))

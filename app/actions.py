@@ -13,7 +13,9 @@ import threading
 import time
 
 from .config import Tries
+from .gate import MAC, Gate, Refus, _ip, networks, ports  # Gate : repris par server.py
 from .net import HttpError, code as motif
+from .rules import Rules
 
 OPEN = 600        # durée d'ouverture après un code juste, en secondes
 
@@ -52,54 +54,7 @@ class Lock:
             self.open.pop(self._id(tok), None)
 
 
-class Refus(Exception):
-    """Action refusée : un motif connu de la page, et le champ en cause s'il y en a un."""
-    def __init__(self, motif, champ=""):
-        super().__init__(motif)
-        self.motif, self.champ = motif, champ
-
-
-class Gate:
-    """Lecture et écriture avec la clé d'écriture. Une réponse d'une forme inconnue arrête l'action."""
-    def __init__(self, client, site="default"):
-        self.client, self.site = client, site
-
-    def _call(self, method, path, body=None):
-        d = json.loads(self.client.send(method, path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"} if body is not None else None) or b"{}")
-        if not isinstance(d, dict):
-            raise Refus("unexpected")
-        return d
-
-    def _own(self, method, path, body=None):
-        d = self._call(method, f"/api/s/{self.site}/{path}", body)
-        if not isinstance(d.get("meta"), dict) or d["meta"].get("rc") != "ok" or not isinstance(d.get("data"), list) or not all(isinstance(x, dict) for x in d["data"]):
-            raise Refus("unexpected")
-        return d["data"]
-
-    def read(self, what):
-        return self._own("GET", what)
-
-    def write(self, method, path, body=None):
-        return self._own(method, path, body)
-
-    def cycle(self, mac, port):
-        """Coupe puis remet l'alimentation d'un port : API officielle, sinon commande interne."""
-        try:
-            pick = lambda path, ok: next((x["id"] for x in self._call("GET", "/integration/v1/" + path).get("data", []) if ok(x)), None)
-            site = pick("sites?limit=200", lambda x: x.get("internalReference") == self.site)
-            dev = site and pick(f"sites/{site}/devices?limit=200", lambda x: str(x.get("macAddress")).lower() == mac)
-        except HttpError as x:
-            if x.status != 404:
-                raise
-            dev = None
-        if dev:
-            self.client.send("POST", f"/integration/v1/sites/{site}/devices/{dev}/interfaces/ports/{port}/actions", b'{"action": "POWER_CYCLE"}', {"Content-Type": "application/json"})
-        else:
-            self.write("POST", "cmd/devmgr", {"cmd": "power-cycle", "mac": mac, "port_idx": port})
-
-
 ADMIN = {21, 22, 23, 135, 137, 138, 139, 161, 389, 445, 623, 1433, 2375, 2376, 3306, 3389, 5432, 5900, 5901, 5985, 5986, 6379, 6443, 8006, 8007, 8291, 8443, 9000, 9090, 9200, 9443, 10000, 11211, 27017}
-MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 WANS = ("wan", "wan2", "both")
 NEED = {"dst_port", "fwd", "fwd_port", "proto", "enabled"}      # sans ces champs, le format des règles n'est pas celui que l'on connaît
 SAME = ("pfwd_interface", "dst_port", "fwd", "fwd_port", "proto")
@@ -107,47 +62,8 @@ KEEP = 200        # entrées du journal
 FRESH = 120       # durée de vie d'un aperçu, en secondes
 
 
-def _ip(x):
-    try:
-        return ipaddress.IPv4Address(x)
-    except ValueError:
-        return None
-
-
-def _net(x):
-    try:
-        return ipaddress.IPv4Interface(x)
-    except ValueError:
-        return None
-
-
-def ports(s):
-    """« 80 », « 20-25 » ou « 80,443 » -> [(80, 80), …] ; None si ce n'est pas lisible."""
-    l = []
-    for p in str(s).split(","):
-        m = re.fullmatch(r"\s*(\d{1,5})\s*(?:[-:]\s*(\d{1,5})\s*)?", p)
-        if not m:
-            return None
-        a, b = int(m[1]), int(m[2] or m[1])
-        if not 0 < a <= b < 65536:
-            return None
-        l.append((a, b))
-    return l
-
-
 def _admin(s):
     return any(a <= p <= b for a, b in ports(s) or [(1, 65535)] for p in ADMIN)
-
-
-def networks(raw):
-    """Réseaux locaux. Seuls les champs utiles sont pris : ces fiches peuvent contenir des secrets."""
-    l = []
-    for n in raw:
-        i = _net(n.get("ip_subnet"))
-        if i and n.get("purpose") in ("corporate", "guest"):
-            l.append({"id": n.get("_id"), "name": n.get("name") or "", "net": i.network, "gw": i.ip, "vlan": n.get("vlan") if n.get("vlan_enabled") else None, "on": bool(n.get("dhcpd_enabled")),
-                      "start": _ip(n.get("dhcpd_start")), "stop": _ip(n.get("dhcpd_stop")), "lease": n.get("dhcpd_leasetime")})
-    return l
 
 
 def _fixed(u):
@@ -156,7 +72,7 @@ def _fixed(u):
 
 def dhcp_view(nets, users, stas, devices):
     """Baux, réservations, adresses libres et conflits, par réseau."""
-    seen, own = {}, {str(d.get("ip")) for d in devices}
+    seen, own = {}, {str(d.get("ip")): d.get("mac") for d in devices if d.get("mac")}
     for c in stas:
         if _ip(c.get("ip")):
             seen.setdefault(c["ip"], []).append(c["mac"])
@@ -171,17 +87,22 @@ def dhcp_view(nets, users, stas, devices):
         rows = [{"mac": m, "name": live.get(m, {}).get("name") or names.get(m) or live.get(m, {}).get("hostname") or "", "ip": live.get(m, {}).get("ip") or "", "fixed": fixed.get(m, ""), "online": m in live} for m in macs]
         a, b = n["start"], n["stop"]
         pool = a and b and a <= b and n["on"]
-        taken = set(seen) | set(fixed.values()) | own | {str(n["gw"])}
+        taken = set(seen) | set(fixed.values()) | set(own) | {str(n["gw"])}
         out.append({"id": n["id"], "name": n["name"], "subnet": str(n["net"]), "gw": str(n["gw"]), "vlan": n["vlan"], "on": n["on"], "start": str(a or ""), "stop": str(b or ""), "lease": n["lease"],
                     "size": int(b) - int(a) + 1 if pool else 0, "used": sum(a <= _ip(ip) <= b for ip in seen) if pool else 0, "fixed": sum(inside(ip) for ip in fixed.values()),
                     "left": int(b) - int(a) + 1 - sum(a <= _ip(ip) <= b for ip in taken if _ip(ip)) if pool else 0,
                     "free": list(itertools.islice((x for x in (str(ipaddress.IPv4Address(i)) for i in range(int(a), int(b) + 1)) if x not in taken), 12)) if pool else [],
                     "rows": sorted(rows, key=lambda r: int(_ip(r["ip"] or r["fixed"])))})
+    gws = {n["gw"] for n in out}
     for ip in {*seen, *fixed.values()}:
-        macs = sorted({*seen.get(ip, []), *(m for m, f in fixed.items() if f == ip)})
-        if len(macs) > 1:
-            clash.append({"ip": ip, "macs": macs, "why": "twice" if len(seen.get(ip, [])) > 1 else "reserved"})
-    return {"nets": out, "blocked": [{"mac": u["mac"], "name": names[u["mac"]]} for u in users if u.get("mac") and u.get("blocked")], "conflicts": sorted(clash, key=lambda c: int(_ip(c["ip"])))}
+        here, kept = seen.get(ip, []), [m for m, f in fixed.items() if f == ip]
+        gear = {own[ip]} if ip in own else set()
+        macs = sorted({*here, *kept} | gear)
+        if ip in gws and not gear and macs:
+            clash.append({"ip": ip, "macs": macs, "why": "gateway"})
+        elif len(macs) > 1:
+            clash.append({"ip": ip, "macs": macs, "why": "gear" if gear else "twice" if len(here) > 1 else "both" if len(kept) > 1 else "reserved"})
+    return {"nets": out, "taken": sorted(x for x in {*seen, *fixed.values(), *own} if _ip(x)), "blocked": [{"mac": u["mac"], "name": names[u["mac"]]} for u in users if u.get("mac") and u.get("blocked")], "conflicts": sorted(clash, key=lambda c: int(_ip(c["ip"])))}
 
 
 def _rule(r):
@@ -210,12 +131,28 @@ def ports_view(rules, inbound, expires):
     return out
 
 
-class Actions:
-    """`gate(force)` donne la passerelle (ou lève Refus), `vital()` les adresses à ne pas couper par mégarde."""
-    KINDS = {"dhcp.set": "_dhcp_set", "dhcp.free": "_dhcp_free", "name": "_name", "block": "_block", "unblock": "_block", "poe": "_poe", "port.open": "_open", "port.pause": "_switch", "port.resume": "_switch",
-             "port.close": "_close", "port.restore": "_restore"}
+EVENTS = ("firewall_default_policy", "security_detections", "triggers")      # ce que NetStat lit dans le journal : pare-feu et sécurité
 
-    def __init__(self, path, gate, vital=dict, clock=time.time, wait=1.):
+
+def syslog(rows):
+    """Réglage « journal vers un serveur » de la passerelle. `server` : adresse servie en ce moment, vide si rien ne part."""
+    r = next((x for x in rows if x.get("key") == "rsyslogd"), None)
+    if not r or not isinstance(r.get("_id"), str) or not isinstance(r.get("enabled"), bool) or not isinstance(r.get("ip", ""), str) or not isinstance(r.get("port", ""), (int, str)):
+        raise Refus("unexpected")
+    on = r["enabled"] and not r.get("this_controller") and r.get("ip")
+    l = r.get("contents")
+    return {"row": r, "server": f"{r['ip']}:{r.get('port') or 514}" if on else "", "events": l if isinstance(l, list) and all(isinstance(x, str) for x in l) else None}
+
+
+class Actions(Rules):
+    """`gate(force)` donne la passerelle (ou lève Refus), `vital()` les adresses à ne pas couper par mégarde."""
+    KINDS = {"dhcp.set": "_dhcp_set", "dhcp.free": "_dhcp_free", "name": "_name", "note": "_note", "block": "_block", "unblock": "_block", "poe": "_poe", "port.open": "_open", "port.pause": "_switch", "port.resume": "_switch",
+             "port.close": "_close", "port.restore": "_restore",
+             "syslog.set": "_syslog", "syslog.restore": "_unsyslog",
+             "rule.add": "_rule_add", "rule.close": "_rule_close", "rule.restore": "_rule_restore", "vpn": "_vpn"}
+
+    def __init__(self, path, gate, vital=dict, clock=time.time, wait=1., geo=None):
+        self.geo = geo or (lambda ip: "")
         self.path, self.gate, self.vital, self.clock, self.wait = path, gate, vital, clock, wait
         self.busy, self.m, self.plans, self.seq = threading.Lock(), threading.RLock(), {}, 0
         try:
@@ -259,7 +196,7 @@ class Actions:
     # aperçu, validation, annulation
 
     def plan(self, kind, args, who):
-        if not isinstance(kind, str) or kind not in self.KINDS or kind == "port.restore":
+        if not isinstance(kind, str) or kind not in self.KINDS or kind.endswith(".restore") or kind == "rule.close":       # ceux-là ne partent que d'une annulation
             raise Refus("kind")
         return self._plan(kind, args if isinstance(args, dict) else {}, who)
 
@@ -339,7 +276,7 @@ class Actions:
             if x:
                 if state == "ok":
                     x["id"] = row["_id"]
-                elif state == "failed" and why != "source-left":
+                elif state == "failed" and not why.endswith("-left"):
                     self.d["expires"].remove(x)
             if state == "ok" and q.get("ends"):
                 self.d["expires"] = [y for y in self.d["expires"] if y["id"] != q["ends"]]
@@ -349,6 +286,38 @@ class Actions:
                 e["undo"] = {"kind": k, "args": {**a, **({"id": row["_id"]} if a.get("id") == "" else {})}}
             self._save()
         return e
+
+    # journal de la passerelle
+
+    @staticmethod
+    def _logs(g, new, want):
+        """Réécrit la section entière, relue à l'instant : seuls les champs de `new` changent."""
+        full = {**want["row"], **new}
+        ok = lambda r: all(sorted(r.get(k) or []) == sorted(v) if isinstance(v, list) else r.get(k) == v for k, v in new.items())
+        return {"send": lambda: g.write("PUT", "rest/setting/rsyslogd/" + want["row"]["_id"], full), "check": lambda: next((r for r in g.read("get/setting") if r.get("key") == "rsyslogd" and ok(r)), None)}
+
+    def _syslog(self, g, a, who, kind):
+        ip, port = _ip(a.get("ip")) if isinstance(a.get("ip"), str) else None, a.get("port")
+        if not ip or not ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified:
+            raise Refus("ip", "ip")
+        if type(port) is not int or not 0 < port < 65536:
+            raise Refus("port", "port")
+        s, to = syslog(g.read("get/setting")), f"{ip}:{port}"
+        new = {"enabled": True, "ip": str(ip), "port": port, **({"this_controller": False} if "this_controller" in s["row"] else {}),
+               **({"contents": s["events"] + [x for x in EVENTS if x not in s["events"]]} if s["events"] is not None else {})}
+        if s["server"] == to and all(s["row"].get(k) == v for k, v in new.items()):
+            raise Refus("same")
+        other = s["server"] if s["server"] != to else ""
+        show = lambda server, l: {"server": server, **({"events": len(l)} if l is not None else {})}
+        return {"about": {"name": "", "ip": ""}, "before": show(s["server"], s["events"]), "after": show(to, new.get("contents")),
+                "warn": ([["syslog-other", other]] if other else []) + ([["syslog-events", ""]] if s["events"] is None else []), "strong": s["row"]["ip"] if other else "",
+                "undo": ("syslog.restore", {"raw": {k: s["row"].get(k) for k in new}}), **self._logs(g, new, s)}
+
+    def _unsyslog(self, g, a, who, kind):
+        s, raw = syslog(g.read("get/setting")), a["raw"]
+        old = syslog([{**s["row"], **raw}])
+        show = lambda x: {"server": x["server"], **({"events": len(x["events"])} if x["events"] is not None else {})}
+        return {"about": {"name": "", "ip": ""}, "before": show(s), "after": show(old), "warn": [["syslog-stop", ""]], **self._logs(g, raw, s)}
 
     # adresses et noms
 
@@ -384,10 +353,11 @@ class Actions:
         ip, old, sta = str(ip), _fixed(u or {}), next((c for c in stas if c.get("mac") == mac), None)
         if old == ip:
             raise Refus("same", "ip")
-        if any(_fixed(x) == ip and x.get("mac") != mac for x in users):
-            raise Refus("reserved", "ip")
-        if any(c.get("ip") == ip and c.get("mac") != mac for c in stas + g.read("stat/device")):
-            raise Refus("used", "ip")
+        named = lambda x: str(x.get("name") or x.get("hostname") or x.get("mac") or "")
+        for motif_, l in (("reserved", [x for x in users if _fixed(x) == ip]), ("used", [c for c in stas + g.read("stat/device") if c.get("ip") == ip])):
+            held = next((x for x in l if x.get("mac") != mac), None)
+            if held:
+                raise Refus(motif_, "ip", named(held))
         now, warn = _ip((sta or {}).get("ip")), []
         if now and now not in n["net"]:
             warn.append(["othernet", n["name"]])
@@ -416,6 +386,19 @@ class Actions:
         if any(d.get("mac") == mac for d in g.read("stat/device")):
             raise Refus("gateway")
         return {"about": self._about(mac, u, None), "before": {"name": old}, "after": {"name": new}, "undo": ("name", {"mac": mac, "name": old}), **self._put(g, mac, u, {"name": new}, lambda x: (x.get("name") or "") == new)}
+
+    def _note(self, g, a, who, kind):
+        mac, u = self._user(g, a)
+        new, old = a.get("note"), (u or {}).get("note") or ""
+        if not isinstance(new, str) or len(new.strip()) > 500 or any(ord(c) < 32 and c not in "\n\t" for c in new):
+            raise Refus("note", "note")
+        new = new.strip()
+        if new == old:
+            raise Refus("same", "note")
+        if any(d.get("mac") == mac for d in g.read("stat/device")):
+            raise Refus("gateway")
+        return {"about": self._about(mac, u, None), "before": {"note": old}, "after": {"note": new}, "undo": ("note", {"mac": mac, "note": old}),
+                **self._put(g, mac, u, {"note": new, "noted": bool(new)}, lambda x: (x.get("note") or "") == new)}
 
     def _block(self, g, a, who, kind):
         mac, u = self._user(g, a)
@@ -579,15 +562,18 @@ class Actions:
         with self.busy:
             for x in [e for e in list(self.d["expires"]) if e["at"] <= now and e["next"] <= now]:
                 try:
-                    g = self.gate(force=True)
-                    row = self._find(g, x["rule"], x["id"])
-                    if row and all(row.get(k) == x["rule"].get(k) for k in SAME):
-                        e = self._run(g, "port.close", {**self._close(g, {"id": row["_id"]}, "", ""), "undo": None, "bad": None}, "", True)
+                    g, q, kind = self.gate(force=True), None, "rule.close" if x["rule"].get("policy") else "port.close"
+                    if kind == "rule.close":
+                        q, done = self._rule_end(g, x)
+                    elif (row := self._find(g, x["rule"], x["id"])) and all(row.get(k) == x["rule"].get(k) for k in SAME):
+                        q = self._close(g, {"id": row["_id"]}, "", "")
+                    else:
+                        done = "changed" if row else "gone"
+                    if q:
+                        e = self._run(g, kind, {**q, "undo": None, "bad": None}, "", True)
                         if e["state"] != "ok":
                             raise Refus(e["why"] or e["state"])
                         done = None
-                    else:
-                        done = "changed" if row else "gone"
                 except Exception as err:
                     with self.m:
                         x["err"], x["next"] = motif(err), now + 60
@@ -597,6 +583,6 @@ class Actions:
                     self.d["expires"] = [y for y in self.d["expires"] if y is not x]
                     if done:
                         r = x["rule"]
-                        self.d["log"].append({"id": secrets.token_hex(8), "at": now, "kind": "port.close", "who": "", "about": {"name": r["name"], "port": r["dst_port"], "to": r["fwd"]}, "before": {}, "after": {},
+                        self.d["log"].append({"id": secrets.token_hex(8), "at": now, "kind": kind, "who": "", "about": r["about"] if kind == "rule.close" else {"name": r["name"], "port": r["dst_port"], "to": r["fwd"]}, "before": {}, "after": {},
                                               "state": "ok" if done == "gone" else "failed", "why": done, "auto": True, "undo": None})
                     self._save()

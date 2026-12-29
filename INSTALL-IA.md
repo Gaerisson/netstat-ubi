@@ -51,7 +51,7 @@ docker compose ps
 
 Contrôle : l'état est `healthy`, et `http://localhost:8095/healthz` répond avec le code 200. En cas d'échec : `docker compose logs --tail 50`.
 
-**Avec Portainer** : `compose.yml` construit l'image depuis les sources. Construisez-la d'abord sur la machine Docker (`docker build -t netstat-ubi:1.6.0 .`), puis créez une pile avec `compose.yml` sans la ligne `build: .` et avec `pull_policy: never`.
+**Avec Portainer** : `compose.yml` construit l'image depuis les sources. Construisez-la d'abord sur la machine Docker (`docker build -t netstat-ubi:1.17.0 .`), puis créez une pile avec `compose.yml` sans la ligne `build: .` et avec `pull_policy: never`.
 
 **Sans Docker** : Python 3.12 suffit. Indiquez un dossier de données durable, puis lancez `python -m app.server` avec la variable `DATA_DIR`. Le démarrage automatique reste à configurer selon le système.
 
@@ -62,7 +62,7 @@ Donnez-lui l'adresse `http://ADRESSE-DE-LA-MACHINE:8095` et faites-le **tout de 
 Il aura besoin :
 
 - de décider si la page reste libre sur son réseau (par défaut) ou demande un mot de passe d'au moins 10 caractères ;
-- de l'adresse de sa passerelle, par exemple `https://192.168.1.1` ;
+- de l'adresse de sa passerelle, par exemple `https://192.168.1.1` (l'assistant la cherche lui-même sur .1 et .254) ;
 - d'une clé créée dans UniFi Network, Integrations, Create New API Key. Elle n'est affichée qu'une fois et a les droits du compte qui la crée : conseillez un compte en lecture seule.
 
 Contrôle : l'utilisateur confirme que la page indique « UniFi est relié ».

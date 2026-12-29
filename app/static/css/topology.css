@@ -24,3 +24,7 @@
 @media (max-width: 1100px) { .tgrid { grid-template-columns: minmax(0, 1fr); } .topo { height: 62vh; min-height: 360px; } .tside { max-height: none; } }
 @media (prefers-reduced-motion: reduce) { .tk .fd, .tk .fu { stroke-dasharray: 5 23; } }
 .gives { list-style: none; padding: 0; margin: .4rem 0 0; } .gives li { display: flex; gap: .5rem; align-items: center; padding: .2rem 0; }
+.topo.still * { transition: none !important; } .texp { display: inline-flex; gap: .4rem; align-items: center; margin-left: auto; }
+.tleg .b1 { border-top-width: 1.6px; } .tleg .b2 { border-top-width: 2.4px; } .tleg .b3 { border-top-width: 4px; } .tleg .b4 { border-top-width: 6px; }
+.guide details { border: 1px solid var(--ln); border-radius: .6rem; padding: .6rem .8rem; } .guide .steps { margin: .7rem 0 0; padding: 0; } .guide p.bad { flex-wrap: nowrap; align-items: flex-start; margin: 0; } .guide .ic, .gives .ic { flex: none; }
+.checks ul { margin: .3rem 0 0; padding-left: 1.2rem; display: grid; gap: .3rem; } .checks p { margin: 0; } .gives li:has(small) { align-items: flex-start; } .gives b, .gives small { display: block; } .gives small { color: var(--ink2); }

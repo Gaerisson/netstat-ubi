@@ -1,9 +1,15 @@
 import { h, icon, fill, text, toast, dialog } from "../dom.js";
 import { S, on, api, save, connect, loadConf, nameOf, wanColor } from "../state.js";
-import { L, num, ago, cur, fault, ruleName, pick } from "../i18n.js";
+import { extras } from "../detect.js";
+import { L, num, cur, fault, ruleName, pick, time } from "../i18n.js";
 import { editView } from "./live.js";
 import { describe } from "./view.js";
 import { switches } from "../switches.js";
+import { outages } from "../outages.js";
+import { seg } from "../panels.js";
+import { sample } from "../wall.js";
+
+const PVE = { enabled: true, name: "", url: "", token: "" };
 
 const get = (o, path) => path.split(".").reduce((x, k) => x?.[k], o);
 const nest = (path, v) => path.split(".").reduceRight((x, k) => ({ [k]: x }), v);
@@ -34,7 +40,7 @@ export const blame = (fields, x, err) => {
   if (f) { text(f.note, fault(x.code)); f.e.setAttribute("aria-invalid", "true"); f.e.focus(); text(err, ""); } else text(err, x ? fault(x.code) : "");
 };
 /** Formulaire d'une section : un bouton, une confirmation, l'erreur au bon endroit. */
-function form(fields, after, extra) {
+export function form(fields, after, extra) {
   const err = h("p.err", { role: "alert" }), b = h("button.pri", { type: "submit" }, icon("save"), L("Enregistrer", "Save"));
   return h("form.set", { onsubmit: async e => {
     e.preventDefault(); b.disabled = true;
@@ -49,11 +55,12 @@ function form(fields, after, extra) {
   } }, fields.map(f => f.el), extra, err, h("div.acts", b));
 }
 
-const SRC = {
+export const SRC = {
   unifi: { name: "UniFi", site: "https://192.168.1.1", scheme: "https://", secret: "key",
     about: () => L("La passerelle donne directement les appareils, les accès Internet, les bornes, les switchs et leurs débits. Rien d'autre n'est nécessaire.", "The gateway gives devices, Internet connections, access points, switches and their traffic directly. Nothing else is needed."),
     help: () => h("ol.steps", h("li", L("Ouvrez UniFi Network, puis Integrations.", "Open UniFi Network, then Integrations.")), h("li", L("Choisissez Create New API Key et donnez-lui un nom, par exemple NetStat Ubi.", "Choose Create New API Key and name it, for example NetStat Ubi.")), h("li", L("Copiez la clé : UniFi ne la montre qu'une fois.", "Copy the key: UniFi shows it only once.")), h("li", L("La clé a les droits du compte qui la crée. Un administrateur en lecture seule suffit.", "The key has the rights of the account that creates it. A view-only administrator is enough."))),
-    fields: () => [field("unifi.url", L("Adresse de la passerelle", "Gateway address"), { ph: "https://192.168.1.1", url: "https://" }), field("unifi.key", L("Clé d'API", "API key"), { type: "secret" }), field("unifi.site", L("Site", "Site"), { ph: "default", help: L("« default », sauf si vous gérez plusieurs sites.", "“default” unless you manage several sites.") })],
+    fields: () => [field("unifi.url", L("Adresse de la passerelle", "Gateway address"), { ph: "https://192.168.1.1", url: "https://" }), field("unifi.key", L("Clé d'API", "API key"), { type: "secret" }), field("unifi.site", L("Site", "Site"), { ph: "default", help: L("« default », sauf si vous gérez plusieurs sites.", "“default” unless you manage several sites.") }),
+      field("unifi.images", L("Images des appareils et logo de l'opérateur", "Device pictures and provider logo"), { type: "switch", help: L("NetStat les demande à Ubiquiti par numéro de modèle, puis les garde. Rien d'autre ne sort.", "NetStat asks Ubiquiti for them by model number, then keeps them. Nothing else goes out.") })],
     info: i => L(`${i.model || i.name || "UniFi"} répond : ${num(i.clients)} appareils, ${num(i.wans)} accès Internet, ${num(i.aps)} borne(s).`, `${i.model || i.name || "UniFi"} answers: ${num(i.clients)} devices, ${num(i.wans)} Internet connection(s), ${num(i.aps)} access point(s).`) },
   adguard: { name: "AdGuard Home",
     about: () => L("Facultatif. Ajoute les requêtes DNS de chaque appareil, et celles que vos listes refusent.", "Optional. Adds the DNS queries of each device, and those your lists refuse."),
@@ -66,22 +73,32 @@ const SRC = {
   proxmox: { name: "Proxmox",
     about: () => L("Facultatif. Montre vos nœuds, machines virtuelles, conteneurs, stockages et sauvegardes, et les rattache à vos appareils. Rien n'est modifié dans Proxmox.", "Optional. Shows your nodes, virtual machines, containers, storage and backups, and links them to your devices. Nothing is changed in Proxmox."),
     help: () => h("ol.steps", h("li", L("Dans Proxmox : Centre de données, Permissions, Jetons d'API, Ajouter.", "In Proxmox: Datacenter, Permissions, API Tokens, Add.")), h("li", L("Dans Permissions, Ajouter, Permission de jeton : chemin /, rôle PVEAuditor (lecture seule).", "In Permissions, Add, API Token Permission: path /, role PVEAuditor (read only).")), h("li", L("Collez ici l'identifiant et le secret, sous la forme utilisateur@pam!nom=secret.", "Paste the identifier and the secret here, as user@pam!name=secret."))),
-    fields: () => [field("proxmox.url", L("Adresse de Proxmox", "Proxmox address"), { ph: "https://192.168.1.5:8006", url: "https://" }), field("proxmox.token", L("Jeton d'API", "API token"), { type: "secret" })],
     info: i => L(`Proxmox répond : ${num(i.nodes)} nœud(s), ${num(i.guests)} machine(s).`, `Proxmox answers: ${num(i.nodes)} node(s), ${num(i.guests)} guest(s).`) },
   npm: { name: "Nginx Proxy Manager",
     about: () => L("Facultatif. Montre vos domaines, leur destination et leurs certificats. Fonctionne avec NPM et NPMplus, reconnus automatiquement. Rien n'est modifié.", "Optional. Shows your hosts, where they lead and their certificates. Works with NPM and NPMplus, detected automatically. Nothing is changed."),
     help: () => h("p.hint", L("Conseil : créez un utilisateur dédié, sans double authentification, avec le droit Voir seulement sur les hôtes proxy et les certificats, et la visibilité sur tous les éléments.", "Tip: create a dedicated user, without two-factor sign-in, with View only rights on proxy hosts and certificates, and visibility on all items.")),
     fields: () => [field("npm.url", L("Adresse de l'administration", "Admin address"), { ph: "http://192.168.1.6:81", url: "http://" }), field("npm.user", L("Adresse e-mail du compte", "Account email")), field("npm.password", L("Mot de passe", "Password"), { type: "secret" })],
     info: i => L(`${i.plus ? "NPMplus" : "NPM"} répond : ${num(i.hosts)} domaine(s).`, `${i.plus ? "NPMplus" : "NPM"} answers: ${num(i.hosts)} host(s).`) },
+  frp: { name: "FRP",
+    about: () => L("Facultatif. Montre vos tunnels FRP, leur état et leur trafic, depuis le tableau de bord du serveur (frps) ou du client (frpc). Rien n'est modifié.", "Optional. Shows your FRP tunnels, their state and traffic, from the dashboard of the server (frps) or the client (frpc). Nothing is changed."),
+    help: () => h("p.hint", L("Le tableau de bord s'active dans le fichier de configuration de FRP avec webServer.addr, webServer.port, webServer.user et webServer.password.", "The dashboard is enabled in the FRP configuration file with webServer.addr, webServer.port, webServer.user and webServer.password.")),
+    fields: () => [field("frp.url", L("Adresse du tableau de bord", "Dashboard address"), { ph: "http://192.168.1.7:7500", url: "http://" }), field("frp.user", L("Utilisateur", "User")), field("frp.password", L("Mot de passe", "Password"), { type: "secret" })],
+    info: i => L(`FRP répond : ${num(i.proxies)} tunnel(s).`, `FRP answers: ${num(i.proxies)} tunnel(s).`) },
+  portainer: { name: "Portainer",
+    about: () => L("Facultatif. Montre vos conteneurs Docker, leur état et leurs ports publiés, avec un lien pour les ouvrir. NetStat Ubi ne fait que lire.", "Optional. Shows your Docker containers, their state and published ports, with a link to open them. NetStat Ubi only reads."),
+    help: () => h("p.hint", L("Dans Portainer, ouvrez Mon compte puis Jetons d'accès pour créer un jeton. Un jeton a les droits de son compte : un utilisateur dédié, limité aux environnements à montrer, est préférable.", "In Portainer, open My account then Access tokens to create a token. A token has the rights of its account: a dedicated user, limited to the environments to show, is preferable.")),
+    fields: () => [field("portainer.url", L("Adresse de Portainer", "Portainer address"), { ph: "https://192.168.1.8:9443", url: "https://" }), field("portainer.key", L("Jeton d'accès", "Access token"), { type: "secret" })],
+    info: i => L(`Portainer répond : ${num(i.envs)} environnement(s), ${num(i.containers)} conteneur(s).`, `Portainer answers: ${num(i.envs)} environment(s), ${num(i.containers)} container(s).`) },
   kuma: { name: "Uptime Kuma",
     about: () => L("Facultatif. Affiche l'état de vos sondes Uptime Kuma dans la page Surveillance. Les sondes se créent toujours dans Uptime Kuma ; la surveillance intégrée fonctionne sans lui.", "Optional. Shows your Uptime Kuma monitors in the Monitoring page. Monitors are still created in Uptime Kuma; built-in monitoring works without it."),
     help: () => h("p.hint", L("La clé se crée dans Uptime Kuma 1.21 ou plus récent : Paramètres, Clés API. Attention : dès la première clé, Uptime Kuma n'accepte plus l'identifiant et le mot de passe sur sa page /metrics.", "The key is created in Uptime Kuma 1.21 or later: Settings, API Keys. Note: from the first key on, Uptime Kuma no longer accepts the username and password on its /metrics page.")),
-    fields: () => [field("kuma.url", L("Adresse d'Uptime Kuma", "Uptime Kuma address"), { ph: "http://192.168.1.7:3001", url: "http://" }), field("kuma.key", L("Clé API", "API key"), { type: "secret" })],
-    info: i => L(`Uptime Kuma répond : ${num(i.monitors)} sonde(s).`, `Uptime Kuma answers: ${num(i.monitors)} monitor(s).`) },
+    fields: () => [field("kuma.url", L("Adresse d'Uptime Kuma", "Uptime Kuma address"), { ph: "http://192.168.1.7:3001", url: "http://" }), field("kuma.key", L("Clé API", "API key"), { type: "secret" }),
+      field("kuma.page", L("Page de statut (facultatif)", "Status page (optional)"), { ph: "http://192.168.1.7:3001/status/maison", help: L("Collez l'adresse d'une page de statut publiée : les groupes, les barres et la disponibilité seront les mêmes que sur le site. Elle suffit, même sans clé ; la clé ajoute l'adresse et le certificat de chaque sonde.", "Paste the address of a published status page: groups, bars and uptime will match the site. It is enough even without a key; the key adds each monitor's address and certificate.") })],
+    info: i => L(`Uptime Kuma répond : ${num(i.monitors)} sonde(s).`, `Uptime Kuma answers: ${num(i.monitors)} monitor(s).`) + (i.page ? " " + L("Page de statut : ", "Status page: ") + fault(i.page) : i.groups != null ? " " + L(`Page de statut lue : ${num(i.groups)} groupe(s).`, `Status page read: ${num(i.groups)} group(s).`) : "") },
 };
 /** Réglage d'une source, partagé avec l'assistant : essaie d'abord, enregistre si la source répond. */
-export function source(name, done) {
-  const X = SRC[name], fields = X.fields(), res = h("div.result", { "aria-live": "polite" }), state = h("p.state"), err = h("p.err", { role: "alert" });
+export function source(name, done, url) {
+  const X = SRC[name], fields = X.fields(), suggest = u => { if (u && !fields[0].e.value) fields[0].e.value = u; }, res = h("div.result", { "aria-live": "polite" }), state = h("p.state"), err = h("p.err", { role: "alert" });
   const go = h("button.pri", { type: "submit" }, icon("link"), L("Tester et relier", "Test and connect"));
   const write = async () => { await save(patch([...fields, { path: name + ".enabled", get: () => true }])); toast(L(`${X.name} est relié`, `${X.name} is connected`)); done?.(true); };
   const off = h("button", { type: "button", onclick: async () => { try { await save({ [name]: { enabled: false } }); toast(L(`${X.name} n'est plus interrogé`, `${X.name} is no longer queried`)); } catch (x) { toast(fault(x.code), "bad"); } } }, icon("close"), L("Ne plus utiliser", "Stop using"));
@@ -103,14 +120,95 @@ export function source(name, done) {
     state.className = "state " + (!used ? "" : s?.error ? "bad" : "good");
     fill(state, icon(!used ? "info" : s?.error ? "warn" : "check"), !used ? L("Non relié", "Not connected") : s?.error ? fault(s.error) : L("Relié et à jour", "Connected and up to date"));
   };
+  draw(); suggest(url);
+  return { el, draw, suggest };
+}
+
+export function pveSheet(id, url) {
+  const old = id && S.conf.proxmox[id], key = id || "p" + Date.now().toString(36), v = { ...PVE, ...(url && { url }), ...old };
+  const f = (k, label, o) => field(`proxmox.${key}.${k}`, label, { ...o, value: v[k] });
+  const F = {
+    url: f("url", L("Adresse de Proxmox", "Proxmox address"), { ph: "https://192.168.1.5:8006", url: "https://" }),
+    name: f("name", L("Nom affiché", "Displayed name"), { max: 60, help: L("Facultatif : sinon, l'adresse.", "Optional: otherwise the address.") }),
+    token: f("token", L("Jeton d'API", "API token"), { type: "secret" }),
+    enabled: f("enabled", L("Lire ce serveur", "Read this server"), { type: "switch" }),
+  };
+  const all = Object.values(F), res = h("div.result", { "aria-live": "polite" }), err = h("p.err", { role: "alert" });
+  const store = async () => { await save(patch(all)); toast(L("Serveur enregistré", "Server saved")); d.close(); };
+  const oops = x => { fill(res); blame(all, x.field ? { code: x.code, field: `proxmox.${key}.${x.field.split(".").pop()}` } : x, err); };
+  const test = h("button.pri", { type: "submit" }, icon("link"), L("Tester et enregistrer", "Test and save"));
+  const el = h("form.set.tform", { onsubmit: async e => {
+    e.preventDefault(); test.disabled = true; blame(all, {}, err); fill(res, h("p.wait", L("Essai en cours…", "Testing…")));
+    try {
+      const r = await api("test", { src: "proxmox", ...(old && { id }), url: F.url.get(), token: F.token.get() });
+      if (r.ok) await store();
+      else fill(res, h("p.bad", icon("warn"), fault(r.error)), !["missing", "secret"].includes(r.error) && h("button", { type: "button", onclick: () => store().catch(oops) }, L("Enregistrer quand même", "Save anyway")));
+    } catch (x) { oops(x); }
+    test.disabled = false;
+  } }, SRC.proxmox.help(), all.map(x => x.el), res, err, h("div.acts", test, old && h("button.danger", { type: "button", onclick: () => { d.close(); ask(L("Retirer ce serveur ?", "Remove this server?"), L("Ses réglages sont effacés de NetStat Ubi. Rien ne change dans Proxmox.", "Its settings are erased from NetStat Ubi. Nothing changes in Proxmox."), L("Retirer", "Remove"), () => save({ proxmox: { [id]: null } })); } }, L("Retirer", "Remove"))));
+  const d = dialog(old ? L("Modifier le serveur Proxmox", "Edit the Proxmox server") : L("Ajouter un serveur Proxmox", "Add a Proxmox server"), el);
+}
+
+/** Plusieurs serveurs Proxmox, chacun testé avant d'être enregistré. */
+export function proxmoxes() {
+  const box = h("div.swl");
+  let last;
+  const draw = () => {
+    const list = Object.entries(S.conf.proxmox || {}), st = S.status?.modules?.proxmox || {}, k = JSON.stringify([list, Object.entries(st).map(([i, x]) => [i, x.error])]);
+    if (k === last) return; last = k;
+    fill(box, list.length ? list.map(([id, c]) => {
+      const x = st[id] || {}, [cls, txt] = !c.enabled ? ["", L("En pause", "Paused")] : x.error ? ["bad", fault(x.error)] : ["good", L("Relié et à jour", "Connected and up to date")];
+      return h("button", { type: "button", onclick: () => pveSheet(id) }, icon("d-server"), h("span", h("b", c.name || c.url), h("small", `${c.url}. ${txt}`)), cls && h("i.dot." + cls));
+    }) : h("p.about", SRC.proxmox.about()));
+  };
+  const el = h("div", h("div.set",
+    h("p.about", SRC.proxmox.about()), box,
+    h("div.acts", h("button.pri", { type: "button", onclick: () => pveSheet() }, icon("plus"), L("Ajouter un serveur", "Add a server"))),
+    h("details", h("summary", L("Créer le jeton d'API", "Create the API token")), SRC.proxmox.help())));
   draw();
   return { el, draw };
+}
+
+/** Entrée pour un autre outil (pare-feu, IDS, SIEM) : un jeton, montré une seule fois, et un exemple prêt à coller. */
+function events() {
+  const box = h("div"), live = h("div.result", { "aria-live": "polite" }), url = location.origin + "/api/events";
+  let last;
+  const copy = async (a, done) => { try { await navigator.clipboard.writeText(a.value); } catch { a.select(); if (!document.execCommand("copy")) return; } toast(done); };
+  const set = async (e, on) => {
+    e.currentTarget.disabled = true;
+    try { const r = await api("events/key", { on }); await loadConf(); show(r.token); } catch (x) { toast(fault(x.code), "bad"); show(); }
+  };
+  const area = (t, value, rows, done) => { const a = h("textarea", { readonly: true, rows, value, spellcheck: "false", "aria-label": t }); return h("div.fld", h("span", t), a, h("div.acts", h("button", { type: "button", onclick: () => copy(a, done) }, L("Copier", "Copy")))); };
+  const show = tok => {
+    const on = S.conf.events.key;
+    fill(box, tok && h("div", h("p.warn", icon("warn"), L("Copiez ce jeton maintenant : il ne sera plus affiché.", "Copy this token now: it will not be shown again.")),
+      area(L("Jeton", "Token"), tok, 1, L("Jeton copié", "Token copied")),
+      area(L("Essai depuis un terminal Linux ou macOS", "Try it from a Linux or macOS terminal"), `curl -X POST ${url} -H "Authorization: Bearer ${tok}" -d '{"src":"192.0.2.10","dst":"203.0.113.5","port":443,"proto":"tcp","action":"block"}'`, 4, L("Commande copiée", "Command copied"))),
+      h("div.acts", h(on ? "button" : "button.pri", { type: "button", onclick: e => { if (!on || confirm(L("L'ancien jeton cessera aussitôt de fonctionner. Continuer ?", "The old token will stop working at once. Continue?"))) set(e, true); } }, on ? L("Changer le jeton", "Change the token") : L("Créer un jeton", "Create a token")),
+        on && h("button.danger", { type: "button", onclick: e => { if (confirm(L("Les outils qui utilisent ce jeton ne pourront plus rien envoyer. Continuer ?", "Tools using this token will no longer be able to send. Continue?"))) set(e, false); } }, L("Couper la réception", "Turn input off"))));
+  };
+  const draw = () => {
+    const y = S.status?.events, k = JSON.stringify([S.conf.events.key, y]); if (k === last) return; last = k;
+    fill(live, !S.conf.events.key || !y ? null : y.last ? h("p.good", icon("check"), L(`${num(y.n)} événement(s) reçu(s) depuis le démarrage, le dernier à ${time(y.last)}.`, `${num(y.n)} event(s) received since startup, the last at ${time(y.last)}.`)) : h("p.hint", L("Rien reçu depuis le démarrage.", "Nothing received since startup.")),
+      S.conf.events.key && y?.refused > 0 && h("p.warn", icon("warn"), L(`${num(y.refused)} entrée(s) illisible(s) : il faut au moins une adresse source et une adresse de destination.`, `${num(y.refused)} unreadable entry(ies): a source and a destination address are required.`)));
+  };
+  show(); draw();
+  return { draw, el: h("div", h("p.about", L("Un autre outil (pare-feu, IDS, SIEM) peut envoyer ses connexions et ses alertes ici. Elles rejoignent le direct, la carte et les menaces. Le jeton permet d'envoyer, jamais de lire.", "Another tool (firewall, IDS, SIEM) can send its connections and alerts here. They join the live feed, the map and the threats. The token can send, never read.")),
+    h("dl.addr", h("dt", L("Adresse", "Address")), h("dd", "POST " + url)), live, box,
+    h("p.hint", L("Formats acceptés : JSON (un objet, une liste ou un objet par ligne), lignes de journal UniFi ou CEF. 1 Mo au plus par envoi.", "Accepted formats: JSON (one object, a list, or one object per line), UniFi or CEF log lines. 1 MB at most per request."))) };
 }
 
 /** Journal du pare-feu : où l'envoyer dans UniFi, et ce qui arrive vraiment. */
 export function journal() {
   const live = h("div.result", { "aria-live": "polite" }), host = location.hostname;
   const f = [field("syslog.senders", L("Adresses autorisées à envoyer leur journal", "Addresses allowed to send their log"), { type: "list", ph: L("Vide : celle de la passerelle UniFi", "Blank: the UniFi gateway's address") })];
+  const ip = h("input", { value: /^[\d.]+$/.test(host) ? host : "", placeholder: "192.168.1.10", required: true, spellcheck: "false", autocomplete: "off" }), port = h("input", { type: "number", min: 1, max: 65535, required: true, inputmode: "numeric", value: S.sysport }), go = h("button.pri", { type: "submit" }, icon("in"), L("Envoyer le journal à NetStat", "Send the log to NetStat"));
+  const send = h("form.set", { onsubmit: async e => {
+    e.preventDefault(); go.disabled = true;
+    try { await (await import("../actions.js")).run("syslog.set", { ip: ip.value.trim(), port: +port.value }); } catch (x) { toast(fault(x.code), "bad"); }
+    go.disabled = false;
+  } }, h("div.two", h("label.fld", h("span", L("Adresse de NetStat", "NetStat address")), ip, h("small", L("Celle de la machine qui héberge cette page, vue depuis la passerelle.", "The address of the machine hosting this page, as the gateway sees it."))), h("label.fld", h("span", L("Port UDP publié", "Published UDP port")), port)),
+    h("div.acts", go), h("p.hint", L("Vous verrez l'ancien et le nouveau réglage avant de confirmer, et pourrez revenir en arrière.", "You will see the old and new settings before confirming, and can go back.")));
   let last;
   const draw = () => {
     const y = S.status?.syslog, k = JSON.stringify([y?.on, y?.heard, y?.firewall, y?.rejected, y?.skew, y?.dropped]); if (k === last) return; last = k;
@@ -121,10 +219,10 @@ export function journal() {
   };
   draw();
   return { draw, el: h("div", h("p.about", L("UniFi envoie chaque connexion autorisée ou bloquée à cette adresse, au moment où elle a lieu.", "UniFi sends each allowed or blocked connection to this address, as it happens.")),
-    h("dl.addr", h("dt", L("Serveur", "Server")), h("dd", host), h("dt", "Port"), h("dd", S.sysport + " UDP")),
+    send, live, h("details", h("summary", L("Le régler à la main dans UniFi", "Set it by hand in UniFi")), h("dl.addr", h("dt", L("Serveur", "Server")), h("dd", host), h("dt", "Port"), h("dd", S.sysport + " UDP")),
     h("ol.steps", h("li", L("Dans UniFi Network : Settings, CyberSecure, Traffic Logging. Pour Activity Logging, choisissez SIEM Server.", "In UniFi Network: Settings, CyberSecure, Traffic Logging. For Activity Logging, choose SIEM Server.")), h("li", L("Indiquez l'adresse et le port ci-dessus. Dans Contents, gardez Gateway, Security Detections et Firewall Default Policy.", "Enter the address and port above. In Contents, keep Gateway, Security Detections and Firewall Default Policy.")),
       h("li", L("Pour voir aussi les connexions autorisées, créez dans Policy Engine une règle Internal vers External, Allow, état New seulement, avec Syslog Logging coché.", "To see allowed connections too, create in Policy Engine an Internal to External rule, Allow, New state only, with Syslog Logging ticked.")), h("li", L("Cochez Syslog Logging sur chaque règle de blocage à suivre.", "Tick Syslog Logging on each blocking rule you want to follow.")),
-      h("li.n2", L("Les noms de menus changent selon la version d'UniFi.", "Menu names vary with the UniFi version."))), live, form(f)) };
+      h("li.n2", L("Les noms de menus changent selon la version d'UniFi.", "Menu names vary with the UniFi version.")))), form(f)) };
 }
 export const langs = () => h("div.seg", { role: "group", "aria-label": L("Langue", "Language") }, [["fr", "Français"], ["en", "English"]].map(([k, n]) => h("button", { type: "button", lang: k, "aria-pressed": String(cur() === k), onclick: () => { localStorage.lang = k; pick(); dispatchEvent(new Event("lang")); } }, n)));
 export const NAMES = { abysse: () => L("Abysse", "Abyss"), aurore: () => L("Aurore", "Aurora"), neon: () => L("Néon", "Neon"), braise: () => L("Braise", "Ember"), givre: () => L("Givre", "Frost"), prairie: () => L("Prairie", "Meadow") };
@@ -133,20 +231,26 @@ export const themes = (val, fn) => {
   const draw = v => fill(box, h("button.auto", { type: "button", "aria-pressed": String(!v), onclick: () => { fn(""); draw(""); } }, h("span.sw1"), L("Automatique", "Automatic")), theme.list.map(t => h("button", { type: "button", "data-theme": t, "aria-pressed": String(v === t), onclick: () => { fn(t); draw(t); } }, h("span.sw1", h("i.a"), h("i.b"), h("i.c"), h("i.d")), NAMES[t]())));
   draw(val); return box;
 };
+const shapes = () => seg([["", L("Automatique", "Automatic")], ["smooth", L("Lissée", "Smooth")], ["line", L("Droite", "Straight")], ["steps", L("Escalier", "Steps")], ["bars", L("Barres", "Bars")]], localStorage.shape || "", v => { v ? localStorage.shape = v : delete localStorage.shape; dispatchEvent(new Event("theme")); });
 const row = (t, ...k) => h("div.row", h("div.rt", t), k);
 
 const SECTIONS = {
-  look: [() => L("Apparence", "Appearance"), "star", () => ({ el: h("div.set", h("h3", L("Sur cet appareil", "On this device")), h("div.fld", h("span", L("Langue", "Language")), langs()), h("div.fld", h("span", L("Thème", "Theme")), themes(theme.own, t => theme.set(t))),
+  look: [() => L("Apparence", "Appearance"), "star", () => ({ el: h("div.set", h("h3", L("Sur cet appareil", "On this device")), h("div.fld", h("span", L("Langue", "Language")), langs()), h("div.fld", h("span", L("Thème", "Theme")), themes(theme.own, t => theme.set(t))), h("div.fld", h("span", L("Forme des courbes", "Chart shape")), shapes(), h("p.hint", L("En automatique, chaque thème a la sienne. Les barres servent aux débits ; les courbes superposées restent des lignes.", "On automatic, each theme has its own. Bars are used for traffic; overlapping series stay as lines."))),
     h("h3", L("Pour tous les nouveaux écrans", "For every new screen")), form([field("lang", L("Langue", "Language"), { opts: [["auto", L("Celle du navigateur", "The browser's")], ["fr", "Français"], ["en", "English"]] }), field("theme", L("Thème", "Theme"), { opts: [["auto", L("Clair ou sombre selon l'appareil", "Light or dark, following the device")], ...theme.list.map(t => [t, NAMES[t]()])] })], () => theme.base(S.conf.theme))) })],
   unifi: [() => L("Passerelle UniFi", "UniFi gateway"), "network", () => source("unifi")],
   actions: [() => L("Actions UniFi", "UniFi actions"), "lock", () => actions()],
   switches: [() => L("Commutateurs", "Switches"), "d-network", () => switches()],
   log: [() => L("Journal du pare-feu", "Firewall log"), "wall", journal],
+  events: [() => L("Réception par API", "API input"), "in", events],
+  find: [() => L("Chercher des compléments", "Find extras"), "search", () => extras()],
   adguard: [() => "AdGuard Home", "dns", () => source("adguard")],
   ha: [() => "Home Assistant", "overview", () => source("ha")],
-  proxmox: [() => "Proxmox", "d-server", () => source("proxmox")],
+  proxmox: [() => "Proxmox", "d-server", () => proxmoxes()],
   npm: [() => "Nginx Proxy Manager", "globe", () => source("npm")],
+  portainer: [() => "Portainer", "d-server", () => source("portainer")],
+  frp: [() => "FRP", "link", () => source("frp")],
   kuma: [() => "Uptime Kuma", "pulse", () => source("kuma")],
+  outages: [() => L("Services en ligne", "Online services"), "globe", () => outages()],
   packets: [() => L("Paquets", "Packets"), "packets", () => packets()],
   internet: [() => L("Accès Internet", "Internet connections"), "cable", () => {
     const w = S.net?.wans?.length ? S.net.wans : Object.keys(S.conf.wans).map(id => ({ id }));
@@ -159,9 +263,11 @@ const SECTIONS = {
     const fs = [], c = S.conf.alerts;
     const rules = Object.entries(S.rules).map(([k, r]) => {
       const [label, unit] = ruleName(k), o = { ...r, ...c.rules[k] }, sw = field(`alerts.rules.${k}.on`, label, { type: "switch", value: o.on }); fs.push(sw);
-      if (!unit) return h("div.rule", sw.el);
+      const on = field(`alerts.rules.${k}.wall`, L("Plein écran", "Full screen"), { value: o.wall || "", opts: [["", L("Selon la gravité", "By severity")], ["yes", L("Toujours", "Always")], ["no", L("Jamais", "Never")]] }); fs.push(on);
+      const cover = h("details.opicks.wsel", { open: !!o.wall }, h("summary", L("Sur les écrans d'affichage", "On display screens")), on.el);
+      if (!unit) return h("div.rule", sw.el, cover);
       const n = field(`alerts.rules.${k}.value`, L("À partir de", "From"), { type: "number", min: 0, value: o.value, unit }); fs.push(n);
-      return h("div.rule", sw.el, n.el);
+      return h("div.rule", sw.el, n.el, cover);
     });
     const cool = field("alerts.cooldown", L("Délai avant de répéter la même alerte", "Delay before repeating the same alert"), { type: "number", min: 1, max: 1440, unit: "min" }), snd = field("alerts.sound", L("Son dans la page", "Sound in the page"), { type: "switch", help: L("Un signal court quand une alerte s'ouvre et que la page est affichée.", "A short tone when an alert opens while the page is shown.") });
     const ch = [["ntfy", "ntfy", "https://ntfy.sh/mon-sujet"], ["discord", "Discord", "https://discord.com/api/webhooks/…"], ["webhook", L("Autre service (webhook)", "Other service (webhook)"), "https://…"]].map(([k, n, ph]) => {
@@ -171,8 +277,13 @@ const SECTIONS = {
       fs.push(a, u); return h("div.rule", a.el, u.el, h("div.acts", t, r));
     });
     fs.push(cool, snd);
+    const won = field("alerts.wall.on", L("Alerte plein écran", "Full-screen alert"), { type: "switch", help: L("Couvre les vues en mode écran mural. « J'ai vu » la retire de tous les écrans, l'alerte reste dans la liste.", "Covers the views in wall screen mode. “Acknowledge” removes it from every screen, the alert stays in the list.") });
+    const wmin = field("alerts.wall.min", L("À partir de la gravité", "From severity"), { opts: [["bad", L("Grave", "Critical")], ["warn", L("Attention", "Warning")], ["info", L("Toutes les alertes", "Every alert")]] });
+    const wsec = field("alerts.wall.secs", L("Durée d'affichage", "Time on screen"), { type: "number", min: 0, max: 3600, unit: "s", help: L("0 : jusqu'à la fin de l'alerte ou un appui sur « J'ai vu ».", "0: until the alert ends or someone presses “Acknowledge”.") });
+    const wtry = h("button", { type: "button", onclick: () => sample(wmin.get()) }, icon("full"), L("Voir un essai ici", "Preview it here"));
+    fs.push(won, wmin, wsec);
     const all = fs.map(f => ({ ...f, el: null }));
-    all[0].el = [h("h3", L("Quand prévenir", "When to alert")), rules, h("h3", L("Comment prévenir", "How to alert")), h("p.about", L("Les alertes s'affichent toujours dans la page. Pour être prévenu ailleurs, reliez un service.", "Alerts always show in the page. To be told elsewhere, connect a service.")), snd.el, ch, cool.el];
+    all[0].el = [h("h3", L("Quand prévenir", "When to alert")), rules, h("h3", L("Comment prévenir", "How to alert")), h("p.about", L("Les alertes s'affichent toujours dans la page. Pour être prévenu ailleurs, reliez un service.", "Alerts always show in the page. To be told elsewhere, connect a service.")), snd.el, ch, cool.el, h("h3", L("Écrans d'affichage", "Display screens")), won.el, wmin.el, wsec.el, h("div.acts", wtry)];
     return { el: form(all, () => go("alerts")) };
   }],
   data: [() => L("Rythme et historique", "Refresh and history"), "pulse" , () => {
@@ -188,9 +299,9 @@ const SECTIONS = {
     const box = h("div"), draw = () => fill(box, S.conf.views.length ? S.conf.views.map(v => row([h("a", { href: "/v/" + v.id }, v.name), h("small", describe(v.f), v.kiosk && L(", écran mural", ", wall screen"))], h("button.icon", { "aria-label": L("Modifier", "Edit") + " " + v.name, onclick: () => editView(v, draw) }, icon("edit")), h("button.icon", { "aria-label": L("Supprimer", "Delete") + " " + v.name, onclick: () => ask(L(`Supprimer la vue « ${v.name} » ?`, `Delete the view “${v.name}”?`), L("Son lien ne fonctionnera plus. L'historique n'est pas touché.", "Its link will stop working. The history is not affected."), L("Supprimer", "Delete"), async () => { await save({ views: S.conf.views.filter(x => x.id !== v.id) }); draw(); }) }, icon("trash")))) : h("p.empty", L("Aucune vue. Dans Direct, choisissez un filtre puis Enregistrer la vue : elle aura son propre lien.", "No view yet. In Live, choose a filter then Save view: it gets its own link.")));
     draw(); return { el: h("div", h("p.about", L("Chaque vue est un tableau de bord avec ses widgets, son filtre et son thème. Elle s'ouvre par son lien, sur un écran mural par exemple. Ouvrez-la puis « Personnaliser » pour déplacer et redimensionner les widgets.", "Each view is a dashboard with its own widgets, filter and theme. It opens from its link, on a wall screen for example. Open it, then “Customize” to move and resize widgets.")), box, h("div.acts", h("button.pri", { onclick: () => editView({ f: {} }, draw) }, icon("plus"), L("Nouvelle vue", "New view")))) };
   }],
-  hidden: [() => L("Appareils masqués", "Hidden devices"), "hide", () => {
-    const box = h("div"), draw = () => { const l = Object.entries(S.conf.devices).filter(([, d]) => d.hidden); fill(box, l.length ? l.map(([id, d]) => row([d.name || S.net?.clients.find(c => c.id === id)?.name || nameOf(id) || id, h("small", id)], h("button", { onclick: async () => { try { await save({ devices: { [id]: { hidden: false } } }); draw(); } catch (x) { toast(fault(x.code), "bad"); } } }, icon("eye"), L("Afficher", "Show")))) : h("p.empty", L("Aucun appareil masqué. Pour en masquer un, ouvrez sa fiche dans Appareils.", "No hidden device. To hide one, open it in Devices."))); };
-    draw(); return { el: h("div", h("p.about", L("Un appareil masqué disparaît des listes et du direct. Ses connexions restent enregistrées.", "A hidden device leaves the lists and the live page. Its connections are still recorded.")), box) };
+  hidden: [() => L("Appareils masqués ou muets", "Hidden or muted devices"), "hide", () => {
+    const box = h("div"), draw = () => { const l = Object.entries(S.conf.devices).filter(([, d]) => d.hidden || d.quiet); fill(box, l.length ? l.map(([id, d]) => row([d.name || S.net?.clients.find(c => c.id === id)?.name || nameOf(id) || id, h("small", d.hidden ? L("Masqué", "Hidden") : L("Muet dans le direct", "Muted in live"), ", ", id)], h("button", { onclick: async () => { try { await save({ devices: { [id]: { hidden: false, quiet: false } } }); draw(); } catch (x) { toast(fault(x.code), "bad"); } } }, icon("eye"), L("Afficher", "Show")))) : h("p.empty", L("Aucun appareil masqué. Pour en masquer un, ouvrez sa fiche dans Appareils.", "No hidden device. To hide one, open it in Devices."))); };
+    draw(); return { el: h("div", h("p.about", L("Un appareil masqué disparaît des listes et du direct. Un appareil muet reste dans les listes, seules ses connexions quittent le direct. Tout reste enregistré.", "A hidden device leaves the lists and the live page. A muted device stays in the lists, only its connections leave the live page. Everything is still recorded.")), box) };
   }],
   access: [() => L("Accès à la page", "Page access"), "lock", () => {
     const pw = S.conf.auth.mode === "password", err = h("p.err", { role: "alert" }), P = (l, ac) => { const e = h("input", { type: "password", autocomplete: ac, required: true }); return [e, h("label.fld", h("span", l), e)]; };
@@ -208,17 +319,25 @@ SECTIONS.data[1] = "settings";
 /** Actions sur la passerelle : clé d'écriture, code, interrupteur. */
 function actions() {
   const el = h("div"), draw = () => {
-    const a = S.conf.actions, err = h("p.err", { role: "alert" }), c = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: 6, maxlength: 64 });
+    const rights = h("p.state"), a = S.conf.actions, err = h("p.err", { role: "alert" }), c = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: 6, maxlength: 64 });
     fill(el, h("p.about", L("Réserver une adresse, ouvrir un port, bloquer ou renommer un appareil, redémarrer un port alimenté, sans passer par UniFi. Tout le monde peut consulter ; agir demande le code.", "Reserve an address, open a port, block or rename a device, restart a powered port, without going through UniFi. Anyone can view; acting needs the code.")),
       h("h3", L("Code d'action", "Action code")), h("form.set", { onsubmit: async e => {
         e.preventDefault(); text(err, "");
         try { if (a.code && !await (await import("../actions.js")).unlocked()) return; await api("act/code", { code: c.value }); await loadConf(); toast(L("Code enregistré", "Code saved")); draw(); } catch (x) { text(err, x.code === "code" || x.code === "invalid" ? L("Code refusé : 6 à 64 caractères", "Code refused: 6 to 64 characters") : fault(x.code)); }
       } }, h("label.fld", h("span", a.code ? L("Nouveau code", "New code") : L("Choisir un code", "Choose a code")), c, h("small", L("Au moins 6 caractères. Il débloque les actions pendant 10 minutes, sur l'appareil où il est saisi.", "At least 6 characters. It unlocks actions for 10 minutes, on the device where it is entered."))), err,
-        h("div.acts", h("button", { type: "submit" }, icon("lock"), a.code ? L("Changer le code", "Change the code") : L("Enregistrer le code", "Save the code")), a.code && h("button", { type: "button", onclick: () => ask(L("Code oublié ?", "Forgotten code?"), L("Le code et la clé d'écriture seront effacés. Il faudra saisir les deux à nouveau.", "The code and the write key will be erased. Both will have to be entered again."), L("Tout effacer", "Erase both"), async () => { await api("act/forget", {}); await loadConf(); draw(); }) }, L("Code oublié", "Forgotten code")))),
-      h("h3", L("Clé d'écriture", "Write key")), h("ol.steps", h("li", L("Dans UniFi, créez un administrateur local réservé à NetStat Ubi, avec le droit de modifier Network.", "In UniFi, create a local administrator just for NetStat Ubi, allowed to change Network.")), h("li", L("Avec ce compte, ouvrez Integrations et créez une clé d'API.", "With that account, open Integrations and create an API key.")), h("li", L("Collez-la ici. Elle reste sur le serveur et n'est jamais renvoyée au navigateur.", "Paste it here. It stays on the server and is never sent back to the browser."))),
-      form([field("actions.key", L("Clé d'API d'écriture", "Write API key"), { type: "secret" }), field("actions.enabled", L("Autoriser les actions", "Allow actions"), { type: "switch", help: L("Éteint, NetStat Ubi ne fait que lire.", "Off, NetStat Ubi only reads.") })], draw),
+        h("div.acts", h("button", { type: "submit" }, icon("lock"), a.code ? L("Changer le code", "Change the code") : L("Enregistrer le code", "Save the code")), a.code && h("button", { type: "button", onclick: () => ask(L("Code oublié ?", "Forgotten code?"), L("Le code et la clé réservée aux actions seront effacés. Pour agir de nouveau, il faudra ressaisir la clé UniFi et choisir un code.", "The code and the action key will be erased. To act again, the UniFi key must be entered again and a code chosen."), L("Effacer", "Erase"), async () => { await api("act/forget", {}); await loadConf(); draw(); }) }, L("Code oublié", "Forgotten code")))),
+      h("h3", L("Autorisation", "Permission")), rights,
+      form([field("actions.enabled", L("Autoriser les actions", "Allow actions"), { type: "switch", help: L("Éteint, NetStat Ubi ne fait que lire.", "Off, NetStat Ubi only reads.") })], draw),
+      h("details", { open: a.key }, h("summary", L("Utiliser une autre clé pour agir (facultatif)", "Use another key to act (optional)")),
+        h("p.about", L("Par défaut, la clé de la passerelle sert aussi à agir, si son compte en a le droit. Une clé à part permet de garder la première en lecture seule.", "By default, the gateway key is also used to act, if its account may. A separate key lets you keep the first one read-only.")),
+        h("ol.steps", h("li", L("Dans UniFi, créez un administrateur local réservé à NetStat Ubi, avec le droit de modifier Network.", "In UniFi, create a local administrator just for NetStat Ubi, allowed to change Network.")), h("li", L("Avec ce compte, ouvrez Integrations et créez une clé d'API.", "With that account, open Integrations and create an API key.")), h("li", L("Collez-la ici. Elle reste sur le serveur et n'est jamais renvoyée au navigateur.", "Paste it here. It stays on the server and is never sent back to the browser."))),
+        form([field("actions.key", L("Clé d'API d'écriture", "Write API key"), { type: "secret" })], draw)),
       location.protocol === "http:" && h("p.state.warn", icon("warn"), h("span", L("Cette page est en HTTP : le code circule en clair sur votre réseau local. Un accès HTTPS, par exemple derrière un reverse proxy, l'évite.", "This page uses HTTP: the code travels unencrypted on your local network. HTTPS access, for example behind a reverse proxy, avoids that."))),
       h("p.hint", L("Certaines actions passent par l'interface interne d'UniFi, qui peut changer lors d'une mise à jour. Une réponse inattendue bloque l'action, et un succès n'est affiché qu'après relecture de la passerelle.", "Some actions use UniFi's internal interface, which may change with an update. An unexpected answer blocks the action, and success is shown only after reading the gateway again.")));
+    import("../actions.js").then(m => m.load()).then(({ act: { key, rights: r } }) => {
+      rights.className = "state " + (!key || r === "no" ? "warn" : r === "yes" ? "good" : "");
+      fill(rights, icon(!key || r === "no" ? "warn" : r === "yes" ? "check" : "info"), h("span", !key ? L("Aucune clé utilisable : saisissez celle de la passerelle dans « Passerelle UniFi ».", "No usable key: enter the gateway's in “UniFi gateway”.") : r === "no" ? L("D'après la passerelle, le compte de cette clé ne peut que lire. Donnez-lui le droit de modifier Network, ou utilisez une autre clé.", "According to the gateway, this key's account can only read. Allow it to change Network, or use another key.") : r === "yes" ? L("La clé actuelle peut agir : rien d'autre à créer.", "The current key can act: nothing else to create.") : L("La passerelle ne dit pas si cette clé peut agir. La première action le montrera, sans risque : un refus ne change rien.", "The gateway does not say whether this key can act. The first action will show it, safely: a refusal changes nothing.")));
+    }).catch(() => { rights.hidden = true; });
   };
   draw();
   return { el };
@@ -241,7 +360,7 @@ const go = id => { location.hash = "#/settings/" + id; dispatchEvent(new Event("
 export default function (root, _, id) {
   const cur = SECTIONS[id] ? id : "", X = SECTIONS[cur || "look"], sec = X[2](), nav = h("nav.subnav", { "aria-label": L("Réglages", "Settings") });
   const readers = () => Object.values(S.status?.switches || {}).filter(x => x.on);
-  const dot = k => k === "switches" ? readers().some(x => x.error) ? "bad" : readers().length ? "good" : "" : k === "log" ? S.status?.syslog.firewall ? "good" : S.status ? "warn" : "" : S.conf[k]?.enabled ? (S.status?.sources[k] || S.status?.modules?.[k])?.error ? "bad" : "good" : "";
+  const dot = k => k === "proxmox" ? (!Object.values(S.conf.proxmox || {}).some(p => p.enabled) ? "" : Object.values(S.status?.modules?.proxmox || {}).some(x => x.error) ? "bad" : "good") : k === "switches" ? readers().some(x => x.error) ? "bad" : readers().length ? "good" : "" : k === "events" ? (S.conf.events.key ? "good" : "") : k === "log" ? S.status?.syslog.firewall ? "good" : S.status ? "warn" : "" : S.conf[k]?.enabled ? (S.status?.sources[k] || S.status?.modules?.[k])?.error ? "bad" : "good" : "";
   let last;
   const draw = () => {
     sec.draw?.();

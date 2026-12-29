@@ -3,8 +3,10 @@ import { S, on, save } from "../state.js";
 import { L, num, rate, ago, fault } from "../i18n.js";
 import { TYPES, typeName } from "../marks.js";
 import { layout, path } from "../tree.js";
+import { thick, band, record, file } from "../cable.js";
+import { toSvg, toPng, give } from "../export.js";
 
-const FIXED = ["net", "wan", "gw"], KEY = "topo-closed";
+const FIXED = ["net", "wan", "gw"], KEY = "topo-closed", MODE = "topo-view", WIDE = [250, 38];
 const KIND = { net: () => "Internet", wan: () => L("Accès Internet", "Internet access"), gw: () => L("Passerelle", "Gateway"), sw: () => L("Commutateur", "Switch"), ap: () => L("Borne Wi-Fi", "Access point"), guess: () => L("Déduit", "Inferred"), dev: () => L("Appareil", "Device"), grp: () => L("Groupe", "Group") };
 const HOW = { unifi: () => L("lu dans UniFi", "read from UniFi"), lldp: () => L("annoncé par l'équipement (LLDP)", "announced by the equipment (LLDP)"), fdb: () => L("déduit de la table d'adresses d'un commutateur", "inferred from a switch address table"), port: () => L("déduit : plusieurs appareils partagent ce port", "inferred: several devices share this port"), manual: () => L("choisi par vous", "chosen by you"), none: () => L("emplacement inconnu : aucune source ne le donne", "unknown place: no source provides it") };
 const GLYPH = { net: "globe", wan: "globe", gw: "wall", sw: "d-network", ap: "wifi", guess: "d-network", grp: "table" };
@@ -16,8 +18,9 @@ const cut = (t, n) => t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t;
 const slug = () => Math.random().toString(36).slice(2, 10);
 const memory = () => { try { const v = JSON.parse(localStorage.getItem(KEY)); return Array.isArray(v) ? new Set(v) : null; } catch { return null; } };
 
-export default function (root) {
-  let closed = memory(), edit = false, all = false, picked = null, view = null, free = false, lay = { nodes: [], by: new Map() }, flows = new Map(), found = "", drawn = "";
+export default function (root, query) {
+  let closed = memory(), rich = false, edit = false, all = false, picked = null, view = null, free = false, lay = { nodes: [], by: new Map() }, flows = new Map(), found = "", drawn = "";
+  try { rich = localStorage.getItem(MODE) === "advanced"; } catch { /* navigation privée : vue simple */ }
   const moved = new Map();                             // places choisies ici, le temps que le serveur les confirme
   const count = h("span.count"), stage = s("g"), lines = s("g.tl"), extra = s("g.tx"), boxes = s("g.tb");
   stage.append(lines, extra, boxes);
@@ -59,7 +62,7 @@ export default function (root) {
       closed = new Set();
       if (nodes.length > 45) for (const n of nodes) if (!FIXED.includes(n.k) && nodes.filter(c => c.p === n.id && c.k === "dev").length > 6) closed.add(n.id);
     }
-    lay = layout(nodes.map(n => moved.has(n.id) ? { ...n, ...moved.get(n.id) } : n), closed, all);
+    lay = layout(nodes.map(n => moved.has(n.id) ? { ...n, ...moved.get(n.id) } : n), closed, all, rich ? WIDE : undefined);
     sync(lines, lay.nodes.filter(n => lay.by.has(n.up1)), n => n.id, () => s("g", null, s("path.w"), s("path.fd"), s("path.fu"), s("text")), wire);
     sync(extra, (T.links || []).filter(l => lay.by.has(l.a) && lay.by.has(l.b)), l => l.id, l => s("g.tm." + l.how, null, s("path.w"), s("text")), tie);
     sync(boxes, lay.nodes, n => n.id, make, paint);
@@ -70,15 +73,16 @@ export default function (root) {
     if (!view) fit();
     mark(); inspect();
   }
+  const facts = n => { const l = n.link || {}; return [n.port != null && "port " + n.port, speed(l.speed), l.wifi && "Wi-Fi", l.wifi && l.sig != null && num(l.sig) + " dBm", l.vlan && "VLAN " + l.vlan, l.poe > 0 && "PoE " + num(l.poe, 1) + " W"].filter(Boolean).join(", "); };
   function wire(e, n) {
     const p = lay.by.get(n.up1), d = path(p, n), [a, b] = flow(n), [w, fd, fu, t] = e.children;
     for (const x of [w, fd, fu]) if (x.getAttribute("d") !== d) x.setAttribute("d", d);
     const cls = "tk" + (n.sure ? "" : " maybe") + (n.up ? "" : " down") + (n.link.wifi ? " air" : "") + (n.link.err > 0 ? " err" : "");
     if (e.getAttribute("class") !== cls) e.setAttribute("class", cls);
-    const thick = String(n.leaf ? 1.6 : Math.min(5, 1.8 + Math.log10(1 + a + b)));
-    if (w._t !== thick) { w._t = thick; for (const x of [w, fd, fu]) x.style.strokeWidth = thick; }
+    const size = rich && n.k !== "grp" && n.k !== "wan" ? thick(n.link.speed) : n.leaf ? 1.6 : Math.min(5, 1.8 + Math.log10(1 + a + b));
+    if (w._t !== size) { w._t = size; w.style.strokeWidth = size; for (const x of [fd, fu]) x.style.strokeWidth = Math.min(3, size); }
     fd.setAttribute("class", "fd s" + pace(a)); fu.setAttribute("class", "fu s" + pace(b));
-    const l = n.link, q = n.leaf || n.k === "grp" ? "" : [n.port != null && L("port ", "port ") + n.port, speed(l.speed), l.wifi && "Wi-Fi", l.poe > 0 && "PoE " + num(l.poe, 1) + " W"].filter(Boolean).join("  ");
+    const l = n.link, q = !rich || n.leaf || n.k === "grp" ? "" : facts(n);
     text(t, q); t.setAttribute("x", n.x + 8); t.setAttribute("y", n.y - 8);
   }
   function tie(e, l) {
@@ -97,14 +101,14 @@ export default function (root) {
     if (e._c !== cls) e.setAttribute("class", e._c = cls);
     const at = `translate(${n.x} ${n.y})`; if (e._a !== at) e.setAttribute("transform", e._a = at);
     const g = glyph(n), size = leaf ? 20 : 26;
-    if (gl._g !== g + leaf) { gl._g = g + leaf; const i = icon(g); i.setAttribute("width", size); i.setAttribute("height", size); i.setAttribute("x", x0 + 11); i.setAttribute("y", (n.h - size) / 2); gl.replaceChildren(i); }
+    if (gl._g !== g + n.w) { gl._g = g + n.w; const i = icon(g); i.setAttribute("width", size); i.setAttribute("height", size); i.setAttribute("x", x0 + 11); i.setAttribute("y", (n.h - size) / 2); gl.replaceChildren(i); }
     const put = (t, x, y, v) => { text(t, v); if (t._p !== x + "," + y) { t._p = x + "," + y; t.setAttribute("x", x); t.setAttribute("y", y); } };
     if (e._w !== n.w) { e._w = n.w; bx.setAttribute("x", x0); bx.setAttribute("width", n.w); bx.setAttribute("height", n.h); }
     const c = client(n.id), up = a + b >= .02, tot = up ? rate(a + b) : "", px = x0 + (leaf ? 39 : 48);
-    const sub = leaf ? n.k === "grp" ? L(`${n.inside} appareils`, `${n.inside} devices`) : [n.port != null && "port " + n.port, n.link.wifi && "Wi-Fi", speed(n.link.speed)].filter(Boolean).join("  ")
+    const sub = leaf ? n.k === "grp" ? L(`${n.inside} appareils`, `${n.inside} devices`) : rich ? facts(n) : [n.ip || c?.ip, n.link.net].filter(Boolean).join(", ")
       : n.k === "guess" ? L("Switch ou hôte de VM", "Switch or VM host") : n.k === "wan" ? n.up ? n.id.slice(4) : L("Hors ligne", "Offline") : n.model || n.brand || KIND[n.k]();
-    put(t1, px, leaf ? 16 : 23, cut(title(n), leaf ? up ? 13 : 21 : 19));
-    put(t2, px, leaf ? 30 : 39, cut(sub, leaf ? 24 : 25));
+    put(t1, px, leaf ? 16 : 23, cut(title(n), leaf ? (up ? 13 : 21) + (rich ? 10 : 0) : 19));
+    put(t2, px, leaf ? 30 : 39, cut(sub, leaf ? rich ? 40 : 24 : 25));
     leaf ? put(t3, n.w / 2 - 10, 16, tot) : put(t3, px, 53, n.k === "net" ? "" : up ? `↓ ${rate(a)}  ↑ ${rate(b)}` : n.ip || c?.ip || "");
     dot.setAttribute("cx", n.w / 2 - 10); dot.setAttribute("cy", leaf ? 28 : 11);
     dot.setAttribute("class", "dot " + (!n.up ? "no" : n.link.err > 0 || n.err ? "warn" : leaf ? "off" : "ok"));
@@ -193,13 +197,17 @@ export default function (root) {
   const byName = l => [...l].sort((a, b) => (a.k === "dev") - (b.k === "dev") || title(a).localeCompare(title(b)));
   const fld = (t, e, help) => h("label.fld", h("span", t), e, help && h("small", help));
 
+  let pen = null;
+  const editing = v => { edit = v; pen?.setAttribute("aria-pressed", String(v)); more.hidden = !v; side._s = null; mark(); inspect(); };
+  /* Ouvre la fiche d'un élément, prête à modifier : l'appareil que rien ne situe se place en un geste. */
+  const settle = id => { if (picked !== id) pick(id); editing(true); side.scrollIntoView({ block: "nearest" }); side.querySelector("#tparent")?.focus(); };
   function inspect() {
     const n = lay.by.get(picked) || S.topo?.nodes.find(x => x.id === picked);
     if (!n) { if (side._s !== "") { side._s = ""; fill(side, h("h2", L("Lecture du plan", "Reading the map")), legend()); } return; }
     const sig = n.id + edit + JSON.stringify([n.name, n.icon, n.p, n.port, n.group, n.hidden, n.how, n.edited, n.x != null, closed.has(n.id), (S.topo.links || []).filter(l => l.a === n.id || l.b === n.id)]);
     if (side._s !== sig && !(side._id === n.id && side.contains(document.activeElement) && side._dirty)) {
       side._s = sig; side._id = n.id; side._dirty = false; side._live = h("dl");
-      fill(side, h("header.thead", h("span.tglyph", icon(glyph(n))), h("div", h("h2", title(n)), h("p.n2", KIND[n.k]())), h("button.icon", { "aria-label": L("Fermer", "Close"), onclick: () => pick(null) }, icon("close"))), side._live, acts(n), edit && n.k !== "grp" ? form(n) : n.k !== "grp" && h("p.hint", L("Passez en mode Modifier pour renommer, déplacer ou rattacher cet élément.", "Switch to Edit mode to rename, move or reattach this item.")), ports(n));
+      fill(side, h("header.thead", h("span.tglyph", icon(glyph(n))), h("div", h("h2", title(n)), h("p.n2", KIND[n.k]())), h("button.icon", { "aria-label": L("Fermer", "Close"), onclick: () => pick(null) }, icon("close"))), side._live, n.how === "none" && !edit && h("div.acts", h("button.pri", { onclick: () => settle(n.id) }, icon("edit"), L("Indiquer où il est branché", "Say where it is plugged in"))), acts(n), edit && n.k !== "grp" ? form(n) : n.k !== "grp" && h("p.hint", L("Passez en mode Modifier pour renommer, déplacer ou rattacher cet élément.", "Switch to Edit mode to rename, move or reattach this item.")), ports(n));
     }
     live(n);
   }
@@ -211,7 +219,8 @@ export default function (root) {
       up && n.k !== "wan" && [L("Relié à", "Connected to"), title(up) + (n.port != null ? ", port " + n.port : "")],
       !FIXED.includes(n.k) && n.k !== "grp" && [L("Lien connu par", "Link known from"), HOW[n.how]?.()],
       !["net", "wan", "grp"].includes(n.k) && [L("Vitesse du lien", "Link speed"), speed(l.speed) || no()],
-      l.wifi && c?.sig != null && [L("Signal", "Signal"), c.sig + " dBm"], l.poe != null && [L("PoE fourni", "PoE supplied"), num(l.poe, 1) + " W"], l.err != null && [L("Erreurs du port", "Port errors"), num(l.err)],
+      (l.net || l.vlan) && [L("Réseau", "Network"), [l.net, l.vlan && "VLAN " + l.vlan].filter(Boolean).join(", ")],
+      l.wifi && (l.sig ?? c?.sig) != null && [L("Signal", "Signal"), num(l.sig ?? c.sig) + " dBm"], l.poe != null && [L("PoE fourni", "PoE supplied"), num(l.poe, 1) + " W"], l.err != null && [L("Erreurs du port", "Port errors"), num(l.err)],
       n.model && [L("Modèle", "Model"), n.model], n.brand && [L("Marque", "Brand"), n.brand], (n.ip || c?.ip) && [L("Adresse IP", "IP address"), n.ip || c.ip],
       c?.oui && [L("Fabricant", "Maker"), c.oui], c?.uptime && [L("Connecté depuis", "Connected for"), ago(c.uptime)], n.err && [L("Lecture SNMP", "SNMP reading"), fault(n.err)],
     ].filter(Boolean), sig = JSON.stringify(rows.map(r => [r[0], r[1]?.textContent ?? r[1]]));
@@ -225,7 +234,7 @@ export default function (root) {
   function form(n) {
     const known = client(n.id), conf = S.conf?.topo?.nodes?.[n.id] || {}, own = (known ? S.conf?.devices?.[n.id] : conf) || {}, kind = known ? "type" : "icon", free = !FIXED.includes(n.k), away = below(n.id);
     const name = h("input", { maxlength: 60, value: own.name || "", placeholder: title(n) }), type = h("select", opt("", L("Automatique", "Automatic"), own[kind] || ""), Object.entries(TYPES()).map(([k, t]) => opt(k, t, own[kind] || "")));
-    const par = h("select", opt("", L("Automatique", "Automatic"), conf.parent || ""), byName(S.topo.nodes.filter(x => !away.has(x.id) && x.k !== "net" && x.k !== "wan")).map(x => opt(x.id, title(x), conf.parent || "")));
+    const par = h("select", { id: "tparent" }, opt("", L("Automatique", "Automatic"), conf.parent || ""), byName(S.topo.nodes.filter(x => !away.has(x.id) && x.k !== "net" && x.k !== "wan")).map(x => opt(x.id, title(x), conf.parent || "")));
     const port = h("input", { type: "number", min: 0, max: 9999, value: conf.port ?? "" }), groups = [...new Set(S.topo.nodes.map(x => x.group).filter(Boolean))], grp = h("input", { maxlength: 40, value: conf.group || "", list: "tgroups" }), hid = h("input", { type: "checkbox", role: "switch", checked: !!conf.hidden });
     const links = (S.topo.links || []).filter(l => l.how === "manual" && (l.a === n.id || l.b === n.id));
     const send = async e => {
@@ -253,7 +262,7 @@ export default function (root) {
       return h("li" + (p.up ? ".up" : "") + (p.errors > 0 ? ".err" : ""), { title: say }, h("b", p.i), h("span", p.up ? at.map(title).join(", ") || L("actif", "up") : L("libre", "down")), h("small", p.up ? speed(p.speed) : ""), n.k === "sw" && p.poe > 0 && S.conf?.actions?.enabled && h("button.icon", { type: "button", title: L("Redémarrer l'alimentation", "Restart the power"), "aria-label": L(`Redémarrer l'alimentation du port ${p.i}`, `Restart the power of port ${p.i}`), onclick: async () => (await import("../actions.js")).run("poe", { mac: n.id, port: p.i }) }, icon("bolt")));
     })));
   }
-  const legend = () => [h("ul.tleg",
+  const legend = () => [rich && h("ul.tleg", [[100, L("Moins de 1 Gb/s ou vitesse inconnue", "Below 1 Gb/s or unknown speed")], [1000, "1 Gb/s"], [2500, L("2,5 ou 5 Gb/s", "2.5 or 5 Gb/s")], [10000, L("10 Gb/s et plus", "10 Gb/s and above")]].map(([v, t]) => h("li", h("i.b" + band(v)), t))), h("ul.tleg",
     [["sure", L("Trait plein : liaison lue dans un équipement", "Solid line: link read from equipment")], ["maybe", L("Pointillé : liaison déduite ou inconnue", "Dotted line: inferred or unknown link")], ["fd", L("Tirets descendants : données reçues", "Dashes going down: data received")], ["fu", L("Tirets montants : données envoyées", "Dashes going up: data sent")], ["man", L("Trait violet : lien que vous avez ajouté", "Purple line: link you added")]].map(([k, t]) => h("li", h("i." + k), t))),
     h("p.hint", L("Cliquez sur un élément pour ses détails. La molette agrandit, glisser déplace le plan, le bouton sous un équipement replie sa branche.", "Click an item for its details. The wheel zooms, dragging moves the map, the button under an equipment folds its branch.")),
     h("p.hint", L("« Boîtier non identifié » : plusieurs appareils sont vus sur un même port, il y a donc un switch ou un hôte de machines virtuelles entre les deux.", "“Unidentified box”: several devices are seen on one port, so a switch or a virtual machine host sits in between."), " ", h("a", { href: "#/settings/switches" }, L("Lire vos commutateurs en SNMP", "Read your switches over SNMP")))];
@@ -273,15 +282,30 @@ export default function (root) {
     if (!at.length) return toast(L("Aucun élément déplacé", "Nothing was moved"), "warn");
     moved.clear(); store({ nodes: Object.fromEntries(at.map(([id]) => [id, { x: null, y: null }])) }, L("Disposition automatique rétablie", "Automatic layout restored")).then(ok => { if (ok) free = false; });
   };
+  async function send(kind) {
+    const N = lay.nodes, when = Date.now(); if (!N.length) return toast(L("Rien à exporter", "Nothing to export"), "warn");
+    try {
+      if (kind === "json") {
+        const real = new Set((S.topo?.nodes || []).filter(n => all || !n.hidden).map(n => n.id));
+        return give(JSON.stringify(record(S.topo.nodes.filter(n => real.has(n.id)), (S.topo.links || []).filter(l => real.has(l.a) && real.has(l.b)), client, when), null, 2), file(kind, when), "application/json");
+      }
+      const x1 = Math.min(...N.map(n => n.x - n.w / 2)), y1 = Math.min(...N.map(n => n.y)), x2 = Math.max(...N.map(n => n.x + n.w / 2)), y2 = Math.max(...N.map(n => n.y + n.h));
+      const pic = toSvg(stage, [x1, y1, x2 - x1, y2 - y1], L("Plan du réseau", "Network map"));
+      give(kind === "svg" ? pic.text : await toPng(pic), file(kind, when), "image/svg+xml");
+    } catch { toast(L("Le navigateur n'a pas pu créer le fichier", "The browser could not create the file"), "bad"); }
+  }
   const more = h("div.tools.tedit", { hidden: true }, h("button", { onclick: addNode }, icon("plus"), L("Équipement", "Equipment")), h("button", { onclick: addLink }, icon("link"), L("Lien", "Link")), h("button", { onclick: tidy }, L("Ranger automatiquement", "Tidy automatically")), h("span.hint", L("Glissez un élément pour le déplacer, ou flèches du clavier. Sa branche le suit.", "Drag an item to move it, or use the arrow keys. Its branch follows.")));
   const box = h("div.tmap", svg, h("div.tzoom", small(L("Agrandir", "Zoom in"), "+", () => zoom(1.25)), small(L("Réduire", "Zoom out"), "−", () => zoom(.8)), small(L("Tout voir", "Fit"), "full", fit)));
   fill(root, h("header.head", h("h1", L("Topologie", "Topology")), count),
-    h("div.tools", h("label.search", find), toggle(L("Modifier", "Edit"), "edit", () => edit, () => { edit = !edit; more.hidden = !edit; side._s = null; mark(); inspect(); }),
+    h("div.tools", h("label.search", find), pen = toggle(L("Modifier", "Edit"), "edit", () => edit, () => editing(!edit)),
+      toggle(L("Vue avancée", "Advanced view"), "link", () => rich, () => { rich = !rich; try { localStorage.setItem(MODE, rich ? "advanced" : "simple"); } catch { /* navigation privée */ } side._s = null; draw(); fit(); }),
       toggle(L("Voir les masqués", "Show hidden"), "eye", () => all, () => { all = !all; draw(); }),
-      h("button", { onclick: () => { closed = new Set(lay.nodes.some(n => n.total && !FIXED.includes(n.k) && !closed.has(n.id)) ? lay.nodes.filter(n => n.total && !FIXED.includes(n.k)).map(n => n.id) : []); keep(); draw(); fit(); } }, icon("table"), L("Tout replier ou déplier", "Fold or unfold all"))),
+      h("button", { onclick: () => { closed = new Set(lay.nodes.some(n => n.total && !FIXED.includes(n.k) && !closed.has(n.id)) ? lay.nodes.filter(n => n.total && !FIXED.includes(n.k)).map(n => n.id) : []); keep(); draw(); fit(); } }, icon("table"), L("Tout replier ou déplier", "Fold or unfold all")),
+      h("span.texp", { role: "group", "aria-label": L("Exporter le plan", "Export the map") }, h("span.n2", L("Exporter", "Export")), ["svg", "png", "json"].map(k => h("button", { onclick: () => send(k) }, k.toUpperCase())))),
     more, none, h("div.tgrid", box, side), lost);
   const size = new ResizeObserver(() => { if (view && !free) fit(); else if (!view) draw(); });
   size.observe(svg); draw();
-  const off = on("topo net conf", () => { if (!grab?.node || !dragged) draw(); });
+  let want = query?.get("at"); const seek = () => { if (want && S.topo?.nodes.some(n => n.id === want)) { const id = want; want = null; settle(id); } }; seek();
+  const off = on("topo net conf", () => { if (!grab?.node || !dragged) draw(); seek(); });
   return () => { off(); size.disconnect(); clearTimeout(later); };
 }

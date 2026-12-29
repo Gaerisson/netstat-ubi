@@ -16,7 +16,7 @@ from functools import lru_cache
 from urllib.parse import urlencode
 
 from .net import Client, code
-from .parse import parse
+from .parse import parse, threat
 
 
 @lru_cache(20000)
@@ -261,12 +261,14 @@ class Geo:
 
 
 class Syslog:
-    def __init__(self, store, domains, geo, senders=(), queue_max=20000):
+    def __init__(self, store, domains, geo, senders=(), queue_max=20000, threats=None):
+        self.threats = threats
         self.store, self.domains, self.geo, self.senders = store, domains, geo, set(senders)
         self.q = queue.Queue(queue_max)
         self.received = self.dropped = self.unknown = self.rejected = self.firewall = 0
         self.rejected_from = self.last = self.last_event = None
         self.delay, self.skew = 0, False
+        self.api = {"n": 0, "refused": 0, "last": None}
 
     def receive(self, raw, sender):
         if sender not in self.senders:
@@ -280,6 +282,21 @@ class Syslog:
             self.q.put_nowait((now, raw))
         except queue.Full:
             self.dropped += 1
+
+    def take(self, l, refused=0):
+        """Événements venus de l'API, déjà lus ; rend le nombre de ceux que la file n'a pas pu prendre."""
+        now, lost = time.time(), 0
+        for e in l:
+            try:
+                self.q.put_nowait((now, e))
+            except queue.Full:
+                lost += 1
+        self.api["n"] += len(l) - lost
+        self.api["refused"] += refused
+        if len(l) > lost:
+            self.api["last"] = int(now * 1000)
+        self.dropped += lost
+        return lost
 
     def listen(self, port, stop):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -304,8 +321,14 @@ class Syslog:
             pass
 
     def _one(self, now, raw):
-        e = parse(raw.decode("utf8", "replace").strip("\r\n\0 "), now)
+        if isinstance(raw, dict):
+            return self._keep(raw) if raw.get("k") != "ips" else self.threats and self.threats.add(raw)
+        line = raw.decode("utf8", "replace").strip("\r\n\0 ")
+        e = parse(line, now)
         if e is None:
+            own = self.threats and threat(line)
+            if own:
+                return self.threats.add(own)
             self.unknown += 1
             return
         if e == "ignore":
@@ -316,10 +339,15 @@ class Syslog:
         self.skew = abs(now - e["t"] / 1000) > 300
         if self.skew:  # horloge ou fuseau de la passerelle décalé : l'heure de réception est la seule sûre
             e["t"], self.delay = int(now * 1000), 0
+        self._keep(e)
+
+    def _keep(self, e):
         e["k"] = "fw"
         e["dom"] = self.domains.get(e["src"], e["dst"]) if e["s"] == "out" else ""
         e["cc"] = self.geo.get(e["src"] if e["s"] == "in" else e["dst"])
         self.store.add(e)
+        if self.threats:
+            self.threats.add(e)
 
     def loop(self, stop):
         while not stop.is_set():

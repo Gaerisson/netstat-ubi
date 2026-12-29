@@ -10,22 +10,32 @@ from .net import Client, code
 RULES = {
     "wan_down": ("bad", None, 15), "wan_switch": ("warn", None, 0), "wan_lat": ("warn", 100, 60), "gw_cpu": ("warn", 90, 60), "gw_temp": ("bad", 85, 60),
     "ap_down": ("warn", None, 60), "new_dev": ("info", None, 0), "lan_out": ("bad", None, 0), "burst": ("warn", 600, 0), "silent": ("warn", 15, 0),
-    "source": ("warn", None, 120), "disk": ("bad", None, 0), "mon_down": ("bad", None, 0), "cert_exp": ("warn", 14, 0),
+    "source": ("warn", None, 120), "disk": ("bad", None, 0), "mon_down": ("bad", None, 0), "cert_exp": ("warn", 14, 0), "outage": ("warn", 2, 0),
+    "scan": ("warn", 15, 0), "sweep": ("warn", 20, 0), "inner": ("bad", 20, 0), "flood": ("bad", 3000, 0), "risky": ("warn", None, 0), "ips": ("warn", None, 0),
 }
 TEXT = {
     "fr": {"wan_down": "Connexion Internet coupée : {name}", "wan_switch": "Internet passe maintenant par {name}", "wan_lat": "Latence élevée sur {name} : {value} ms",
            "gw_cpu": "Processeur de la passerelle à {value} %", "gw_temp": "Passerelle à {value} °C", "ap_down": "Équipement hors ligne : {name}",
            "new_dev": "Nouvel appareil sur le réseau : {name} {ip}", "lan_out": "{name} a atteint Internet alors qu'il doit rester en local",
            "burst": "{value} connexions bloquées en une minute", "silent": "Aucun journal du pare-feu depuis {value} min", "source": "Source injoignable : {name}",
-           "disk": "Écriture impossible sur le disque", "mon_down": "Service injoignable : {name}", "cert_out": "Certificat expiré : {name}", "cert_exp": "Certificat bientôt expiré : {name}, {value} j",
+           "disk": "Écriture impossible sur le disque", "mon_down": "Service injoignable : {name}", "outage": "Panne signalée chez {name}", "cert_out": "Certificat expiré : {name}", "cert_exp": "Certificat bientôt expiré : {name}, {value} j",
+           "scan": "Balayage de ports par {name} : {count} ports essayés, dont au moins un ouvert", "sweep": "Balayage d'adresses par {name} sur le port {port}",
+           "inner": "{name} explore le réseau : {count} cibles en quelques minutes", "flood": "Rafale entrante : {value} connexions en une minute, {sources} sources",
+           "risky": "{name} contacte pour la première fois {dst} sur le port {port}", "ips": "Menace vue par la passerelle, non bloquée : {name}",
            "test": "Message d'essai : les alertes arrivent bien", "over": "Terminé : "},
     "en": {"wan_down": "Internet connection down: {name}", "wan_switch": "Internet now goes through {name}", "wan_lat": "High latency on {name}: {value} ms",
            "gw_cpu": "Gateway processor at {value}%", "gw_temp": "Gateway at {value} °C", "ap_down": "Equipment offline: {name}",
            "new_dev": "New device on the network: {name} {ip}", "lan_out": "{name} reached the Internet although it must stay local",
            "burst": "{value} blocked connections within a minute", "silent": "No firewall log for {value} min", "source": "Source unreachable: {name}",
-           "disk": "Cannot write to the disk", "mon_down": "Service unreachable: {name}", "cert_out": "Certificate expired: {name}", "cert_exp": "Certificate expiring soon: {name}, {value} d",
+           "disk": "Cannot write to the disk", "mon_down": "Service unreachable: {name}", "outage": "Outage reported by {name}", "cert_out": "Certificate expired: {name}", "cert_exp": "Certificate expiring soon: {name}, {value} d",
+           "scan": "Port scan by {name}: {count} ports tried, at least one open", "sweep": "Address sweep by {name} on port {port}",
+           "inner": "{name} is probing the network: {count} targets within minutes", "flood": "Inbound burst: {value} connections within a minute, {sources} sources",
+           "risky": "{name} contacts {dst} on port {port} for the first time", "ips": "Threat seen by the gateway, not blocked: {name}",
            "test": "Test message: alerts are getting through", "over": "Over: "},
 }
+
+
+SEV, BRIEF = ("info", "warn", "bad"), 3600
 
 
 class _Blank(dict):
@@ -56,6 +66,7 @@ class Alerts:
     def __init__(self, conf, store, notify, clock=time.time):
         self.conf, self.store, self.notify, self.clock = conf, store, notify, clock
         self.state, self.last, self.wan, self.lock = {}, {}, None, threading.Lock()
+        self.brief = []     # alertes d'un instant, gardées le temps de couvrir les écrans
         for a in store.alerts(1000):
             if a["end"] is None:
                 store.alert_close(a["i"])
@@ -72,6 +83,37 @@ class Alerts:
         with self.lock:
             return [{"kind": k, "sev": s["sev"], "dev": d, "data": s["data"], "t": s["t"]} for (k, d), s in self.state.items() if s["id"]]
 
+    def wall(self):
+        """Alertes qui couvrent les écrans d'affichage : la plus grave, puis la plus récente, en premier."""
+        w, now = self.conf["alerts"]["wall"], self.clock()
+        if not w["on"]:
+            return []
+        def shown(a, brief):
+            want = self.conf["alerts"]["rules"].get(a["kind"], {}).get("wall", "")
+            if want == "no" or want != "yes" and SEV.index(a["sev"]) < SEV.index(w["min"]):
+                return False
+            limit = w["secs"] or (BRIEF if brief else 0)
+            return not limit or now - a["t"] / 1000 <= limit
+        with self.lock:
+            self.brief = [a for a in self.brief if now - a["t"] / 1000 <= BRIEF]
+            l = [{"kind": k, "sev": s["sev"], "dev": d, "data": s["data"], "t": s["t"]} for (k, d), s in self.state.items() if s["id"] and not s.get("ack")]
+            l = [a for a in l if shown(a, False)] + [a for a in self.brief if shown(a, True)]
+        return sorted(l, key=lambda a: (SEV.index(a["sev"]), a["t"]), reverse=True)[:20]
+
+    def ack(self, items):
+        """Vu : l'alerte quitte tous les écrans mais reste en cours. Une nouvelle ouverture la remontre."""
+        n = 0
+        with self.lock:
+            for a in items:
+                s = self.state.get((a["kind"], a["dev"]))
+                if s and s["id"] and s["t"] == a["t"] and not s.get("ack"):
+                    s["ack"] = True
+                    n += 1
+                kept = [x for x in self.brief if (x["kind"], x["dev"], x["t"]) != (a["kind"], a["dev"], a["t"])]
+                n += len(self.brief) - len(kept)
+                self.brief = kept
+        return n > 0
+
     def _send(self, kind, sev, dev, data, now):
         """Un même sujet n'est pas renvoyé avant la fin du délai de répit."""
         if now - self.last.get((kind, dev), 0) < self.conf["alerts"]["cooldown"] * 60:
@@ -84,6 +126,7 @@ class Alerts:
         r = self.rule(kind)
         if r["on"] and self._send(kind, r["sev"], dev, data, now):
             self.store.alert_close(self.store.alert_open(kind, r["sev"], dev, data))
+            self.brief = (self.brief + [{"kind": kind, "sev": r["sev"], "dev": dev, "data": data, "t": int(now * 1000)}])[-50:]
 
     def _facts(self, f):
         """Conditions vraies en ce moment, et familles dont on ne sait rien (source muette) : celles-là gardent leur état."""
@@ -123,6 +166,12 @@ class Alerts:
             # un certificat court se renouvelle bien après le seuil habituel : on n'alerte que dans son dernier quart
             if x["days"] <= min(v("cert_exp"), (x.get("life") or 1e9) / 4):
                 on["cert_exp", x["id"]] = {"name": x["name"], "value": x["days"]}
+        o = f.get("outages", ())
+        if o is None:
+            blind.add("outage")
+        for x in o or ():
+            if x["level"] >= max(1, v("outage")):
+                on["outage", x["id"]] = {"name": x["name"], "value": x["level"]}
         return on, blind
 
     def check(self, f):
@@ -132,6 +181,8 @@ class Alerts:
                 self._event("new_dev", d["id"], {"name": d["name"], "ip": d.get("ip", "")}, now)
             for d in f["lan_out"]:
                 self._event("lan_out", d["id"], {"name": d["name"]}, now)
+            for d in f.get("threats", ()):
+                self._event(d["kind"], d["src"], {**d["data"], "name": d["data"]["name"] if d["kind"] == "ips" else d.get("name") or d["src"]}, now)
             act = next((w for w in f["wans"] or () if w.get("active")), None)
             if act:
                 if self.wan and self.wan != act["id"]:

@@ -3,6 +3,9 @@
 // seules ses questions sans réponse en mémoire repartent par la passerelle et l'ISP.
 import { S, client, nameOf, wanOf, wanColor, isp } from "./state.js";
 import { L, rate } from "./i18n.js";
+import { thick } from "./cable.js";
+import { hue, bulk, speeds } from "./look.js";
+import { look } from "./flowset.js";
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const CACHE = 2;    // ms : une réponse DNS plus rapide vient de la mémoire du résolveur
 
@@ -30,8 +33,8 @@ export function flow(box, { filter, onpick } = {}) {
   cv.setAttribute("role", "img");
   cv.setAttribute("aria-label", L("Carte des connexions en direct entre vos appareils, le résolveur DNS, la passerelle et Internet. Le tableau donne le détail.", "Live map of connections between your devices, the DNS resolver, the gateway and the Internet. The table has the details."));
   box.replaceChildren(cv);
-  let W = 0, H = 0, col = {}, dots = [], bursts = [], nodes = [], wans = [], dns = null, raf = 0, seen = true, heat = new Map(), hover = null, rank = [], last = 0;
-  const css = () => { const g = getComputedStyle(document.documentElement); for (const k of ["ok", "no", "dns", "w1", "w2", "ink", "ink2", "ink3", "sf2", "ln", "sf", "warn", "ac"]) col[k] = g.getPropertyValue("--" + k).trim(); col.font = getComputedStyle(document.body).fontFamily; layout(); kick(); };
+  let W = 0, H = 0, col = {}, dots = [], bursts = [], nodes = [], wans = [], dns = null, foot = 0, raf = 0, seen = true, heat = new Map(), hover = null, rank = [], last = 0;
+  const css = () => { const g = getComputedStyle(document.documentElement); for (const k of ["ok", "no", "dns", "w1", "w2", "ink", "ink2", "ink3", "sf2", "ln", "sf", "warn", "ac", "in", "out", "lan"]) col[k] = g.getPropertyValue("--" + k).trim(); col.font = getComputedStyle(document.body).fontFamily; layout(); kick(); };
   const small = () => W < 620, gate = () => W * (small() ? .56 : .6), HALF = 17;
   const layout = () => {
     if (!W || !S.net) return;
@@ -40,15 +43,17 @@ export function flow(box, { filter, onpick } = {}) {
     // l'ordre reste stable tant que les mêmes appareils sont affichés : une carte qui bouge sans cesse ne se lit pas
     rank = [...rank.filter(i => want.includes(i)), ...want.filter(i => !rank.includes(i))];
     const gx = gate(), lx = small() ? 100 : Math.min(190, W * .22), more = on.length > rank.length, step = (H - (more ? 44 : 24)) / Math.max(1, rank.length);
-    const hasDns = !!S.status?.sources.adguard.on, floor = hasDns ? H * .74 : H;
+    const o = look(), hasDns = !!S.status?.sources.adguard.on, right = hasDns && o.dns === "right", floor = right ? H - 78 : hasDns ? H * .74 : H, fast = o.link ? speeds(S.topo?.nodes, S.net?.clients) : new Map();
+    const lx2 = W - (small() ? 92 : Math.min(190, W * .23));
+    foot = right ? H - 78 : H;
     const port = y => ({ x: gx - HALF, y: 26 + (y / H) * (floor - 52) });
-    dns = hasDns ? { x: lx + (gx - HALF - lx) * .56, y: H - 34, r: 19 } : null;
-    const place = (n) => { n.line = bend(n, port(n.y)); if (dns) n.ask = bend(n, { x: dns.x - dns.r, y: dns.y }); return n; };
+    dns = right ? { x: lx2, y: H - 34, r: 19, right } : hasDns ? { x: lx + (gx - HALF - lx) * .56, y: H - 34, r: 19 } : null;
+    const place = (n) => { n.line = bend(n, port(n.y)); if (dns) n.ask = right ? [...bend(n, { x: gx - 40, y: dns.y }), [dns.x - dns.r, dns.y]] : bend(n, { x: dns.x - dns.r, y: dns.y }); n.wide = fast.get(n.ip) ? thick(fast.get(n.ip)) : 1; n.big = n.rest ? 0 : bulk(o.size === "rate" ? (n.c?.down || 0) + (n.c?.upl || 0) : score.get(n.ip), o.size); return n; };
     nodes = rank.map((ip, i) => place({ ip, x: lx, y: 12 + step * (i + .5), name: nameOf(ip) || ip, c: client(ip) }));
     if (more) nodes.push(place({ ip: "", x: lx, y: H - 14, name: L(`et ${on.length - rank.length} autres`, `and ${on.length - rank.length} more`), rest: true }));
-    if (dns) dns.up = bend({ x: dns.x + dns.r, y: dns.y }, { x: gx - HALF, y: H - 44 });
-    const l = S.net.wans, rx = W - (small() ? 92 : Math.min(190, W * .23));
-    wans = l.map((w, i) => { const y = H * (i + .5) / l.length, v = isp(w.id) || w, n = { id: w.id, x: rx, y, name: w.name, v, up: v.up, active: v.active, color: wanColor(w.id) }; n.tint = col[i ? "w2" : "w1"]; n.line = bend({ x: gx + HALF, y: H / 2 + (y - H / 2) * .6 }, n); return n; });
+    if (dns) dns.up = right ? bend({ x: dns.x - 13, y: dns.y - 14 }, { x: gx + HALF, y: foot - 24 }) : bend({ x: dns.x + dns.r, y: dns.y }, { x: gx - HALF, y: H - 44 });
+    const l = S.net.wans, rx = lx2;
+    wans = l.map((w, i) => { const y = foot * (i + .5) / l.length, v = isp(w.id) || w, n = { id: w.id, x: rx, y, name: w.name, v, up: v.up, active: v.active, color: wanColor(w.id) }; n.tint = col[i ? "w2" : "w1"]; n.line = bend({ x: gx + HALF, y: foot / 2 + (y - foot / 2) * .6 }, n); return n; });
   };
   const node = ip => nodes.find(n => n.ip === ip) || nodes.find(n => n.rest) || nodes.at(-1);
   const exit = id => wans.find(x => x.id === id) || wans.find(x => x.active) || wans[0];
@@ -61,7 +66,7 @@ export function flow(box, { filter, onpick } = {}) {
     if (r.s === "dns" && dns) {
       const ask = dev.ask;
       if (r.b || !wan || !(r.ms >= CACHE)) return { path: route(ask), hit: ["dns"], end: dns };
-      return { path: route(ask, [[dns.x + dns.r, dns.y]], dns.up, cross(dns.up, wan.line), wan.line), hit: ["dns", wan.id], end: wan };
+      return { path: route(ask, dns.right ? [] : [[dns.x + dns.r, dns.y]], dns.up, cross(dns.up, wan.line), wan.line), hit: ["dns", wan.id], end: wan };
     }
     if (r.s === "lan") { const to = node(r.dst); if (to === dev || !to) return null; const b = back(to.line), edge = [[gate(), dev.line.at(-1)[1]], [gate(), b[0][1]]]; return { path: route(dev.line, ...(r.b ? [] : [edge, b])), hit: [to.ip], end: to }; }
     if (!wan) return null;
@@ -71,7 +76,7 @@ export function flow(box, { filter, onpick } = {}) {
   const add = r => {
     if (filter && !filter(r) || !nodes.length || dots.length > 170) return;
     const t = trip(r);
-    if (t) dots.push({ r, ...t, stop: r.b, k: r.b ? "no" : r.s === "dns" ? "dns" : "ok", t: performance.now() + Math.random() * 1000 * (S.conf?.refresh.ui || 1), big: Math.min(3, Math.log2(r.n || 1)), src: r.s === "in" ? "" : r.src });
+    if (t) dots.push({ r, ...t, stop: r.b, k: hue(r, look().hue), t: performance.now() + Math.random() * 1000 * (S.conf?.refresh.ui || 1), big: Math.min(3, Math.log2(r.n || 1)), src: r.s === "in" ? "" : r.src });
   };
   const trace = (pts, a = 0) => { c.beginPath(); c.moveTo(pts[a][0], pts[a][1]); for (let i = a + 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]); c.stroke(); };
   const warm = (k, T, ms = 900) => Math.max(0, 1 - (T - (heat.get(k) ?? -9e9)) / ms);
@@ -86,7 +91,7 @@ export function flow(box, { filter, onpick } = {}) {
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.lineCap = "round";
     for (const n of nodes) {
       const w = warm("s" + n.ip, T, 1600), on = hover === n;
-      c.lineWidth = on ? 2 : 1 + w * .6; c.strokeStyle = on ? col.ac : w > 0 ? col.ink3 : col.ln; c.globalAlpha = on ? 1 : .55 + w * .3; trace(n.line);
+      c.lineWidth = (on ? 1 : w * .6) + n.wide; c.strokeStyle = on ? col.ac : w > 0 ? col.ink3 : col.ln; c.globalAlpha = on ? 1 : .55 + w * .3; trace(n.line);
       if (n.ask) { const q = warm("q" + n.ip, T, 1600); c.lineWidth = 1; c.strokeStyle = col.dns; c.globalAlpha = on ? .8 : .1 + q * .35; trace(n.ask); }
     }
     if (dns) { c.strokeStyle = col.dns; c.lineWidth = 1.5; c.globalAlpha = .4; trace(dns.up); }
@@ -102,9 +107,9 @@ export function flow(box, { filter, onpick } = {}) {
     }
     // la passerelle : les deux montants du logo
     const g = warm("gate", T, 500);
-    c.globalAlpha = 1; c.fillStyle = col.sf2; c.strokeStyle = g > 0 ? col.no : col.ln; c.lineWidth = 1 + g; c.beginPath(); c.roundRect(gx - HALF, 8, HALF * 2, H - 16, HALF); c.fill(); c.stroke();
+    c.globalAlpha = 1; c.fillStyle = col.sf2; c.strokeStyle = g > 0 ? col.no : col.ln; c.lineWidth = 1 + g; c.beginPath(); c.roundRect(gx - HALF, 8, HALF * 2, foot - 16, HALF); c.fill(); c.stroke();
     c.fillStyle = col.ink; c.globalAlpha = .85;
-    for (const d of [-10, 10]) { c.beginPath(); c.roundRect(gx + d - 2, 24, 4, H - 48, 2); c.fill(); }
+    for (const d of [-10, 10]) { c.beginPath(); c.roundRect(gx + d - 2, 24, 4, foot - 48, 2); c.fill(); }
     if (dns) {
       const q = warm("dns", T);
       c.globalAlpha = .16 + q * .2; c.fillStyle = col.dns; c.beginPath(); c.arc(dns.x, dns.y, dns.r + 3 + q * 5, 0, 7); c.fill();
@@ -116,7 +121,7 @@ export function flow(box, { filter, onpick } = {}) {
     const live = [];
     for (const d of dots) {
       if (T < d.t) { live.push(d); continue; }
-      const speed = Math.max(.32, d.path.total / 1500), run = calm.matches ? d.path.total : (T - d.t) * speed;
+      const speed = Math.max(.32, d.path.total / 1500), run = calm.matches ? d.path.total : (T - d.t) * speed * look().pace;
       if (!d.lit) { d.lit = true; if (d.src) heat.set((d.k === "dns" || d.r.s === "dns" ? "q" : "s") + (node(d.src)?.ip ?? ""), T); }
       if (run >= d.path.total) {
         const [x, y] = d.path.pts.at(-1);
@@ -144,9 +149,10 @@ export function flow(box, { filter, onpick } = {}) {
     c.globalAlpha = 1; c.textBaseline = "middle";
     for (const n of nodes) {
       const w = warm(n.ip, T, 700);
-      c.textAlign = "right"; c.fillStyle = n.rest ? col.ink3 : col.ink; c.font = `${hover === n ? 600 : 400} ${small() ? 12 : 13.5}px ${col.font}`; c.fillText(cut(n.name, n.x - 18), n.x - 13, n.y);
+      c.textAlign = "right"; c.fillStyle = n.rest ? col.ink3 : col.ink; c.font = `${hover === n ? 600 : 400} ${small() ? 12 : 13.5}px ${col.font}`; c.fillText(cut(n.name, n.x - 22), n.x - 15 - (n.big || 0) * 3, n.y);
       if (n.rest) continue;
-      c.fillStyle = col.sf; c.strokeStyle = w > 0 ? col.ok : n.c?.lan ? col.warn : col.ink3; c.lineWidth = 2; c.beginPath(); c.arc(n.x, n.y, 4.5 + w * 2.5, 0, 7); c.fill(); c.stroke();
+      c.fillStyle = col.sf; c.strokeStyle = w > 0 ? col.ok : n.c?.lan ? col.warn : col.ink3; c.lineWidth = 2; c.beginPath(); c.arc(n.x, n.y, 4.5 + n.big * 6 + w * 2.5, 0, 7); c.fill(); c.stroke();
+      if (n.big > 0) { c.fillStyle = c.strokeStyle; c.globalAlpha = .35; c.fill(); c.globalAlpha = 1; }
     }
     for (const n of wans) {
       const w = warm(n.id, T, 700), tx = n.x + 17, tw = W - tx - 4, off = n.up === false;
@@ -160,6 +166,7 @@ export function flow(box, { filter, onpick } = {}) {
     if (dots.length || bursts.length || flowing) kick();
   };
   function kick() { if (!raf && seen && W && !document.hidden) raf = requestAnimationFrame(frame); }
+  const relook = () => { dots = []; bursts = []; layout(); kick(); };
   const ro = new ResizeObserver(() => { const w = box.clientWidth, ht = box.clientHeight; if (!w || !ht || (w === W && ht === H)) return; W = w; H = ht; const d = Math.min(2, devicePixelRatio || 1); cv.width = W * d; cv.height = H * d; cv.style.width = W + "px"; cv.style.height = H + "px"; dots = []; bursts = []; layout(); kick(); });
   const io = new IntersectionObserver(e => { seen = e.at(-1).isIntersecting; if (seen) kick(); });
   const hitAt = e => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; return nodes.find(n => !n.rest && x < n.x + 14 && Math.abs(y - n.y) < 13); };
@@ -167,8 +174,8 @@ export function flow(box, { filter, onpick } = {}) {
   cv.addEventListener("pointerleave", () => { hover = null; kick(); });
   cv.addEventListener("click", e => { const n = hitAt(e); if (n && onpick) onpick(n.ip); });
   document.addEventListener("visibilitychange", kick);
-  ro.observe(box); io.observe(box); addEventListener("theme", css); css();
-  const geo = () => JSON.stringify([rank, wans.map(w => w.id), !!dns, nodes.length]);
+  ro.observe(box); io.observe(box); addEventListener("theme", css); addEventListener("look", relook); css();
+  const geo = () => JSON.stringify([look().dns, rank, wans.map(w => w.id), !!dns, nodes.length]);
   return {
     rows() { if (seen && !document.hidden && !S.frozen) { S.fresh.slice(-60).forEach(add); kick(); } },
     net() {
@@ -176,6 +183,6 @@ export function flow(box, { filter, onpick } = {}) {
       if (geo() !== was) dots = dots.flatMap(d => { const t = trip(d.r); return t ? [{ ...d, ...t }] : []; });    // les lignes ont bougé : les points les suivent
       kick();
     },
-    stop() { ro.disconnect(); io.disconnect(); removeEventListener("theme", css); document.removeEventListener("visibilitychange", kick); cancelAnimationFrame(raf); raf = 0; seen = false; },
+    stop() { ro.disconnect(); io.disconnect(); removeEventListener("theme", css); removeEventListener("look", relook); document.removeEventListener("visibilitychange", kick); cancelAnimationFrame(raf); raf = 0; seen = false; },
   };
 }

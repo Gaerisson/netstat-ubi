@@ -152,6 +152,13 @@ class Aggregates(Base):
         self.st.add(ev(self.now)); self.st.name_domain("192.168.1.2", "203.0.113.1", "a.example")
         self.assertEqual(self.top()["dst"], [["a.example", 1, 0]])
 
+    def test_exposed_groups_the_risky_connections_that_got_through(self):
+        s, t = self.st, self.now
+        for k in ({"p": 23, "pr": "TCP"}, {"p": 23, "pr": "TCP", "sp": 9}, {"p": 443, "pr": "TCP"}, {"p": 23, "pr": "TCP", "b": 1}):
+            s.add(ev(t, **k))
+        s.flush(True)
+        self.assertEqual([(r["src"], r["p"], r["x"], r["n"]) for r in s.exposed()], [("192.168.1.2", 23, "3clear", 2)])
+
     def test_hidden_devices_leave_the_tops(self):
         self.st.add(ev(self.now)); self.st.add(ev(self.now, src="192.168.1.9", dst="203.0.113.7"))
         self.assertEqual(self.top(hide={"192.168.1.9"})["dst"], [["203.0.113.1", 1, 0]])
@@ -179,6 +186,11 @@ class More(Base):
         self.st.measure({"rx:WAN": 10, "x": None}); self.now += 60; self.st.measure({"rx:WAN": 30})
         self.assertEqual([p[1] for p in self.st.series("rx:WAN", 3600, 10)["points"]], [20.0])
         self.now += 40 * 86400; self.st.purge(); self.assertEqual(self.st.series("rx:WAN", 90 * 86400, 10)["points"], [])
+
+    def test_wifi_measures_are_kept_two_weeks(self):
+        self.st.measure({"rx:WAN": 10, "apu:aa:01:5": 40, "apn:aa:01": 3}); self.now += 15 * 86400; self.st.flush(True); self.st.purge()
+        left = lambda k: len(self.st.series(k, 30 * 86400, 10)["points"])
+        self.assertEqual((left("rx:WAN"), left("apu:aa:01:5"), left("apn:aa:01")), (1, 0, 0))
 
     def test_alert_history(self):
         i = self.st.alert_open("wan_down", "bad", "WAN", {"name": "A"}); self.now += 5; self.st.alert_close(i)
@@ -232,6 +244,55 @@ class World(Base):
             self.st.measure({"down:WAN": 80.0, "up:WAN": 8.0, "cpu": 50}); self.now += 60
         self.st.flush(True); v = self.st.volume(7)
         self.assertEqual(sum(r[1] for r in v), 1800); self.assertEqual(sum(r[2] for r in v), 180); self.assertRegex(v[0][0], r"^\d{4}-\d\d-\d\d$")
+
+
+class Lot7(Base):
+    def test_risk_is_stored_and_searchable(self):
+        self.st.add(ev(self.now, s="in", p=22)); self.st.add(ev(self.now, p=21)); self.st.add(ev(self.now)); self.st.flush(True)
+        self.assertEqual([r["x"] for r in self.st.search("", risk="3")["rows"]], ["3admin"])
+        self.assertEqual(self.st.search("", risk="2")["total"], 1)
+        self.assertEqual(self.st.search("", risk="23")["total"], 2)
+
+    def test_rows_from_before_have_no_level(self):
+        self.st.add(ev(self.now)); self.st.close()
+        c = sqlite3.connect(self.path); c.execute("alter table ev drop column x"); c.commit(); c.close()
+        self.st = self.new()
+        self.assertNotIn("x", self.st.search("")["rows"][0]); self.assertEqual(self.st.search("", risk="1")["total"], 0)
+
+    def test_column_filters_combine(self):
+        self.st.add(ev(self.now, src="192.168.1.2", dom="a.example")); self.st.add(ev(self.now, src="192.168.1.3", dom="a.example", rule="Autre"))
+        self.st.add(ev(self.now, src="192.168.1.2", dst="203.0.113.9")); self.st.flush(True)
+        n = lambda **k: self.st.search("", **k)["total"]
+        self.assertEqual(n(src="1.2"), 2); self.assertEqual(n(src="1.2", dst="a.ex"), 1)
+        self.assertEqual(n(rule="autre"), 1); self.assertEqual(n(src="%"), 0)
+        self.assertEqual(n(src="nom", srcips=["192.168.1.3"]), 1)
+
+    def test_destinations_over_a_period(self):
+        for d in ("a.example", "a.example", "b.example"): self.st.add(ev(self.now, dom=d))
+        self.st.add(ev(self.now, dst="203.0.113.7", b=1)); self.st.add(ev(self.now, s="in")); self.st.add(ev(self.now, k="dns", s="dns", dom="c.example"))
+        self.st.flush(True)
+        self.assertCountEqual(self.st.tops("d", 3600), [["a.example", 2, 0, 1], ["b.example", 1, 0, 1], ["203.0.113.7", 0, 1, 1]])
+
+    def test_destination_named_after_the_fact_moves(self):
+        self.st.add(ev(self.now)); self.st.name_domain("192.168.1.2", "203.0.113.1", "late.example")
+        self.assertEqual(self.st.tops("d", 3600), [["late.example", 1, 0, 1]])
+
+    def test_start_of_the_counts(self):
+        self.assertIsNone(self.st.roll_since())
+        self.st.add(ev(self.now, dom="a.example")); h = int(self.now // 3600) * 3600000
+        self.assertEqual(self.st.roll_since(), h); self.st.flush(True); self.now += 7200
+        self.assertEqual(self.st.roll_since(), h)
+
+    def test_country_detail(self):
+        self.st.add(ev(self.now, cc="DE", dom="a.example")); self.st.add(ev(self.now, cc="DE", b=1, src="192.168.1.3"))
+        self.st.add(ev(self.now, cc="DE", s="in", src="203.0.113.5", dst="192.168.1.2", b=1)); self.st.add(ev(self.now, cc="FR", dst="203.0.113.8")); self.st.flush(True)
+        r = self.st.country("DE", 3600)
+        self.assertEqual((r["out"], r["in"]), ([1, 1], [0, 1]))
+        self.assertEqual({d[0]: d[1:] for d in r["devices"]}, {"192.168.1.2": [1, 1], "192.168.1.3": [0, 1]})
+        self.assertIn(["a.example", 1, 0], r["dst"]); self.assertEqual(r["port"][0], ["443/TCP", 1, 2])
+        self.assertEqual(self.st.country("DE", 3600, hide=["192.168.1.3"])["out"], [1, 0])
+        self.assertEqual(self.st.country("ZZ", 3600)["devices"], [])
+
 
 
 if __name__ == "__main__":

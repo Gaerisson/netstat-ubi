@@ -60,14 +60,16 @@ def probe(ip, port=161, ports=PORTS, wait=.7):
 class Scan:
     def __init__(self, probe=probe, rate=RATE):
         self.probe, self.rate, self.lock = probe, rate, threading.Lock()
-        self.net, self.total, self.done, self.on, self.found, self.halt = "", 0, 0, False, [], threading.Event()
+        self.net, self.total, self.done, self.on, self.found, self.halt, self.skipped = "", 0, 0, False, [], threading.Event(), []
 
-    def start(self, net):
-        n = subnet(net)
+    def start(self, net, skip=()):
+        """Lance la recherche ; les adresses de `skip` ne reçoivent aucun essai."""
+        n, skip = subnet(net), set(skip)
         with self.lock:
             if self.on:
                 return False
-            hosts = [str(x) for x in n.hosts()]
+            every = [str(x) for x in n.hosts()]
+            hosts, self.skipped = [x for x in every if x not in skip], [x for x in every if x in skip]
             self.net, self.total, self.done, self.on, self.found, self.halt = str(n), len(hosts), 0, True, [], threading.Event()
         threading.Thread(target=self._run, args=(hosts, self.halt), daemon=True, name="scan").start()
         return True
@@ -96,4 +98,4 @@ class Scan:
         known = known or {}
         with self.lock:
             l = sorted(self.found, key=lambda x: ipaddress.ip_address(x["ip"]))
-            return {"net": self.net, "on": self.on, "done": self.done, "total": self.total, "found": [{**x, "mac": x["mac"] or known.get(x["ip"], ("", ""))[1], "known": known.get(x["ip"], ("", ""))[0]} for x in l]}
+            return {"net": self.net, "on": self.on, "done": self.done, "total": self.total, "skipped": list(self.skipped), "found": [{**x, "mac": x.get("mac") or known.get(x["ip"], ("", ""))[1], "known": known.get(x["ip"], ("", ""))[0]} for x in l]}

@@ -22,6 +22,7 @@ NetStat Ubi queries your UniFi gateway **directly** and receives its firewall lo
 | Settings | Everything is set in the page, no file to edit |
 
 - French and English, six themes (four dark, two light), phone screens included.
+- Site names in tables open with one click; a blocked site asks for confirmation first.
 - Saved views opened by a `/v/name` link, with a full-screen mode for a wall display.
 - Optional UniFi actions, off by default: separate write key, code required, preview before each change, check on the gateway, undo.
 - Switches of any brand read over SNMP v2c or v3, read-only, if they follow the standard tables.
@@ -48,12 +49,11 @@ cd netstat-ubi
 docker compose up -d --build
 ```
 
-Open `http://MACHINE-ADDRESS:8095`. The wizard asks for:
+Open `http://MACHINE-ADDRESS:8095`. First choose who may open the page: open on your network (default) or with a password. The wizard then has three steps:
 
-1. **Who may open the page**: with a password (recommended) or open on your network.
-2. **Your gateway**: its address and a key created in UniFi Network, Integrations, Create New API Key. The key has the rights of the account that creates it: use a view-only account.
-3. **The firewall log**: it provides the live connections. The UniFi settings are described below.
-4. **The options**: theme, AdGuard Home.
+1. **Your gateway**: its address is searched for you (.1 and .254 of the network); you only paste a key created in UniFi Network, Integrations, Create New API Key. The key has the rights of the account that creates it: use a view-only account.
+2. **The firewall log**: it provides the live connections. The UniFi settings are described below.
+3. **The extras**: a button searches a private network for AdGuard Home, Proxmox, Nginx Proxy Manager, Uptime Kuma and Home Assistant, without trying any credential. Optional, like the theme.
 
 Complete the wizard right after starting: until then, the first person to open the page chooses the access.
 

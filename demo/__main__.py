@@ -3,7 +3,7 @@
 Tout tourne sur cette machine avec un réseau inventé (voir fake.py). Rien n'est envoyé ailleurs."""
 import io, json, os, random, sys, tempfile, threading, time
 from app.store import VOL
-from . import fake, modules, packets, switch
+from . import fake, modules, packets, switch, web
 
 sys.stdout.reconfigure(encoding="utf-8")
 SETUP = "--setup" in sys.argv     # montre l'assistant de premier démarrage au lieu du réseau déjà réglé
@@ -42,6 +42,13 @@ def history(app, net, hours=24):
     with app.store.dblock, app.store.db:
         for kind, sev, h, mins, d in past:
             app.store.db.execute("insert into alert(kind,sev,dev,data,t,end) values(?,?,?,?,?,?)", (kind, sev, "", json.dumps(d), int((now - h * 3600) * 1000), int((now - h * 3600 + mins * 60) * 1000)))
+    seen = [("scan", "198.51.100.9", "warn", 6, .4, 214, {"count": 46, "ports": [21, 22, 23, 80, 443, 445, 2222, 3389, 5060, 8080], "open": [443], "way": "in"}),
+            ("sweep", "198.51.100.70", "info", 15, .2, 61, {"count": 22, "port": 23, "open": [], "way": "in"}),
+            ("inner", "192.0.2.23", "bad", 2, .3, 38, {"count": 24, "port": 445, "open": [445], "way": "lan"}),
+            ("risky", "192.0.2.25", "warn", 4, .1, 3, {"dst": "198.51.100.44", "port": 23, "dom": "", "cc": app.geo.get("198.51.100.44"), "why": "3clear", "name": "198.51.100.44:23"})]
+    for kind, src, sev, h, long, n, d in seen:
+        app.store.threat_put({"i": None, "kind": kind, "src": src, "sev": sev, "first": int((now - h * 3600) * 1000), "last": int((now - (h - long) * 3600) * 1000), "n": n, "data": d, "done": 0})
+    app.threat_n = app.store.threat_count()
     meas = []
     for m in range(int(now // 60) - 7 * 1440, int(now // 60)):
         t = m * 60
@@ -49,6 +56,11 @@ def history(app, net, hours=24):
         meas += [("cpu", m, float(gw["system-stats"]["cpu"])), ("mem", m, float(gw["system-stats"]["mem"])), ("temp", m, gw["temperatures"][0]["value"]), ("clients", m, 17 + round(3 * fake.wave(1, t)))]
         for k, w in (("WAN", "wan1"), ("WAN2", "wan2")):
             meas += [(f"down:{k}", m, gw[w]["rx_bytes-r"] / 125000), (f"up:{k}", m, gw[w]["tx_bytes-r"] / 125000), (f"lat:{k}", m, gw[w]["latency"])]
+        if t > now - 86400 * 2:
+            for a, mac in enumerate((fake.AP1, fake.AP2)):
+                meas.append((f"apn:{mac}", m, 5 + round(3 * fake.wave(a, t))))
+                for b, (band, busy, noise, again) in enumerate((("2.4", 46, 22, 9.4), ("5", 18, 3, 2.1), ("6", 20, 3, 2.1))[:3 - a]):
+                    meas += [(f"{k}:{mac}:{band}", m, round(v * (.6 + .6 * fake.wave(a * 3 + b, t, 8)), 1)) for k, v in (("apu", busy), ("api", noise), ("apr", again))]
     with app.store.dblock, app.store.db:
         app.store.db.executemany("insert or replace into metric values(?,?,?)", meas)
 
@@ -64,11 +76,14 @@ def main():
     from app.server import App, make
     sources.is_lan = lambda ip: ip.startswith("192.0.2.")     # Python range ces adresses d'exemple parmi les privées
     app = App(env, data)
+    app.images.fetch = fake.picture     # dessinées ici : la démonstration n'interroge aucun site
     app.conf.update({"syslog": {"senders": ["127.0.0.1"]}})
     if not SETUP:
         app.conf.update({"unifi": {"enabled": True, "url": unifi, "key": "cle-de-demonstration"}, "adguard": {"enabled": True, "url": adguard},
                          "devices": {ip: {"lan": True} for ip in fake.LOCAL}})
-        app.conf.update({"switches": switch.start(stop)})
+        app.conf.update({"switches": {**switch.start(stop), **web.start(stop)}})
+        app.conf.update({"plan": {"ranges": {"srv": {"name": "Serveurs", "from": "192.0.2.10", "to": "192.0.2.19", "types": ["server", "nas", "desktop"]},
+                                             "obj": {"name": "Objets", "from": "192.0.2.60", "to": "192.0.2.79", "types": ["iot", "camera", "tv", "printer"]}}}})
         app.conf.d["setup"] = True
         app.conf.set_code(CODE)
         app.conf.update({"actions": {"enabled": True, "key": "cle-d-ecriture-de-demonstration"}})
@@ -83,6 +98,9 @@ def main():
     threading.Thread(target=fake.traffic, args=(net, dns, app.sysport, stop), daemon=True).start()
     print(f"Démonstration : http://localhost:{app.port}   (Ctrl+C pour arrêter)" + ("" if SETUP else f"\nCode d'action : {CODE}"), flush=True)
     if SETUP:
+        near = {"192.168.9.1": ("unifi", unifi, "Passerelle de démonstration"), "192.168.9.2": ("adguard", adguard, "")}
+        app.detect.probe = lambda ip, ports=None: {"ip": ip, "found": [dict(zip(("src", "url", "name"), near[ip]))]} if ip in near else None
+        print("La recherche de l'assistant répond sur le réseau 192.168.9.0/24.")
         print(f"À saisir dans l'assistant : UniFi {unifi} (clé au choix), AdGuard {adguard}", flush=True)
     try:
         srv.serve_forever()

@@ -11,24 +11,36 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 | Page | Contenu |
 |---|---|
 | Vue d'ensemble | Tableau de bord à composer soi-même : indicateurs, carte animée du trafic, accès Internet en direct, connexions, carte du monde, connexions entrantes, gros consommateurs, applications, bornes Wi-Fi, etc. Six modèles prêts à l'emploi |
-| Direct | Tableau des connexions et des requêtes DNS, panneau de filtres (période, appareil, application, pays, port, etc.), recherche dans l'historique, export CSV |
-| Consommation | Volume reçu et envoyé par appareil sur 1 h, 24 h ou 7 jours, applications, types de communication, pays |
-| Appareils | Chaque appareil avec son icône et sa fiche : volumes, applications, destinations, pays, blocages, signal Wi-Fi, débit ; renommer, masquer, surveiller |
-| Topologie | Plan du réseau dessiné tout seul : accès, passerelle, switchs, bornes, appareils, avec débit, port, vitesse et PoE ; tout se déplace, se renomme, se regroupe ou se masque |
-| DHCP | Plages, baux, adresses libres et conflits ; réserver, modifier ou libérer une adresse, renommer ou bloquer un appareil |
+| Direct | Tableau des connexions et des requêtes DNS avec un niveau de risque expliqué, filtres cumulables par colonne, colonnes à choisir, déplacer et élargir, recherche dans l'historique, export CSV |
+| Carte | Trois visuels au choix, dont la carte du monde en direct ; couleurs entrant, DNS et sortant, taille selon le volume, trait selon la vitesse du lien ; un clic sur un pays montre les appareils, applications, destinations et ports, autorisés ou bloqués |
+| Menaces | Constats classés par gravité et expliqués (balayage de ports, machines internes sondées, essais répétés, alertes de la passerelle), avec la règle proposée ; à marquer comme vus ou normaux |
+| Consommation | Volume reçu et envoyé par appareil sur 1 h, 24 h ou 7 jours, applications, destinations les plus contactées, types de communication, pays |
+| Appareils | Chaque appareil avec son icône et sa fiche : volumes, applications, destinations, pays, blocages, signal Wi-Fi, débit ; image du modèle, note (locale ou écrite dans UniFi), renommer, masquer, surveiller |
+| Wi-Fi | Audit des bornes en phrases claires avec un conseil par constat (canaux partagés, occupation, puissance, câble lent, appareils mal captés), fiche et courbes par borne et par bande |
+| Topologie | Plan du réseau dessiné tout seul : accès, passerelle, switchs, bornes, appareils, avec débit, port, vitesse et PoE ; tout se déplace, se renomme, se regroupe ou se masque. Vue simple ou avancée (réseau virtuel, signal), export en SVG, PNG ou JSON |
+| DHCP | Plages, baux, adresses libres et conflits ; réserver, modifier ou libérer une adresse, renommer ou bloquer un appareil. Plan d'adressage : plages nommées, types d'appareils attendus, validation en un clic |
 | Ports | Ouvertures de la passerelle et leur trafic réel ; ouvrir, suspendre ou fermer, avec source et durée limitées |
 | Réseau | Accès ISP 1 et ISP 2, débit et latence sur 7 jours, bornes, switchs |
-| Surveillance | Sondes ping, TCP, page web, DNS et certificat : barres de disponibilité, temps de réponse, incidents, maintenance ; états d'Uptime Kuma |
-| Services | Machines, stockages et sauvegardes Proxmox ; domaines, destinations et certificats de NPM ou NPMplus |
-| Alertes | Coupure Internet, latence, nouvel appareil, rafale de blocages, service injoignable, certificat à renouveler, etc. |
+| Surveillance | Sondes ping, TCP, page web, DNS et certificat : barres de disponibilité, temps de réponse, incidents, maintenance ; états d'Uptime Kuma, avec ses groupes et son historique si vous indiquez sa page de statut publique ; pannes officielles des services vus sur votre réseau |
+| Outils | Ping, itinéraire, DNS, ports ouverts, réveil par le réseau, débit depuis le navigateur ou vers un serveur iperf3, et commandes à copier pour simuler perte et latence sur sa propre machine |
+| Sécurité | Une note, les points à corriger du plus grave au simple conseil avec un lien vers la correction, et l'explication des entrées depuis Internet : acceptées, bloquées, pays. Aucun mot de passe n'est essayé |
+| Services | Machines, stockages et sauvegardes de un ou plusieurs serveurs Proxmox ; domaines, destinations et certificats de NPM ou NPMplus |
+| Alertes | Coupure Internet, latence, nouvel appareil, rafale de blocages, service injoignable, certificat à renouveler, etc. En plein écran sur les vues d'affichage, selon la gravité, le type et la durée choisis |
 | Réglages | Tout se règle dans la page, sans fichier à modifier |
 
-- Français et anglais, six thèmes (quatre sombres, deux clairs), écran de téléphone compris.
+- Français et anglais, six thèmes (quatre sombres, deux clairs), écran de téléphone compris. Chaque thème a sa forme de courbes (lissée, droite, escalier, barres), modifiable dans les réglages.
+- Réception par API : un autre outil (pare-feu, IDS, SIEM) envoie ses connexions et ses alertes avec un jeton. Éteinte tant qu'aucun jeton n'est créé. Voir [la configuration](docs/CONFIGURATION.md#réception-par-api).
+- Tableaux triables d'un clic sur l'en-tête, DHCP compris. Une adresse refusée par la passerelle dit pourquoi, et qui l'occupe déjà.
+- QR code pour rejoindre le Wi-Fi, fabriqué dans la page. Un appareil à l'emplacement inconnu se place soi-même sur le plan.
+- Les noms de sites des tableaux s'ouvrent d'un clic ; un site bloqué demande d'abord confirmation.
 - Autant de tableaux de bord que voulu, ouverts par un lien `/v/nom`, avec un mode pour écran mural.
 - Pays des adresses et carte du monde, à partir d'un fichier local facultatif.
 - Actions UniFi facultatives et éteintes au départ : clé d'écriture à part, code demandé, aperçu avant chaque changement, vérification sur la passerelle, annulation. Voir [la configuration](docs/CONFIGURATION.md#actions-unifi).
-- Switchs de toute marque lus par SNMP v2c ou v3, en lecture seule, s'ils respectent les tables standard.
-- Modules facultatifs, éteints au départ et en lecture seule : Uptime Kuma, Proxmox, Nginx Proxy Manager et NPMplus. Leurs informations apparaissent aussi dans la fiche des appareils concernés.
+- Bloquer ou autoriser une adresse, un pays ou un port depuis une ligne du tableau (clic droit ou détail), et faire sortir un appareil par un VPN, avec coupure si le tunnel tombe.
+- Switchs de toute marque lus par SNMP v2c ou v3, en lecture seule, s'ils respectent les tables standard. La marque est reconnue, l'ajout est guidé et l'essai immédiat.
+- Switchs sans SNMP lus par leur page web : Netgear Plus (GS105E, GS108E, GS308E…) et TP-Link Easy Smart. État, vitesse et compteurs des ports, en lecture seule. Cette page n'est pas chiffrée : utilisez un mot de passe réservé au switch. TP-Link ne donne que des paquets, pas de débit. Formats vérifiés sur des pages publiées, pas sur un vrai switch. Le format Netgear vient de py-netgear-plus (Apache 2.0).
+- Modules facultatifs, éteints au départ et en lecture seule : Uptime Kuma, Proxmox, Nginx Proxy Manager et NPMplus (domaines, flux, certificats, listes d'accès, service et machine derrière chaque domaine), pannes des services en ligne. Leurs informations apparaissent aussi dans la fiche des appareils concernés.
+- Portainer (conteneurs, état, ports publiés) et FRP (tunnels, trafic) : facultatifs, en lecture seule. Le réveil par le réseau envoie une diffusion qui peut ne pas sortir d'un conteneur Docker en réseau pont : NetStat Ubi le vérifie par un ping et le dit.
 - Module Paquets, éteint au départ : ouverture d'un fichier Wireshark ou capture en direct, détail de chaque paquet, conversations et anomalies. Voir [la configuration](docs/CONFIGURATION.md#paquets).
 - Alertes dans la page, et vers ntfy, Discord ou l'adresse de votre choix.
 - Python seul, sans aucune bibliothèque à installer. Aucune donnée ne sort de chez vous, sauf les alertes que vous configurez.
@@ -64,12 +76,11 @@ cd netstat-ubi
 docker compose up -d --build
 ```
 
-Ouvrez `http://ADRESSE-DE-LA-MACHINE:8095`. L'assistant demande :
+Ouvrez `http://ADRESSE-DE-LA-MACHINE:8095`. Choisissez d'abord qui peut ouvrir la page : libre sur votre réseau (par défaut) ou avec mot de passe. L'assistant a ensuite trois étapes :
 
-1. **Qui peut ouvrir la page** : libre sur votre réseau (par défaut) ou avec mot de passe.
-2. **Votre passerelle** : son adresse et une clé créée dans UniFi Network, Integrations, Create New API Key. La clé a les droits du compte qui la crée : utilisez un compte en lecture seule.
-3. **Le journal du pare-feu** : il donne les connexions en direct. Les réglages UniFi à faire sont détaillés ci-dessous.
-4. **Les options** : thème, AdGuard Home.
+1. **Votre passerelle** : son adresse est cherchée pour vous (.1 et .254 du réseau) ; il reste à coller une clé créée dans UniFi Network, Integrations, Create New API Key. La clé a les droits du compte qui la crée : utilisez un compte en lecture seule.
+2. **Le journal du pare-feu** : il donne les connexions en direct. Les réglages UniFi à faire sont détaillés ci-dessous.
+3. **Les compléments** : un bouton cherche AdGuard Home, Proxmox, Nginx Proxy Manager, Portainer, Uptime Kuma et Home Assistant sur un réseau privé, sans essayer aucun identifiant. Facultatif, comme le choix du thème. La même recherche se relance à tout moment depuis Réglages, Chercher des compléments.
 
 Faites l'assistant dès le démarrage : tant qu'il n'est pas terminé, la première personne qui ouvre la page choisit l'accès.
 

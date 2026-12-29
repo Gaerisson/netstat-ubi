@@ -5,6 +5,7 @@ import { L, num, bytes, time, fault, port as portName } from "../i18n.js";
 import { appIcon, appName } from "../marks.js";
 import { tip } from "../charts.js";
 import { family, proto, protoName, home, way, wayName, who, layerName, fieldName, stateName, point, GEAR, wrong, command, hexView } from "../packets.js";
+import { sortable } from "../sortable.js";
 
 const PAGE = 200, small = matchMedia("(max-width: 860px)");
 const span = us => { const x = us / 1e6; return x < 1 ? num(us / 1000, us < 10000 ? 1 : 0) + " ms" : x < 90 ? num(x, x < 10 ? 1 : 0) + " s" : `${Math.floor(x / 60)} min ${String(Math.round(x % 60)).padStart(2, "0")}`; };
@@ -185,10 +186,10 @@ function view(root, query, st, again) {
   function paintTalk() {
     if (!book) return;
     const x = book.hosts;
-    if (tab === "flows") fill(flows, book.rows.length ? [h("div.tw", h("table.pflows", h("thead", h("tr", [L("Origine", "From"), L("Vers", "To"), L("Usage", "Use"), L("Envoyé", "Sent"), L("Reçu", "Received"), L("Durée", "Duration"), L("Réponse", "Reply"), ""].map(t => h("th", { scope: "col" }, t)))), h("tbody", book.rows.map(f => h("tr",
+    if (tab === "flows") fill(flows, book.rows.length ? [h("div.tw", sortable("pflows", h("table.pflows", h("thead", h("tr", [L("Origine", "From"), L("Vers", "To"), L("Usage", "Use"), L("Envoyé", "Sent"), L("Reçu", "Received"), L("Durée", "Duration"), L("Réponse", "Reply"), ""].map(t => h("th", { scope: "col" }, t)))), h("tbody", book.rows.map(f => h("tr",
       side2(f.a, f.sp, x), side2(f.b, f.dp, x), h("td", h("div.puse", f.app ? appIcon(f.app, true) : null, h("div", h("b", f.app ? appName(f.app) : f.name || protoName(f.proto)), h("small", f.app && f.name ? f.name : f.dp && portName(f.dp) !== String(f.dp) ? portName(f.dp) : ""))), f.state && h("span.pill.bad", stateName(f.state)), f.clear && h("span.pill.warn", L("Mot de passe en clair", "Clear-text password"))),
-      h("td.num", bytes(f.v)), h("td.num", bytes(f.v2)), h("td.num", span(f.t1 - f.t0)), h("td.num", f.rtt == null ? "–" : num(f.rtt, 1) + " ms"),
-      h("td.pacts", h("button", { type: "button", onclick: () => pick(f) }, L("Paquets", "Packets")), h("button", { type: "button", onclick: () => follow(f.id) }, L("Suivre", "Follow")))))))), book.total > book.rows.length && h("p.calm", L(`Les ${num(book.rows.length)} plus gros échanges sur ${num(book.total)}. Affinez avec le filtre.`, `The ${num(book.rows.length)} largest conversations of ${num(book.total)}. Narrow with the filter.`))] : h("p.empty", L("Aucune conversation ne correspond.", "No conversation matches.")));
+      h("td.num", { "data-v": f.v }, bytes(f.v)), h("td.num", { "data-v": f.v2 }, bytes(f.v2)), h("td.num", { "data-v": f.t1 - f.t0 }, span(f.t1 - f.t0)), h("td.num", { "data-v": f.rtt ?? "" }, f.rtt == null ? "–" : num(f.rtt, 1) + " ms"),
+      h("td.pacts", h("button", { type: "button", onclick: () => pick(f) }, L("Paquets", "Packets")), h("button", { type: "button", onclick: () => follow(f.id) }, L("Suivre", "Follow"))))))))), book.total > book.rows.length && h("p.calm", L(`Les ${num(book.rows.length)} plus gros échanges sur ${num(book.total)}. Affinez avec le filtre.`, `The ${num(book.rows.length)} largest conversations of ${num(book.total)}. Narrow with the filter.`))] : h("p.empty", L("Aucune conversation ne correspond.", "No conversation matches.")));
     if (tab === "points") fill(checks, points.length ? h("ul.ppoints", points.map(p => { const [t, d, n] = point(p); return h("li", { "data-k": p.kind }, icon(p.kind === "clear" ? "lock" : p.kind.startsWith("dns") ? "dns" : p.kind === "lost" ? "pulse" : "stop"),
       h("div", h("b", t), n && h("small", n), h("p", d), h("div.pwhere", p.a ? who(p.a, x) : h("span", L("Plusieurs appareils", "Several devices")), p.b && [icon("to"), who(p.b, x, p.port)], (p.text || p.name) && h("code", p.text || p.name))),
       p.flow != null && h("button", { type: "button", onclick: () => pick({ id: p.flow, a: p.a, b: p.b, name: p.text || p.name }) }, L("Voir les paquets", "See packets"))); })) : h("p.empty", st.state === "live" ? L("Rien d'anormal pour l'instant.", "Nothing unusual so far.") : L("Rien d'anormal dans cette capture.", "Nothing unusual in this capture.")));

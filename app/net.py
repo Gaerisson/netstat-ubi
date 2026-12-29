@@ -8,9 +8,22 @@ from urllib.parse import urlsplit
 
 
 class HttpError(Exception):
-    def __init__(self, status):
+    """`said` : motif annoncé par la passerelle dans le corps de sa réponse, quand elle en donne un."""
+    def __init__(self, status, said=""):
         super().__init__(f"HTTP {status}")
-        self.status = status
+        self.status, self.said = status, said
+
+
+SAID = {"api.err.FixedIpAlreadyUsedByClient": "held", "api.err.NoPermission": "readonly", "api.err.LoginRequired": "auth"}
+
+
+def said(data):
+    """« meta.msg » d'une réponse d'erreur UniFi, sinon rien."""
+    try:
+        msg = json.loads(data)["meta"]["msg"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return ""
+    return msg if isinstance(msg, str) and msg.startswith("api.err.") else ""
 
 
 class CertChanged(Exception):
@@ -30,6 +43,8 @@ def code(x):
     if isinstance(getattr(x, "motif", None), str):
         return x.motif
     if isinstance(x, HttpError):
+        if x.said in SAID:
+            return SAID[x.said]
         return "auth" if x.status in (401, 403) else f"http:{x.status}"
     if isinstance(x, (CertChanged, ssl.SSLCertVerificationError)):
         return "cert"
@@ -92,7 +107,7 @@ class Client:
                     if len(data) > self.cap:
                         raise ValueError("réponse trop grande")
                     if not 200 <= r.status < 300:
-                        raise HttpError(r.status)
+                        raise HttpError(r.status, said(data))
                     return data
                 except HttpError:
                     raise

@@ -1,5 +1,5 @@
 """Surveillance intégrée : ping, TCP, HTTP(S), DNS et expiration de certificat."""
-import http.client, os, queue, socket, ssl, struct, threading, time
+import http.client, ipaddress, os, queue, socket, ssl, struct, threading, time
 from collections import deque
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlsplit
@@ -209,9 +209,21 @@ def probe(m):
 
 # --- ordonnancement ---
 
+def aimed(target):
+    """Adresse visée par une sonde, sous sa forme normale ; le nom tel quel si ce n'en est pas une."""
+    try:
+        return str(ipaddress.ip_address(target))
+    except ValueError:
+        h = urlsplit(target if "://" in target else "//" + target).hostname or ""
+    try:
+        return str(ipaddress.ip_address(h))
+    except ValueError:
+        return h
+
+
 class Monitors:
-    def __init__(self, store, conf, probe=probe, clock=time.time):
-        self.store, self.conf, self.probe, self.clock = store, conf, probe, clock
+    def __init__(self, store, conf, probe=probe, clock=time.time, avoid=tuple):
+        self.store, self.conf, self.probe, self.clock, self.avoid = store, conf, probe, clock, avoid
         self.lock, self.stop, self.done, self.run, self.items = threading.RLock(), threading.Event(), queue.SimpleQueue(), {}, {}
         self.thread, self.cache = None, (0, {})
         known = self.conf["monitors"]
@@ -313,7 +325,7 @@ class Monitors:
 
     def _go(self, i, sig, m):
         try:
-            r = self.probe(m)
+            r = (None, None, "honeypot", None) if aimed(m["target"]) in self.avoid() else self.probe(m)
         except Exception as x:
             r = None, None, type(x).__name__, None
         self.done.put((i, sig, r))

@@ -1,4 +1,4 @@
-import gzip, http.client, json, os, tempfile, threading, time, unittest
+import gzip, http.client, json, os, tempfile, threading, time, unittest, unittest.mock, urllib.parse
 from app.config import DEFAULT, Config
 from app.server import App, make
 from tests import test_modules as mods
@@ -69,7 +69,7 @@ class WithPassword(Web):
         for p in ("/api/stream", "/api/search?q=a", "/api/settings", "/api/export.csv", "/api/series?k=cpu", "/api/alerts", "/api/hours", "/api/device?ip=192.168.1.2"):
             self.assertEqual(self.req("GET", p)[0].status, 401, p)
             self.assertEqual(self.req("GET", p, Cookie="netstat=9999999999.a.b")[0].status, 401)
-        for p in ("/api/settings", "/api/test", "/api/access", "/api/trust"): self.assertEqual(self.req("POST", p, {})[0].status, 401, p)
+        for p in ("/api/settings", "/api/test", "/api/access", "/api/trust", "/api/seen"): self.assertEqual(self.req("POST", p, {})[0].status, 401, p)
         self.assertEqual(self.js("GET", "/api/boot")[1]["need"], "login")
         self.assertEqual(self.req("POST", "/api/setup", {"mode": "open"})[0].status, 409)
         self.assertEqual(self.js("GET", "/healthz"), (200, {"ok": True}))
@@ -152,6 +152,14 @@ class Open(Web):
         for h in ("192.168.1.21:8095", "localhost:8095", "[::1]:8095"): self.assertEqual(self.req("GET", "/", Host=h)[0].status, 200, h)
         self.req("POST", "/api/settings", {"hosts": ["netstat.example"]}); self.assertEqual(self.req("GET", "/", Host="netstat.example")[0].status, 200)
 
+    def test_an_alert_seen_on_one_screen_leaves_them_all(self):
+        self.app.alerts._event("lan_out", "x", {"name": "TV"}, self.app.alerts.clock()); l = self.app.status()["wall"]
+        self.assertEqual([a["kind"] for a in l], ["lan_out"])
+        for bad in ({}, {"items": []}, {"items": ["x"]}, {"items": [{"kind": "lan_out", "dev": "x", "t": "1"}]}, {"items": l * 21}):
+            self.assertEqual(self.req("POST", "/api/seen", bad)[0].status, 400, bad)
+        r, d = self.req("POST", "/api/seen", {"items": l}); self.assertEqual(r.status, 200); self.assertEqual(json.loads(d), {"wall": []})
+        self.assertEqual(self.app.status()["wall"], []); self.assertEqual(len(self.app.store.alerts()), 1)
+
     def test_write_needs_our_own_page(self):
         self.assertEqual(self.req("POST", "/api/settings", {"theme": "neon"}, X_NetStat="")[0].status, 403)
         self.assertEqual(self.req("POST", "/api/settings", {"theme": "neon"}, Origin="http://piege.example")[0].status, 403)
@@ -211,6 +219,42 @@ class Open(Web):
         c = {x["id"]: x for x in self.app.net()["clients"]}; self.assertEqual((c["aa:02"]["type"], c["aa:02"]["kind"], c["aa:03"]["type"]), ("nas", "manual", "tv"))
         d = self.js("GET", "/api/device?ip=192.168.1.2")[1]; self.assertEqual((d["vol"]["86400"], d["apps"][0][:2]), ([3000, 1000], ["youtube", 2]))
         self.assertEqual(self.js("GET", "/api/usage?s=5")[0], 400)
+
+    def test_risk_and_column_filters(self):
+        self.link(); now = time.time()
+        self.app.store.add(ev(now, src="192.168.1.2", dom="a.example")); self.app.store.add(ev(now, src="203.0.113.5", dst="192.168.1.2", s="in", p=22)); self.app.store.flush(True)
+        n = lambda q: self.js("GET", "/api/search?" + q)[1]["total"]
+        name = next(c["name"] for c in self.app.net()["clients"] if c["ip"] == "192.168.1.2")
+        self.assertEqual((n("risk=3"), n("risk=1"), n("risk=23")), (1, 1, 1))
+        self.assertEqual((n("src=" + urllib.parse.quote(name)), n("dst=" + urllib.parse.quote(name)), n("dst=a.ex"), n("src=a.ex")), (1, 1, 1, 0))
+        for bad in ("risk=4", "risk=x", "risk=1234"): self.assertEqual(self.req("GET", "/api/search?" + bad)[0].status, 400, bad)
+        r, body = self.req("GET", "/api/export.csv?risk=3"); self.assertIn("risk", str(body)); self.assertIn("3admin", str(body))
+
+    def test_security_summary(self):
+        self.link(); now = time.time(); self.app.syslog.firewall = now
+        self.app.store.add(ev(now, src="192.168.1.2", dst="203.0.113.5", p=23)); self.app.store.add(ev(now, src="203.0.113.5", dst="192.168.1.2", s="in", p=443, b=1, cc="DE")); self.app.store.flush(True)
+        self.app.source("unifi").net["aps"] = [{"id": "aa:09", "name": "Borne", "update": True}]
+        st, r = self.js("GET", "/api/audit"); self.assertEqual(st, 200, r)
+        self.assertIn(("clear", "192.168.1.2"), [(x["k"], x.get("ip")) for x in r["find"]])
+        self.assertEqual((r["doors"]["log"], r["doors"]["knocking"], r["geo"]), ("blocked", [["DE", 1]], None))
+        self.assertIn(("update", ["Borne"]), [(x["k"], x.get("names")) for x in r["find"]])
+        self.assertIsInstance(r["score"], int); self.assertEqual(r["hosts"]["192.168.1.2"]["name"], next(c["name"] for c in self.app.net()["clients"] if c["ip"] == "192.168.1.2"))
+
+    def test_a_quiet_device_leaves_the_feeds_but_stays_in_the_lists(self):
+        self.link(); self.app.update({"devices": {"aa:03": {"quiet": True}}}); now = time.time()
+        self.app.store.add(ev(now, src="192.168.1.3", dom="b.example")); self.app.store.add(ev(now, src="192.168.1.2", dom="a.example")); self.app.store.flush(True)
+        self.assertEqual((self.js("GET", "/api/search?")[1]["total"], self.js("GET", "/api/search?hidden=1")[1]["total"], self.js("GET", "/api/search?dev=192.168.1.3")[1]["total"]), (1, 2, 1))
+        c = next(c for c in self.app.net()["clients"] if c["ip"] == "192.168.1.3"); self.assertEqual((c["hidden"], c["quiet"]), (False, True))
+
+    def test_country_detail_and_destinations(self):
+        self.link(); self.app.update({"devices": {"aa:03": {"hidden": True}}}); now = time.time()
+        self.app.store.add(ev(now, src="192.168.1.2", dom="a.example", cc="DE")); self.app.store.add(ev(now, src="192.168.1.3", dom="b.example", cc="DE")); self.app.store.flush(True)
+        st, r = self.js("GET", "/api/country?cc=de&s=3600"); self.assertEqual((st, r["out"], r["dst"]), (200, [1, 0], [["a.example", 1, 0]]))
+        for bad in ("cc=D&s=3600", "cc=DE&s=7", "s=3600"): self.assertEqual(self.req("GET", "/api/country?" + bad)[0].status, 400, bad)
+        self.app.store.country = lambda *a, **k: None; self.assertEqual(self.js("GET", "/api/country?cc=DE&s=3600")[0], 503)
+        u = self.js("GET", "/api/usage?s=3600")[1]; self.assertEqual(u["dests"], [["a.example", 1, 0, 1, ""]]); self.assertTrue(u["counted"]["d"])
+        self.app.store.add(ev(now, src="192.168.1.2", dom="www.youtube.com")); self.app.store.flush(True)
+        self.assertIn(["www.youtube.com", 1, 0, 1, "youtube"], self.js("GET", "/api/usage?s=3600")[1]["dests"]); self.assertEqual(set(self.js("GET", "/api/usage?s=3600")[1]["counted"]), set("aycd"))
 
     def test_counters_become_volumes(self):
         self.link(); g = self.app.source("unifi"); c = g.net["clients"][0]
@@ -291,6 +335,43 @@ if __name__ == "__main__":
 SW = {"unifi": {"enabled": True, "url": "https://192.168.1.1", "key": "k"}}
 
 
+class Identity(Web):
+    """D'où vient le nom d'un appareil, ses notes et son image."""
+    def prepare(self, path):
+        c = Config(path); c.set_open()
+
+    def client(self, **k):
+        c = {"id": "aa:02", "ip": "192.168.1.2", "name": "", "host": "", "on": True, "rx": 0, "tx": 0, **k}
+        base = {**self.app.raw_net()[0], "clients": [c]}
+        with unittest.mock.patch.object(self.app, "raw_net", lambda: (base, True)): return self.app.net()["clients"][0]
+
+    def test_own_name_then_gateway_then_dns_then_home_assistant(self):
+        ha = unittest.mock.Mock(names={"192.168.1.2": "Capteur"}, net=None)
+        self.app.dns.got["192.168.1.2"] = (0, "nas")
+        self.app.run["ha"] = (None, ha, threading.Event())
+        got = lambda **k: tuple(self.client(**k)[x] for x in ("name", "from"))
+        self.assertEqual(got(name="Passerelle"), ("Passerelle", "ucg")); self.assertEqual(got(), ("nas", "dns"))
+        self.app.dns.got.clear(); self.assertEqual(got(), ("Capteur", "ha"))
+        self.app.conf.update({"devices": {"aa:02": {"name": "Bureau"}}}); self.assertEqual(got(name="Passerelle"), ("Bureau", "own"))
+
+    def test_own_note_before_the_gateway_one(self):
+        self.assertEqual(self.client(note="du routeur")["note"], "du routeur")
+        self.app.conf.update({"devices": {"aa:02": {"note": "à moi\nligne 2"}}})
+        c = self.client(note="du routeur"); self.assertEqual((c["note"], c["note_ucg"]), ("à moi\nligne 2", "du routeur"))
+
+    def test_pictures(self):
+        self.app.images.fetch = lambda p: b"\x89PNG\r\n\x1a\nx"
+        r, d = self.req("GET", "/api/img/dev/12.png")
+        self.assertEqual((r.status, r.getheader("Content-Type"), d[1:4]), (200, "image/png", b"PNG")); self.assertIn("max-age", r.getheader("Cache-Control"))
+        for p in ("dev/x.png", "autre/1.png", "dev/1", "dev/..%2f1.png"): self.assertEqual(self.req("GET", "/api/img/" + p)[0].status, 404, p)
+        self.app.conf.update({"unifi": {"images": False}}); self.assertEqual(self.req("GET", "/api/img/dev/12.png")[0].status, 404)
+
+    def test_wifi_history_can_be_read(self):
+        self.app.store.measure({"apu:aa:bb:cc:dd:ee:01:5": 40})
+        d = self.js("GET", "/api/series?k=apu:aa:bb:cc:dd:ee:01:5,apn:x,apu:aa&s=3600&n=10")[1]
+        self.assertEqual(list(d), ["apu:aa:bb:cc:dd:ee:01:5"]); self.assertEqual(d["apu:aa:bb:cc:dd:ee:01:5"]["points"][0][1], 40)
+
+
 class Topology(Web):
     def prepare(self, path):
         c = Config(path); c.set_open()
@@ -342,6 +423,77 @@ class Topology(Web):
         self.assertEqual(t(host="", version="2c"), {"ok": False, "error": "missing"})
         self.assertEqual(self.js("POST", "/api/test", {"src": "switch", "host": "a b/c"})[0], 400)
 
+    def page(self):
+        from tests.test_webswitch import ev2, http
+        site = ev2(); s = http(site); self.addCleanup(s.server_close); self.addCleanup(s.shutdown)
+        return site, {"name": "Bureau", "host": "127.0.0.1", "port": s.server_port, "version": "web", "password": "secret"}
+
+    def test_try_a_switch_without_snmp(self):
+        site, e = self.page(); t = lambda **k: self.js("POST", "/api/test", {"src": "switch", **e, **k})[1]
+        r = t(); self.assertTrue(r["ok"], r)
+        self.assertEqual((r["info"]["name"], r["info"]["model"], r["info"]["ports"], r["info"]["fdb"]), ("baie", "NETGEAR GS105Ev2", 2, 0))
+        self.assertEqual(site.seen[-1], ("GET", "/logout.cgi"))
+        self.assertEqual(t(password="faux"), {"ok": False, "error": "auth"})
+        self.assertEqual(t(password=""), {"ok": False, "error": "missing"})
+
+    def test_a_kept_password_is_not_sent_in_clear_unasked(self):
+        self.js("POST", "/api/settings", {"switches": {"baie": {"host": "127.0.0.1", "port": 9, "version": "3", "user": "u", "password": "secret"}}})
+        self.assertEqual(self.js("POST", "/api/test", {"src": "switch", "id": "baie", "version": "web"})[1], {"ok": False, "error": "secret"})
+
+    def test_a_switch_without_snmp_is_followed(self):
+        site, e = self.page()
+        self.js("POST", "/api/settings", {"switches": {"bureau": e}})
+        self.assertTrue(self.until(lambda: self.part("status")["switches"].get("bureau", {}).get("on")))
+        find = {x["k"]: x for x in self.js("GET", "/api/audit")[1]["find"]}
+        self.assertNotIn("community", find); self.assertIn("Bureau", find["plain"]["names"])
+        self.assertTrue(self.until(lambda: any(n["name"] == "Bureau" for n in self.part("topo")["nodes"])))
+        self.js("POST", "/api/settings", {"switches": {"bureau": None}})
+        self.assertTrue(self.until(lambda: site.seen[-1] == ("GET", "/logout.cgi")))
+
+    def test_a_tool_runs_on_request_only(self):
+        self.assertEqual(self.js("GET", "/api/tool")[1]["on"], False)
+        gate = threading.Event()
+        def ping(ip, halt, o):
+            yield {"n": 1, "ms": 1.5, "error": ""}
+            gate.wait(5)
+        self.app.tools.kinds = {**self.app.tools.kinds, "ping": ping}
+        r = self.js("POST", "/api/tool", {"kind": "rm", "target": "192.0.2.1"})
+        self.assertEqual((r[0], r[1]["error"], r[1]["field"]), (400, "invalid", "kind"))
+        self.assertEqual(self.js("POST", "/api/tool", {"kind": "ping", "target": "a b"})[1]["field"], "target")
+        self.assertEqual(self.js("POST", "/api/tool", {"kind": "ping", "target": "192.0.2.1"}), (200, {"ok": True}))
+        self.assertTrue(self.until(lambda: self.js("GET", "/api/tool")[1]["rows"]))
+        self.assertEqual(self.js("POST", "/api/tool", {"kind": "ping", "target": "192.0.2.1"}), (409, {"error": "busy"}))
+        self.assertEqual(self.js("POST", "/api/tool", {"stop": True})[0], 200)
+        gate.set()
+        self.assertTrue(self.until(lambda: not self.js("GET", "/api/tool")[1]["on"]))
+
+    def test_a_tool_avoids_the_decoys(self):
+        self.app.honeypots = lambda: (["192.168.9.7"], "")
+        self.assertEqual(self.js("POST", "/api/tool", {"kind": "ports", "target": "192.168.9.7", "ports": "80"}), (409, {"error": "honeypot"}))
+        self.app.honeypots = lambda: ([], "timeout")
+        self.assertEqual(self.js("POST", "/api/tool", {"kind": "ports", "target": "192.168.9.8", "ports": "80"}), (409, {"error": "honeypot_unknown"}))
+
+    def test_speed_between_the_browser_and_the_server(self):
+        self.app.speed = 0.3
+        r, d = self.req("GET", "/api/speed")
+        self.assertEqual((r.status, r.getheader("Content-Encoding"), r.getheader("Cache-Control")), (200, None, "no-store"))
+        self.assertGreater(len(d), 65536)
+        def up(n, size=None, **h):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            c.request("POST", "/api/speed", b"x" * n, {"X-NetStat": "1", **({"Content-Length": str(size)} if size else {}), **h})
+            r = c.getresponse(); s = r.status, json.loads(r.read()); c.close()
+            return s
+        s, d = up(3_000_000)
+        self.assertEqual((s, d["bytes"]), (200, 3_000_000)); self.assertGreater(d["secs"], 0)
+        self.assertEqual(up(10, 10 ** 10)[0], 413)
+        self.assertEqual(up(10, **{"X-NetStat": "0"})[0], 403)
+        self.assertEqual(up(10, Origin="http://ailleurs.example")[0], 403)
+
+    def test_one_speed_test_at_a_time(self):
+        self.app.speeding.acquire()
+        self.addCleanup(self.app.speeding.release)
+        self.assertEqual(self.js("GET", "/api/speed"), (409, {"error": "busy"}))
+
     def test_search_on_request_only(self):
         self.assertEqual(self.js("GET", "/api/scan")[1]["on"], False)
         self.app.scan.probe = lambda ip: {"ip": ip, "mac": "", "brand": "", "snmp": False, "ports": []} if ip.endswith(".2") else None
@@ -372,6 +524,8 @@ class Modules(Topology):
         self.app.source = lambda n: type("R", (), {"net": {"hosts": [h(1, now - 3 * 86400 + 60), h(2, None)]}})
         a, b = self.app._certs()
         self.assertEqual((a["days"], a["life"], b["days"], b["life"]), (3, 6, 3, None))
+        self.app.source = lambda n: type("R", (), {"net": {"hosts": [], "redirects": [h(1, None)], "streams": [{**h(4, None), "domains": [], "port": 853}, {**h(5, None), "on": False}]}})
+        self.assertEqual([(c["id"], c["name"]) for c in self.app._certs()], [("npm:redirects:1", "site.example"), ("npm:streams:4", ":853")])
 
     def test_a_module_is_read_then_disappears_when_turned_off(self):
         s, r = self.js("POST", "/api/settings", {"kuma": {"enabled": True, "url": self.kuma().url, "key": "uk1_essai"}})
@@ -382,12 +536,80 @@ class Modules(Topology):
         self.js("POST", "/api/settings", {"kuma": {"enabled": False}})
         self.assertEqual(self.js("GET", "/api/modules")[1], {})
 
+    def test_outages_are_off_then_follow_the_services_seen(self):
+        asked = []
+        def fetch(url):
+            asked.append(url)
+            return {"status": {"indicator": "critical", "description": "x"}, "incidents": []}
+        self.app.fetch["outages"] = fetch
+        self.assertFalse(self.js("GET", "/api/settings")[1]["conf"]["outages"]["enabled"])
+        s, r = self.js("POST", "/api/settings", {"outages": {"enabled": True, "apps": {"github": {"show": "always"}}, "pages": {"a": {"name": "Moi", "url": "https://etat.example"}}}})
+        self.assertEqual(s, 200)
+        self.assertTrue(self.until(lambda: self.js("GET", "/api/modules")[1].get("outages", {}).get("net")))
+        m = self.js("GET", "/api/modules")[1]["outages"]
+        self.assertEqual((m["error"], sorted(x["id"] for x in m["net"]["rows"])), (None, ["github", "page:a"]))
+        self.assertEqual(sorted(asked), ["https://etat.example", "https://www.githubstatus.com"])
+        self.app.watch()
+        self.assertEqual(sorted(x["dev"] for x in self.app.alerts.active() if x["kind"] == "outage"), ["github", "page:a"])
+        self.assertEqual(self.js("POST", "/api/settings", {"outages": {"apps": {"github": {"show": "parfois"}}}})[0], 400)
+        self.js("POST", "/api/settings", {"outages": {"enabled": False}})
+        self.assertNotIn("outages", self.js("GET", "/api/modules")[1])
+
+    def pve(self, token):
+        """Un serveur Proxmox factice ; tous utilisent les mêmes numéros de machines."""
+        def f(m, p, h, b):
+            if token not in h.get("Authorization", ""):
+                return 401, {}, []
+            return 200, {"data": mods.RES if p.endswith("/cluster/resources") else []}, []
+        return self.web(f)
+
+    def test_several_proxmox_servers_live_side_by_side(self):
+        a, b = self.pve("un"), self.pve("deux")
+        s, r = self.js("POST", "/api/settings", {"proxmox": {"a": {"name": "Salon", "url": a.url, "token": "x@pam!n=un"}, "b": {"url": b.url, "token": "x@pam!n=faux"}}})
+        self.assertEqual((s, r["conf"]["proxmox"]["a"]["token"]), (200, True))
+        seen = lambda: self.js("GET", "/api/modules")[1].get("proxmox", {})
+        self.assertTrue(self.until(lambda: seen()["a"]["last"] and seen()["b"]["error"]))
+        m = seen()
+        self.assertEqual((m["a"]["name"], m["a"]["error"], bool(m["a"]["net"]["guests"])), ("Salon", None, True))
+        self.assertEqual((m["b"]["name"], m["b"]["error"]), ("127.0.0.1", "auth"))
+        self.assertEqual(sorted(self.app.status()["modules"]["proxmox"]), ["a", "b"])
+        self.js("POST", "/api/settings", {"proxmox": {"b": None}})
+        self.assertEqual(list(seen()), ["a"])
+        self.js("POST", "/api/settings", {"proxmox": {"a": {"enabled": False}}})
+        self.assertEqual(self.js("GET", "/api/modules")[1], {})
+
+    def test_renaming_a_server_does_not_restart_it(self):
+        self.app.conf.update({"proxmox": {"a": {"url": self.pve("un").url, "token": "un"}}})
+        self.app.reload()
+        before = self.app.run["proxmox:a"][1]
+        self.app.update({"proxmox": {"a": {"name": "Cave"}}})
+        self.assertIs(self.app.run["proxmox:a"][1], before)
+        self.assertEqual(self.js("POST", "/api/trust", {"src": "proxmox:a"})[0], 200)
+        self.assertIsNot(self.app.run["proxmox:a"][1], before)
+        self.assertEqual(self.js("POST", "/api/trust", {"src": "proxmox:zz"})[0], 400)
+
+    def test_trying_a_proxmox_server(self):
+        u = self.pve("un").url
+        self.assertTrue(self.js("POST", "/api/test", {"src": "proxmox", "url": u, "token": "un"})[1]["ok"])
+        self.assertEqual(self.js("POST", "/api/test", {"src": "proxmox", "url": u})[1]["error"], "missing")
+        self.app.conf.update({"proxmox": {"a": {"url": u, "token": "un"}}})
+        self.assertTrue(self.js("POST", "/api/test", {"src": "proxmox", "id": "a", "url": u})[1]["ok"])
+        self.assertEqual(self.js("POST", "/api/test", {"src": "proxmox", "id": "a", "url": self.pve("un").url})[1]["error"], "secret")
+
     def test_trying_a_module_saves_nothing(self):
         u = self.kuma().url
         self.assertEqual(self.js("POST", "/api/test", {"src": "kuma", "url": u})[1]["error"], "missing")
         self.assertEqual(self.js("POST", "/api/test", {"src": "npm", "url": u, "password": "x"})[1]["error"], "missing")
         self.assertEqual(self.js("POST", "/api/test", {"src": "kuma", "url": u, "key": "uk1_essai"})[1], {"ok": True, "error": None, "info": {"monitors": 3}})
         self.assertEqual(self.app.conf["kuma"]["url"], "")
+
+    def test_a_kuma_status_page_is_enough_and_its_address_can_be_pasted(self):
+        u = self.web(lambda m, p, h, b: (200, mods.TestKuma.PAGE if p == "/api/status-page/maison" else mods.TestKuma.BEATS, []) if "/maison" in p else (404, {}, [])).url
+        self.assertEqual(self.js("POST", "/api/test", {"src": "kuma", "url": u, "page": u + "/status/Maison"})[1], {"ok": True, "error": None, "info": {"monitors": 2, "groups": 2, "page": None}})
+        self.assertEqual(self.js("POST", "/api/test", {"src": "kuma", "url": u, "page": "ailleurs"})[1]["error"], "nopage")
+        self.assertEqual(self.js("POST", "/api/test", {"src": "kuma", "url": u, "page": "a b"})[0], 400)
+        s, r = self.js("POST", "/api/settings", {"kuma": {"url": u, "page": u + "/status/maison/"}})
+        self.assertEqual((s, r["conf"]["kuma"]["page"]), (200, "maison"))
 
     def test_the_saved_secret_never_goes_to_another_address(self):
         self.app.conf.update({"npm": {"url": "http://192.0.2.1:81", "user": "a", "password": "b"}})

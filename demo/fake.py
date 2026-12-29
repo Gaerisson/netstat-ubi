@@ -3,7 +3,7 @@
 Aucune adresse ici n'existe sur Internet : elles viennent des plages réservées à la documentation (RFC 5737).
 Quelques noms de domaine connus servent à montrer la reconnaissance des applications ; rien ne leur est demandé."""
 import inspect
-import json, math, random, socket, threading, time
+import json, math, random, re, socket, struct, threading, time, zlib
 from collections import deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -59,11 +59,12 @@ class Net:
         self.t0, self.cut, self.acc, self.off = time.time(), False, {}, {}
         fix = lambda ip: {"use_fixedip": True, "fixed_ip": ip}
         rule = lambda name, port, to, to_port, proto="tcp", src="any", on=True: {"name": name, "enabled": on, "pfwd_interface": "wan", "src": src, "dst_port": port, "fwd": to, "fwd_port": to_port, "proto": proto, "log": True}
-        self.gw = Gateway(users=[{"mac": MAC(1, i), "name": d[0], **(fix(f"192.0.2.{10 + i}") if i % 3 == 0 else {})} for i, d in enumerate(DEVICES)] +
+        self.gw = Gateway(users=[{"mac": MAC(1, i), "name": d[0], **({"note": "Dans la baie, étagère du haut"} if i == 0 else {}), **(fix(f"192.0.2.{10 + i}") if i % 3 == 0 else {})} for i, d in enumerate(DEVICES)] +
                                 [{"mac": MAC(2, i), "name": n, **fix(f"192.0.2.{141 + i}")} for i, n in enumerate(("Arrosage", "Station météo"))],
                           rules=[rule("Site web maison", "443", "192.0.2.18", "443"), rule("Serveur de jeu", "27100-27110", "192.0.2.10", "27100-27110", "tcp_udp", on=False),
                                  rule("Sauvegarde distante", "2222", "192.0.2.18", "22", src="198.51.100.24")])
         self.gw.devices = list(self.devices(self.t0))
+        self.gw.rest["networkconf"].append({"_id": "v1", "name": "Tunnel Pays-Bas", "purpose": "vpn-client", "enabled": True})
 
     def handle(self, method, path, body):
         """Passerelle qui s'écrit : les états viennent du réseau simulé, les réglages de `Gateway`."""
@@ -82,7 +83,7 @@ class Net:
             real, name = name, u.get("name") or name
             down = rate * wave(i, t, 3) * 125000
             c = {"mac": MAC(1, i), "ip": f"192.0.2.{10 + i}", "name": name, "oui": oui, "network": net, "is_wired": bool(wired), "is_guest": net == "Invités",
-                 "uptime": int(t - self.t0) + 86400 * (1 + i % 9), "satisfaction": 99 - i % 7, "use_fixedip": bool(u.get("use_fixedip")), "fixed_ip": u.get("fixed_ip")}
+                 "uptime": int(t - self.t0) + 86400 * (1 + i % 9), "satisfaction": 99 - i % 7, "note": u.get("note"), "dev_id": 900 + i if i % 2 == 0 else None, "use_fixedip": bool(u.get("use_fixedip")), "fixed_ip": u.get("fixed_ip")} | ({"vlan": 20} if net == "Objets" else {})
             if wired:
                 c |= {"wired-tx_bytes-r": down, "wired-rx_bytes-r": down * (4 if "Portier" in real else .09),
                       "last_uplink_name": "Switch baie" if i % 2 else "Switch bureau", "sw_port": SOCKET.get(real, 2 + i % 7), "wired_rate_mbps": 2500 if i == 0 else 1000}
@@ -110,10 +111,12 @@ class Net:
         wan = lambda n, i, ip, up, act, share, speed, lat: {"ifname": n, "up": up, "is_uplink": act, "ip": ip, "speed": speed, "media": "SFP+" if speed > 2500 else "2.5GBASE-T", "latency": lat,
                                                            "rx_bytes-r": total * share, "tx_bytes-r": total * share * .16 + 2e5, **self.count(i, t, total * share, total * share * .16 + 2e5), "rx_errors": i, "rx_dropped": 12 * i}
         s1, s2 = (.82, .18) if one else (0, 1)
-        yield {**base(GW, "Passerelle", "UCG Fiber", "udm", 24 + 18 * wave(3, t, 6), 61 + 3 * wave(5, t)), "temperatures": [{"type": "cpu", "value": 52 + 7 * wave(4, t, 2)}],
+        yield {**base(GW, "Passerelle", "UCG Fiber", "udm", 24 + 18 * wave(3, t, 6), 61 + 3 * wave(5, t)), "temperatures": [{"type": "cpu", "name": "CPU", "value": 52 + 7 * wave(4, t, 2)}, {"type": "board", "name": "Carte", "value": 41 + 3 * wave(6, t)}],
+               "storage": [{"name": "Stockage interne", "mount_point": "/data", "size": 30_000_000_000, "used": 9_400_000_000}],
+               "sys_stats": {"loadavg_1": "1.42", "loadavg_5": "1.18", "loadavg_15": "0.97", "mem_total": 3_100_000_000},
                "wan1": wan("eth8", 0, "203.0.113.200", one, one, s1, 10000, round(4 + 3 * wave(7, t, 12), 1)),
                "wan2": wan("eth9", 1, "203.0.113.201", True, not one, s2, 2500, round(24 + 14 * wave(8, t, 12), 1)),
-               "active_geo_info": {"WAN": {"isp_name": "Fibre Exemple"}, "WAN2": {"isp_name": "Secours 5G"}},
+               "active_geo_info": {"WAN": {"isp_name": "Fibre Exemple", "isp_organization": "Fibre Exemple SAS", "asn": 64500, "city": "Lyon", "country_name": "France"}, "WAN2": {"isp_name": "Secours 5G", "isp_organization": "Mobile Exemple", "asn": 64501, "city": "Paris", "country_name": "France"}},
                "uptime_stats": {"WAN": {"availability": 99.98, "downtime": 0, "monitors": probes(t, 4, 99.98)}, "WAN2": {"availability": 98.7, "downtime": 1140, "monitors": probes(t, 26, 98.7)}},
                "speedtest-status": {"xput_download": 7420, "xput_upload": 4980, "latency": 4, "rundate": int(self.t0) - 7200, "interface_name": "eth8"},
                "port_table": [{"port_idx": i, "name": f"Port {i}" if i < 5 else "SFP+ 1" if i == 5 else "SFP+ 2", "up": i in (5, 6), "speed": 10000 if i in (5, 6) else 0, "poe_power": "0",
@@ -241,3 +244,12 @@ def traffic(net, dns, port, stop, rate=5):
         if R.random() < .12:
             dns.add(pick()[0], R.choice(ADS), "0.0.0.0", True)
         sock.sendto(syslog(c), ("127.0.0.1", port))
+
+
+def picture(path):
+    """Image PNG inventée (une pastille dont la teinte dépend du numéro), à la place de celles d'Ubiquiti."""
+    n, w = int(re.search(r"/(\d+)_", path)[1]), 60
+    rgb = bytes(int(70 + 150 * (.5 + .5 * math.sin(n * 1.7 + k * 2.1))) for k in range(3))
+    rows = b"".join(b"\0" + b"".join(rgb + (b"\xff" if (x - 29.5) ** 2 + (y - 29.5) ** 2 < 620 else b"\0") for x in range(w)) for y in range(w))
+    part = lambda k, d: struct.pack("!I", len(d)) + k + d + struct.pack("!I", zlib.crc32(k + d))
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack("!2I5B", w, w, 8, 6, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b"")

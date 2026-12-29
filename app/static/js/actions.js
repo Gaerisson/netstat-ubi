@@ -1,6 +1,6 @@
 import { h, icon, fill, text, toast, dialog } from "./dom.js";
-import { api } from "./state.js";
-import { L, num, date, fault } from "./i18n.js";
+import { api, save } from "./state.js";
+import { L, num, date, fault, country } from "./i18n.js";
 
 /** Dernier état connu des actions : baux, ouvertures, journal, verrou. */
 export const A = { d: null, until: 0 };
@@ -19,22 +19,38 @@ export const PROTO = { tcp: "TCP", udp: "UDP", tcp_udp: "TCP + UDP" };
 const wanName = w => w === "both" ? L("Tous les accès Internet", "Every Internet connection") : w === "wan2" ? "WAN 2" : "WAN 1";
 export const source = v => v && v !== "any" ? v : L("Tout Internet", "The whole Internet");
 const KIND = {
-  "dhcp.set": () => L("Réserver une adresse", "Reserve an address"), "dhcp.free": () => L("Libérer une réservation", "Release a reservation"), name: () => L("Renommer", "Rename"),
+  "dhcp.set": () => L("Réserver une adresse", "Reserve an address"), "dhcp.free": () => L("Libérer une réservation", "Release a reservation"), name: () => L("Renommer", "Rename"), note: () => L("Écrire la note", "Write the note"),
   block: () => L("Bloquer un appareil", "Block a device"), unblock: () => L("Débloquer un appareil", "Unblock a device"), poe: () => L("Redémarrer l'alimentation du port", "Restart the port's power"),
   "port.open": () => L("Ouvrir un port", "Open a port"), "port.pause": () => L("Suspendre une ouverture", "Pause an opening"), "port.resume": () => L("Réactiver une ouverture", "Resume an opening"),
   "port.close": () => L("Fermer une ouverture", "Close an opening"), "port.restore": () => L("Rétablir une ouverture", "Restore an opening"),
+  "rule.add": () => L("Ajouter une règle de pare-feu", "Add a firewall rule"), "rule.close": () => L("Retirer une règle de pare-feu", "Remove a firewall rule"), "rule.restore": () => L("Remettre une règle de pare-feu", "Put a firewall rule back"), vpn: () => L("Sortie Internet par VPN", "Internet access through VPN"),
+  "syslog.set": () => L("Envoyer le journal à NetStat", "Send the log to NetStat"), "syslog.restore": () => L("Rétablir l'ancien envoi du journal", "Restore the previous log target"),
 };
 const GO = {
-  "dhcp.set": () => L("Réserver", "Reserve"), "dhcp.free": () => L("Libérer", "Release"), name: () => L("Renommer", "Rename"), block: () => L("Bloquer", "Block"), unblock: () => L("Débloquer", "Unblock"), poe: () => L("Redémarrer", "Restart"),
+  "dhcp.set": () => L("Réserver", "Reserve"), "dhcp.free": () => L("Libérer", "Release"), name: () => L("Renommer", "Rename"), note: () => L("Écrire la note", "Write the note"), block: () => L("Bloquer", "Block"), unblock: () => L("Débloquer", "Unblock"), poe: () => L("Redémarrer", "Restart"),
   "port.open": () => L("Ouvrir", "Open"), "port.pause": () => L("Suspendre", "Pause"), "port.resume": () => L("Réactiver", "Resume"), "port.close": () => L("Fermer", "Close"), "port.restore": () => L("Rétablir", "Restore"),
+  "rule.add": () => L("Ajouter la règle", "Add the rule"), "rule.close": () => L("Retirer la règle", "Remove the rule"), "rule.restore": () => L("Remettre la règle", "Put the rule back"), vpn: () => L("Appliquer", "Apply"),
+  "syslog.set": () => L("Envoyer", "Send"), "syslog.restore": () => L("Rétablir", "Restore"),
 };
-const HARD = ["block", "poe", "port.open", "port.close", "port.resume"];
-const label = k => ({ ip: L("Adresse réservée", "Reserved address"), name: L("Nom", "Name"), blocked: L("Accès au réseau", "Network access"), power: L("Alimentation", "Power"), cycle: L("Alimentation", "Power"), on: L("État", "State"), proto: L("Protocole", "Protocol"),
-  port: L("Port vu d'Internet", "Port seen from the Internet"), to: L("Appareil", "Device"), to_port: L("Port sur l'appareil", "Port on the device"), source: L("Autorisé depuis", "Allowed from"), wan: L("Accès Internet", "Internet connection"), minutes: L("Durée", "Duration") })[k] || k;
+const HARD = ["block", "poe", "port.open", "port.close", "port.resume", "rule.add"];
+const label = k => ({ ip: L("Adresse réservée", "Reserved address"), name: L("Nom", "Name"), note: "Note", blocked: L("Accès au réseau", "Network access"), power: L("Alimentation", "Power"), cycle: L("Alimentation", "Power"), on: L("État", "State"), proto: L("Protocole", "Protocol"),
+  port: L("Port vu d'Internet", "Port seen from the Internet"), to: L("Appareil", "Device"), to_port: L("Port sur l'appareil", "Port on the device"), source: L("Autorisé depuis", "Allowed from"), wan: L("Accès Internet", "Internet connection"), minutes: L("Durée", "Duration"), server: L("Journal envoyé à", "Log sent to"), events: L("Types d'événements", "Event types") })[k] || k;
 export const span = m => !m ? L("Sans limite", "No limit") : m < 60 ? L(`${m} minutes`, `${m} minutes`) : m < 1440 ? L(`${num(m / 60, m % 60 ? 1 : 0)} h`, `${num(m / 60, m % 60 ? 1 : 0)} h`) : L(`${num(m / 1440, m % 1440 ? 1 : 0)} j`, `${num(m / 1440, m % 1440 ? 1 : 0)} d`);
-const value = (k, v) => k === "blocked" ? v ? L("Bloqué", "Blocked") : L("Autorisé", "Allowed") : k === "on" ? v ? L("Active", "Active") : L("Suspendue", "Paused") : k === "power" ? num(v, 1) + " W" : k === "cycle" ? L("Coupée quelques secondes, puis rétablie", "Off for a few seconds, then back on")
+const value = (k, v) => k === "server" ? v || L("Aucun serveur", "No server") : k === "events" ? num(v) : k === "blocked" ? v ? L("Bloqué", "Blocked") : L("Autorisé", "Allowed") : k === "on" ? v ? L("Active", "Active") : L("Suspendue", "Paused") : k === "power" ? num(v, 1) + " W" : k === "cycle" ? L("Coupée quelques secondes, puis rétablie", "Off for a few seconds, then back on")
   : k === "proto" ? PROTO[v] || v : k === "source" ? source(v) : k === "wan" ? wanName(v) : k === "minutes" ? span(v) : k === "ip" ? v || L("Aucune, automatique", "None, automatic") : v === "" || v == null ? L("aucun", "none") : String(v);
+/** Les règles de pare-feu et le VPN ont leurs propres mots : « port » n'y désigne pas une ouverture. */
+const WHAT = () => ({ ip: L("Adresse", "Address"), country: L("Pays", "Country"), domain: L("Site", "Site"), app: L("Application", "Application"), port: "Port" });
+const ruleLabel = (k, o) => ({ action: L("Décision", "Decision"), way: L("Sens", "Direction"), value: WHAT()[o.what], port: "Port", proto: L("Protocole", "Protocol"), minutes: L("Durée", "Duration"), vpn: L("Sortie par", "Goes out through"), strict: L("Si le VPN tombe", "If the VPN drops") })[k];
+const ruleValue = (k, v, o) => k === "action" ? v === "allow" ? L("Autoriser", "Allow") : L("Bloquer", "Block") : k === "way" ? v === "in" ? L("Depuis Internet vers le réseau", "From the Internet to the network") : L("Depuis le réseau vers l'extérieur", "From the network outwards")
+  : k === "value" ? o.what === "country" ? country(v) : v : k === "port" ? v || L("Tous", "All") : k === "proto" ? PROTO[v] || (o.port || o.what === "port" ? PROTO.tcp_udp : L("Tous", "All")) : k === "minutes" ? span(v)
+  : k === "vpn" ? v || L("Connexion habituelle", "Usual connection") : v ? L("Accès Internet coupé", "Internet access cut") : L("Retour à la connexion habituelle", "Back to the usual connection");
 const WARN = {
+  inbound: d => L(`${d} pourra être joint depuis l'extérieur. Il faut aussi une ouverture de port pour que cela serve en IPv4.`, `${d} will be reachable from outside. In IPv4 a port opening is needed too.`),
+  everyone: () => L("La règle s'applique à tous les appareils du réseau principal.", "The rule applies to every device on the main network."),
+  onezone: d => L(`Ces autres zones ne sont pas couvertes : ${d}.`, `These other zones are not covered: ${d}.`),
+  "country-unknown": () => L("La restriction par pays de la passerelle n'a pas pu être lue. Si elle bloque ce pays, cette autorisation n'aura aucun effet.", "The gateway's country restriction could not be read. If it blocks this country, this permission will have no effect."),
+  "country-blocked": d => L(`${country(d)} est bloqué par la restriction par pays de la passerelle, qui passe avant les règles. Cette autorisation n'aura aucun effet tant qu'elle reste active.`, `${country(d)} is blocked by the gateway's country restriction, which comes before rules. This permission will have no effect while it is on.`),
+  otherroute: d => L(`Une autre règle de routage vise déjà cet appareil : ${d}. Elle peut l'emporter.`, `Another routing rule already covers this device: ${d}. It may win.`),
   renew: d => L(`L'appareil garde ${d} jusqu'au renouvellement de son bail. Reconnectez-le pour changer tout de suite.`, `The device keeps ${d} until its lease renews. Reconnect it to switch right away.`),
   othernet: d => L(`Cette adresse appartient au réseau « ${d} ». L'appareil doit y être raccordé.`, `This address belongs to the “${d}” network. The device must be connected to it.`),
   forwarded: d => L(`Une ouverture de port mène à cette adresse : ${d}. Elle ne suivra pas l'appareil.`, `A port opening leads to this address: ${d}. It will not follow the device.`),
@@ -45,12 +61,20 @@ const WARN = {
   admin: d => L(`Port d'administration (${d}) : il sera attaqué dès son ouverture.`, `Administration port (${d}): it will be attacked as soon as it opens.`),
   any: () => L("Ouvert à tout Internet : n'importe qui pourra s'y connecter. Limitez la source si vous le pouvez.", "Open to the whole Internet: anyone can connect. Restrict the source if you can."),
   lease: d => L(`L'adresse ${d} n'est pas réservée. Si elle change, l'ouverture mènera à un autre appareil.`, `The address ${d} is not reserved. If it changes, the opening will lead to another device.`),
+  "syslog-other": d => L(`Le journal part aujourd'hui vers ${d}. Cet outil ne le recevra plus.`, `The log currently goes to ${d}. That tool will stop receiving it.`),
+  "syslog-events": () => L("Des types d'événements seront ajoutés au journal : passerelle, sécurité et règles par défaut du pare-feu.", "Event types will be added to the log: gateway, security and default firewall rules."),
+  "syslog-stop": () => L("NetStat ne recevra plus les connexions en direct.", "NetStat will no longer receive live connections."),
 };
-const about = a => [a.name || a.mac || "", a.port != null && (a.to ? `${a.port}, ${L("vers", "to")} ${a.to}` : `port ${a.port}`), !a.port && a.ip].filter(Boolean).join(", ");
+const about = (a, kind = "") => /^rule\./.test(kind) && !a.name && !a.ip ? L("Tous les appareils", "All devices") : [a.name || a.mac || "", a.port != null && (a.to ? `${a.port}, ${L("vers", "to")} ${a.to}` : `port ${a.port}`), !a.port && a.ip].filter(Boolean).join(", ") || L("Passerelle", "Gateway");
 /** Tableau avant / après : seules les lignes utiles, celles qui changent sont mises en avant. */
 function diff(p) {
   const B = p.before || {}, N = p.after || {}, keys = [...new Set([...Object.keys(B), ...Object.keys(N)])];
   if (p.kind === "poe") return h("p.big", value("cycle"));
+  if (p.kind.startsWith("rule.") || p.kind === "vpn") {
+    const v = (o, k) => o[k] === undefined ? "" : ruleValue(k, o[k], o), o = { ...B, ...N }, both = Object.keys(B).length && Object.keys(N).length, rows = keys.filter(k => ruleLabel(k, o) && !(k === "port" && o.what === "port") && !(k === "strict" && !o.vpn));
+    if (!both) return h("dl.adiff.one" + (Object.keys(N).length ? "" : ".gone"), rows.map(k => [h("dt", ruleLabel(k, o)), h("dd", v(o, k))]));
+    return h("div.tw0", h("table.adiff", h("thead", h("tr", h("th"), h("th", L("Avant", "Before")), h("th", L("Après", "After")))), h("tbody", rows.filter(k => B[k] !== N[k]).map(k => h("tr", h("th", { scope: "row" }, ruleLabel(k, o)), h("td", v(B, k)), h("td.new", v(N, k)))))));
+  }
   const only = !Object.keys(B).length ? N : !Object.keys(N).length ? B : null;
   if (only) return h("dl.adiff.one" + (only === B ? ".gone" : ""), keys.map(k => [h("dt", label(k)), h("dd", value(k, only[k]))]));
   return h("div.tw0", h("table.adiff", h("thead", h("tr", h("th"), h("th", L("Avant", "Before")), h("th", L("Après", "After")))),
@@ -60,14 +84,37 @@ function diff(p) {
 /** Demande le code si le verrou est fermé. Rend vrai si les actions sont possibles. */
 export async function guard() {
   try { if (!A.d || !left()) await load(); } catch (x) { toast(fault(x.code), "bad"); return false; }
-  if (!ready()) {
-    const d = dialog(L("Actions non réglées", "Actions not set up"), h("div", h("p", L("Pour agir sur le réseau depuis cette page, activez les actions, donnez une clé UniFi d'écriture et choisissez un code. Trois champs, une seule fois.", "To act on the network from this page, turn actions on, add a UniFi write key and choose a code. Three fields, once.")),
-      h("div.acts", h("a.btn.pri", { href: "#/settings/actions", onclick: () => { document.querySelectorAll("dialog").forEach(x => x.close()); if (location.pathname !== "/") location.href = "/#/settings/actions"; } }, icon("settings"), L("Régler les actions", "Set up actions")))));
+  const a = A.d.act;
+  if (!a.key) {
+    const d = dialog(L("Clé UniFi à saisir", "UniFi key needed"), h("div", h("p", L("Aucune clé ne permet d'agir pour l'instant. Reliez la passerelle, ou saisissez sa clé à nouveau si le code a été oublié.", "No key allows acting yet. Connect the gateway, or enter its key again if the code was forgotten.")),
+      h("div.acts", h("a.btn.pri", { href: "#/settings/unifi", onclick: () => { document.querySelectorAll("dialog").forEach(x => x.close()); if (location.pathname !== "/") location.href = "/#/settings/unifi"; } }, icon("settings"), L("Ouvrir le réglage", "Open the setting")))));
     return !d;
+  }
+  if (!a.code) return first(a);
+  if (!a.enabled) {
+    if (!(left() > 0 || await unlock())) return false;
+    try { await save({ actions: { enabled: true } }); await load(); } catch (x) { toast(fault(x.code), "bad"); return false; }
   }
   return left() > 0 || unlock();
 }
 /** Verrou seul, sans exiger que la clé soit déjà saisie (réglages). */
+/** Première action : on choisit un code, et c'est tout. La clé de la passerelle est réutilisée. */
+function first(a) {
+  return new Promise(ok => {
+    let won = false;
+    const code = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: 6, maxlength: 64 }), err = h("p.err", { role: "alert" }), b = h("button.pri", { type: "submit" }, icon("lock"), L("Choisir ce code", "Use this code"));
+    const d = dialog(L("Choisissez un code d'action", "Choose an action code"), h("form.set", { onsubmit: async e => {
+      e.preventDefault(); b.disabled = true; text(err, "");
+      try { const r = await api("act/code", { code: code.value }); mark(r.left); await save({ actions: { enabled: true } }); await load(); won = true; d.close(); }
+      catch (x) { text(err, x.code === "code" ? L("Code refusé : 6 à 64 caractères", "Code refused: 6 to 64 characters") : fault(x.code)); }
+      b.disabled = false;
+    } }, h("p", L("Il sera demandé avant chaque modification du réseau. Consulter reste libre.", "It will be asked before any change to the network. Viewing stays open.")),
+      a.rights === "no" && h("p.state.warn", icon("warn"), h("span", L("D'après la passerelle, le compte de votre clé ne peut que lire. L'action sera refusée tant que ce compte n'a pas le droit de modifier Network.", "According to the gateway, your key's account can only read. The action will be refused until that account may change Network."))),
+      h("label.fld", h("span", L("Code (6 caractères au moins)", "Code (at least 6 characters)")), code), err, h("div.acts", b)));
+    d.done = () => ok(won);
+    code.focus();
+  });
+}
 export async function unlocked() { try { await load(); } catch {} return left() > 0 || unlock(); }
 export function unlock() {
   return new Promise(ok => {
@@ -101,14 +148,14 @@ function confirm(p) {
         toast(won ? L("Fait, et vérifié sur la passerelle", "Done, and checked on the gateway") : state(r)[1] + (r.why ? " : " + fault(r.why) : ""), won ? "ok" : r.state === "failed" ? "bad" : "warn", won ? 5000 : 12000);
       } catch (x) { sent = false; text(b, GO[p.kind]()); b.classList.remove("busy"); b.disabled = ["stale", "changed", "locked"].includes(x.code); text(err, fault(x.code)); }
       again();
-    } }, h("p.awho", icon(ICON[p.kind] || "info"), h("b", about(p.about))), diff(p),
+    } }, h("p.awho", icon(ICON[p.kind] || "info"), h("b", about(p.about, p.kind))), diff(p),
       p.warn.length > 0 && h("ul.awarn", p.warn.map(([k, d]) => h("li", icon("warn"), h("span", (WARN[k] || (() => k))(d))))),
       hard && h("label.fld", h("span", L("Pour confirmer, retapez ", "To confirm, retype "), h("b", p.strong)), word), err, h("div.acts", b, no)));
     d.done = () => ok(won);
     (hard ? word : HARD.includes(p.kind) ? no : b).focus();
   });
 }
-const ICON = { "dhcp.set": "lock", "dhcp.free": "link", name: "info", block: "stop", unblock: "check", poe: "cable", "port.open": "in", "port.pause": "pause", "port.resume": "play", "port.close": "close", "port.restore": "in" };
+const ICON = { "dhcp.set": "lock", "dhcp.free": "link", name: "info", note: "edit", block: "stop", unblock: "check", poe: "cable", "port.open": "in", "port.pause": "pause", "port.resume": "play", "port.close": "close", "port.restore": "in", "rule.add": "wall", "rule.close": "close", "rule.restore": "wall", vpn: "lock", "syslog.set": "in", "syslog.restore": "in" };
 async function flow(ask) {
   if (!await guard()) return false;
   let p;
@@ -136,6 +183,8 @@ export async function rename(mac, name) {
     d.done = () => ok(won); e.select();
   });
 }
+/** Écrit la note dans UniFi, après l'aperçu habituel ; rend vrai si c'est fait. */
+export const annotate = async (mac, note) => await guard() && plan("note", { mac, note }).catch(x => (toast(fault(x.code), "bad", 9000), false));
 /** Bloque l'appareil ; s'il l'est déjà, propose de le débloquer. */
 export const block = mac => plan("block", { mac }).catch(x => x.code === "same" ? run("unblock", { mac }) : (toast(fault(x.code), "bad", 9000), false));
 
@@ -163,7 +212,7 @@ export function log(only) {
   let was;
   const draw = () => {
     const rows = (A.d?.log || []).filter(e => !only || only.some(k => e.kind.startsWith(k))).slice().sort((a, b) => b.at - a.at).slice(0, 30), sig = JSON.stringify(rows); if (sig === was) return; was = sig;
-    fill(box, rows.length ? h("ol", rows.map(e => { const [c, t] = state(e); return h("li", h("span.adot." + c, icon(ICON[e.kind] || "info")), h("div", h("b", KIND[e.kind]?.() || e.kind), h("span", about(e.about))),
+    fill(box, rows.length ? h("ol", rows.map(e => { const [c, t] = state(e); return h("li", h("span.adot." + c, icon(ICON[e.kind] || "info")), h("div", h("b", KIND[e.kind]?.() || e.kind), h("span", about(e.about, e.kind))),
       h("div.ast", h("span." + c, t), h("small", [when(e.at), e.auto ? L("automatique", "automatic") : e.who, e.why && fault(e.why)].filter(Boolean).join(", "))),
       e.undo && ready() ? h("button", { type: "button", onclick: () => undo(e.id) }, L("Annuler", "Undo")) : h("span")); })) : h("p.empty", L("Aucune action pour le moment. Chacune sera notée ici, avec un bouton pour l'annuler.", "No action yet. Each one will be listed here, with a button to undo it.")));
   };

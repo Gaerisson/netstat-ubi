@@ -20,12 +20,13 @@ class Settings(unittest.TestCase):
         self.dir.cleanup()
 
     def test_modules_are_off_by_default_and_their_secrets_never_come_out(self):
-        for k in ("kuma", "proxmox", "npm"):
+        for k in ("kuma", "npm"):
             self.assertFalse(self.c[k]["enabled"])
-        self.c.update({"kuma": {"url": "http://k.test", "key": "uk1_x"}, "proxmox": {"url": "https://p.test:8006", "token": "a@b!c=d"},
+        self.assertEqual(self.c["proxmox"], {})
+        self.c.update({"kuma": {"url": "http://k.test", "key": "uk1_x"}, "proxmox": {"pve": {"url": "https://p.test:8006", "token": "a@b!c=d"}},
                        "npm": {"url": "http://n.test:81", "user": "u", "password": "p"}})
         p = self.c.public()
-        self.assertEqual((p["kuma"]["key"], p["proxmox"]["token"], p["npm"]["password"]), (True, True, True))
+        self.assertEqual((p["kuma"]["key"], p["proxmox"]["pve"]["token"], p["npm"]["password"]), (True, True, True))
 
     def test_a_module_secret_never_follows_a_new_address(self):
         self.c.update({"npm": {"url": "http://n.test:81", "user": "u", "password": "p"}})
@@ -203,6 +204,17 @@ class Loop(unittest.TestCase):
         return self.m.state()[0]
 
     DOWN = (False, None, "timeout", None)
+
+    def test_a_honeypot_is_never_probed_nor_down(self):
+        trap = []
+        self.m.close(); self.m = Monitors(self.store, self.conf, probe=self.fake, clock=lambda: self.now, avoid=lambda: trap)
+        self.step(0, self.DOWN); self.assertEqual(self.calls, 1)
+        for kind, target in (("tcp", "192.0.2.90"), ("http", "http://192.0.2.90:81/x"), ("tcp", "2001:DB8::9")):
+            trap[:] = ["192.0.2.90", "2001:db8::9"]; self.conf["monitors"]["a"] = fiche(kind=kind, target=target)
+            for _ in range(3): self.step(60)
+            self.assertEqual((self.calls, self.one()["state"], self.one()["why"], self.m.down()), (1, "unknown", "honeypot", []), target)
+        trap.clear(); self.step(60, (True, 5.0, "", None))
+        self.assertEqual((self.calls, self.one()["state"], self.one()["why"]), (2, "up", ""))
 
     def test_up_then_confirmed_down_then_back(self):
         self.step(0)

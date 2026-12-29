@@ -1,6 +1,7 @@
 import { h, icon, fill, text } from "../dom.js";
 import { S, api, loadConf, connect, on } from "../state.js";
 import { L, fault } from "../i18n.js";
+import { gateway, extras } from "../detect.js";
 import { source, journal, langs, themes } from "./settings.js";
 
 const shell = (root, ...k) => fill(root, h("main.gate", h("div.brand", h("img", { src: "/icon.svg", alt: "", width: 44, height: 44 }), h("b", "NetStat Ubi"), h("span.grow"), langs()), k));
@@ -12,11 +13,11 @@ export function login(root, done) {
   p.focus();
 }
 
-/** Premier démarrage : l'accès, la passerelle, le journal, puis ce qui est facultatif. */
+/** Premier démarrage : l'accueil, puis trois étapes (passerelle, journal, compléments). */
 export function setup(root, done) {
   let at = +(sessionStorage.step || 0), off;
   const step = n => { at = n; sessionStorage.step = n; draw(); };
-  const names = () => [L("Accès", "Access"), "UniFi", L("Journal", "Log"), L("Compléments", "Extras")];
+  const names = () => [L("Passerelle", "Gateway"), L("Journal", "Log"), L("Compléments", "Extras")];
   const next = (label, n, pri) => h("button" + (pri ? ".pri" : ""), { type: "button", onclick: () => step(n) }, label);
   const end = () => { off?.(); delete sessionStorage.step; done(); };
   const pages = [
@@ -28,14 +29,14 @@ export function setup(root, done) {
         h("details", h("summary", L("Le protéger par un mot de passe (facultatif)", "Protect it with a password (optional)")),
           h("form.fld", { onsubmit: e => { e.preventDefault(); p.value === q.value ? send({ mode: "password", password: p.value }) : text(err, L("Les deux mots de passe sont différents", "The two passwords differ")); } }, a, b, h("div.acts", h("button", { type: "submit" }, icon("lock"), L("Protéger la page", "Protect the page"))))), err);
     },
-    () => { const s = source("unifi", () => step(2)); off = on("status", s.draw); return h("div.card", h("h1", L("Reliez votre passerelle", "Connect your gateway")), s.el, h("div.acts", next(L("Plus tard", "Later"), 2))); },
+    () => { const s = source("unifi", () => step(2)); off = on("status", s.draw); return h("div.card", h("h1", L("Reliez votre passerelle", "Connect your gateway")), gateway(s.suggest), s.el, h("div.acts", next(L("Plus tard", "Later"), 2))); },
     () => { const s = journal(); off = on("status", s.draw); return h("div.card", h("h1", L("Recevez les connexions en direct", "Receive connections live")), s.el, h("div.acts", next(L("Continuer", "Continue"), 3, true))); },
-    () => { const s = source("adguard"); off = on("status", s.draw); return h("div.card", h("h1", L("Pour finir", "To finish")), h("h2", L("Votre thème", "Your theme")), themes(theme.own, t => theme.set(t)), h("details", h("summary", L("Relier AdGuard Home (facultatif)", "Connect AdGuard Home (optional)")), s.el), h("p.about", L("Home Assistant, les alertes et les vues se règlent ensuite dans Réglages.", "Home Assistant, alerts and views are set later in Settings.")), h("div.acts", h("button.pri", { type: "button", onclick: end }, icon("check"), L("Ouvrir le tableau de bord", "Open the dashboard")))); },
+    () => { const s = extras(); off = on("status", s.draw); return h("div.card", h("h1", L("Ajoutez vos compléments", "Add your extras")), s.el, h("h2", L("Votre thème", "Your theme")), themes(theme.own, t => theme.set(t)), h("p.about", L("Tout se règle ensuite dans Réglages, y compris un service que la recherche n'a pas trouvé.", "Everything can be set later in Settings, including a service the search did not find.")), h("div.acts", h("button.pri", { type: "button", onclick: end }, icon("check"), L("Ouvrir le tableau de bord", "Open the dashboard")))); },
   ];
   const draw = () => {
     off?.(); off = null;
     if (at && !S.conf) at = 0;
-    shell(root, h("ol.progress", names().map((n, i) => h("li", { "aria-current": i === at && "step", class: i < at ? "past" : "" }, n))), pages[at]());
+    shell(root, at > 0 && h("ol.progress", names().map((n, i) => h("li", { "aria-current": i + 1 === at && "step", class: i + 1 < at ? "past" : "" }, n))), pages[at]());
     scrollTo(0, 0);
   };
   draw();

@@ -3,7 +3,7 @@ import { S, on, save, nameOf } from "../state.js";
 import { L, num, fault, country } from "../i18n.js";
 import { appName, TALKS } from "../marks.js";
 import { COUNTRIES } from "../world.js";
-import { events } from "../table.js";
+import { events, ownCols, RISKS } from "../table.js";
 import { WIDGETS } from "../widgets.js";
 import { arrange } from "../board.js";
 
@@ -11,7 +11,7 @@ export const presets = () => [
   [L("Tout", "Everything"), {}], [L("Bloqué", "Blocked"), { b: 1 }], [L("Pare-feu", "Firewall"), { s: "fw" }], [L("Entrant", "Inbound"), { s: "in" }], [L("Entrant autorisé", "Inbound allowed"), { s: "in", b: 0 }], [L("DNS refusé", "DNS refused"), { s: "dns", b: 1 }], [L("Entre appareils", "Between devices"), { s: "lan" }],
   ...(S.net?.wans.length > 1 ? S.net.wans.map(w => [w.name, { wan: w.id }]) : []),
 ];
-const KEYS = ["q", "b", "s", "dev", "wan", "app", "type", "cc", "pr", "port", "since"], byName = (a, b) => a[1].localeCompare(b[1]);
+const KEYS = ["q", "b", "s", "dev", "wan", "app", "type", "cc", "pr", "port", "since", "risk", "src", "dst", "rule"], byName = (a, b) => a[1].localeCompare(b[1]);
 const same = (a, b) => JSON.stringify(Object.entries(a).filter(([, v]) => v !== "" && v != null).map(([k, v]) => [k, String(v)]).sort()) === JSON.stringify(Object.entries(b).map(([k, v]) => [k, String(v)]).sort());
 
 export default function (root, p) {
@@ -29,15 +29,20 @@ export default function (root, p) {
     sel("cc", L("Pays", "Country"), [["", L("Tous les pays", "All countries")], ...COUNTRIES.map(c => [c, country(c) || c]).sort(byName)]),
     sel("pr", L("Protocole", "Protocol"), [["", L("Tous", "All")], ["TCP", "TCP"], ["UDP", "UDP"], ["ICMP", "ICMP"]]),
     S.net?.wans.length > 1 && sel("wan", "Internet", [["", L("Tous les accès", "All connections")], ...S.net.wans.map(w => [w.id, w.name])])].filter(Boolean);
+  sels.push(sel("risk", L("Risque", "Risk"), [["", L("Tous", "Any")], ["23", L("Moyen et élevé", "Medium and high")], ...Object.entries(RISKS())]));
+  for (const [k, l] of [["src", L("De", "From")], ["dst", L("Vers", "To")], ["rule", L("Règle", "Rule")]]) {
+    const e = h("input", { type: "search", maxlength: 100, placeholder: L("Nom ou adresse", "Name or address") }); if (k === "rule") e.placeholder = L("Nom de la règle", "Rule name");
+    e._k = k; e._l = l; e.addEventListener("change", () => put(k, e.value.trim())); sels.push(e);
+  }
   sels.unshift(sel("since", L("Période", "Period"), [["", L("Tout l'historique", "Whole history")], ["3600", L("Dernière heure", "Last hour")], ["21600", L("6 dernières heures", "Last 6 hours")], ["86400", L("24 dernières heures", "Last 24 hours")], ["604800", L("7 derniers jours", "Last 7 days")]]));
   const prt = h("input", { type: "number", min: 1, max: 65535, inputmode: "numeric", placeholder: "443" }); prt._k = "port"; prt._l = "Port"; prt.value = f.port || "";
   prt.addEventListener("change", () => put("port", prt.checkValidity() ? prt.value : "")); sels.push(prt);
   const hid = h("input", { type: "checkbox", checked: !!f.hidden, onchange: () => put("hidden", hid.checked ? 1 : "") });
   const pause = h("button", { "aria-pressed": "false", onclick: () => { S.frozen = !S.frozen; pause.setAttribute("aria-pressed", S.frozen); fill(pause, icon(S.frozen ? "play" : "pause"), S.frozen ? L("Reprendre", "Resume") : L("Figer", "Freeze")); t.pause(S.frozen); } }, icon("pause"), L("Figer", "Freeze"));
   const csv = h("a.btn", { download: "netstat-ubi.csv" }, icon("table"), "CSV");
-  const t = events(box, { filter: () => f });
+  const t = events(box, { filter: () => f, cols: ownCols, onfilter: (k, v) => put(k, v) });
   const cnt = h("span"), clear = h("button", { type: "button", onclick: () => all({}) }, icon("close"), L("Effacer les filtres", "Clear filters"));
-  const side = h("aside.filters", { id: "filters", "aria-label": L("Filtres", "Filters") }, h("h2", L("Filtres", "Filters")), sels.map(e => h("label", e._l, e)), h("label.ck", hid, L("Appareils masqués", "Hidden devices")), clear);
+  const side = h("aside.filters", { id: "filters", "aria-label": L("Filtres", "Filters") }, h("h2", L("Filtres", "Filters")), sels.map(e => h("label", e._l, e)), h("label.ck", hid, L("Masqués et muets", "Hidden and muted")), clear);
   const grid = h("div.fgrid", side, box), tog = h("button", { type: "button", "aria-controls": "filters", onclick: () => { const o = !grid.classList.contains("open"); localStorage.filters = o ? 1 : 0; shut(o); } }, icon("filter"), L("Filtres", "Filters"), cnt);
   const shut = o => { grid.classList.toggle("open", o); tog.setAttribute("aria-expanded", o); };
   shut(innerWidth > 1000 && localStorage.filters !== "0");
@@ -51,7 +56,7 @@ export default function (root, p) {
       if (e.tagName === "SELECT" && v && ![...e.options].some(o => o.value === v)) e.append(h("option", { value: v }, v));
       e.value = v; e.classList.toggle("set", !!v);
     }
-    const n = sels.filter(e => e.value).length + (f.hidden ? 1 : 0); text(cnt, n ? ` (${n})` : ""); clear.hidden = !Object.keys(f).length;
+    const n = sels.filter(e => e.value).length + (f.hidden ? 1 : 0); text(cnt, n ? ` (${n})` : ""); clear.hidden = !Object.keys(f).length; t.refill();
   };
   const load = async () => { draw(); const d = await t.load(); if (d) text(count, d.total == null ? L("Très nombreux résultats, les plus récents sont affichés", "Very many results, showing the latest") : L(`${num(d.total)} lignes dans l'historique, pour ${num(d.n)} connexions`, `${num(d.total)} lines in the history, for ${num(d.n)} connections`)); };
   const put = (k, v) => { if (v === "" || v == null) delete f[k]; else f[k] = v; load(); };
@@ -59,7 +64,7 @@ export default function (root, p) {
   let timer;
   q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => put("q", q.value.trim()), 300); });
   fill(root, h("header.head", h("h1", L("Direct", "Live")), count),
-    chips, h("div.tools", tog, q, h("span.grow"), pause, csv, h("button.pri", { onclick: () => editView({ f: { ...f } }) }, icon("star"), L("Enregistrer la vue", "Save view"))), grid);
+    chips, h("div.tools", tog, q, h("span.grow"), pause, h("button", { type: "button", onclick: () => t.choose() }, icon("cols"), L("Colonnes", "Columns")), csv, h("button.pri", { onclick: () => editView({ f: { ...f }, cols: ownCols.get() }) }, icon("star"), L("Enregistrer la vue", "Save view"))), grid);
   load();
   const a = on("rows", t.draw), b = on("conf", draw);
   return () => { a(); b(); clearTimeout(timer); S.frozen = false; };
@@ -77,7 +82,7 @@ export function editView(v, done) {
     let id = v.id || name.value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "vue";
     if (!old) { const b = id; let i = 2; while (views.some(x => x.id === id)) id = b + "-" + i++; }
     const kept = new Set(old ? now.map(p => p.id) : []);
-    const n = { id, name: name.value.trim(), f: v.f || {}, panels: [...now.filter(p => chosen.has(p.id) && kept.has(p.id)), ...arrange(Object.keys(WIDGETS).filter(k => chosen.has(k) && !kept.has(k)))], theme: themeSel.value, kiosk: kiosk.checked };
+    const n = { id, name: name.value.trim(), f: v.f || {}, panels: [...now.filter(p => chosen.has(p.id) && kept.has(p.id)), ...arrange(Object.keys(WIDGETS).filter(k => chosen.has(k) && !kept.has(k)))], theme: themeSel.value, kiosk: kiosk.checked, cols: v.cols || "" };
     try { await save({ views: old ? views.map(x => x.id === id ? n : x) : [...views, n] }); d.close(); toast(L(`Vue « ${n.name} » enregistrée : /v/${id}`, `View “${n.name}” saved: /v/${id}`)); done?.(); } catch (x) { text(err, fault(x.code)); }
   } },
     h("label", L("Nom", "Name"), name),

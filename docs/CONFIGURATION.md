@@ -157,6 +157,22 @@ Ce module montre le détail de chaque paquet, à partir d'un fichier ou d'une ca
 
 **Limites** : 100 Mo ou 300 000 paquets, une capture à la fois, dix minutes au plus en direct. Au-delà, la capture est coupée et la page l'indique. Elle est effacée par le bouton Effacer, au bout d'une heure, et à chaque démarrage. Le contenu chiffré n'est pas lisible. Pour aller plus loin, exportez le fichier et ouvrez-le dans Wireshark.
 
+## Réception par API
+
+Un autre outil (pare-feu, IDS, SIEM) peut envoyer ses connexions et ses alertes à NetStat Ubi. Dans Réglages, Réception par API, créez un jeton : il est affiché une seule fois, seule son empreinte est conservée. Il permet d'envoyer, jamais de lire. Sans jeton créé, l'entrée est fermée.
+
+```
+curl -X POST http://192.168.1.10:8095/api/events -H "Authorization: Bearer JETON" -d '{"src":"192.0.2.10","dst":"203.0.113.5","port":443,"proto":"tcp","action":"block"}'
+```
+
+- **Corps** : un objet JSON, une liste, `{"events": [...]}`, un objet par ligne, ou des lignes de journal UniFi ou CEF, y compris dans un champ `message`. 1 Mo au plus.
+- **Obligatoire** : l'adresse source et l'adresse de destination. **Facultatif** : ports, protocole, action, règle, heure, sens.
+- **Noms reconnus** : `src`, `src_ip`, `source.ip`, `id.orig_h` et leurs équivalents (Elastic ECS, Suricata, Zeek). Une alerte Suricata (`alert.signature`) rejoint les menaces.
+- **Heure** : gardée si elle est à moins de 5 minutes de la réception, sinon remplacée par l'heure de réception.
+- **Réponse** : `{"accepted": 1, "refused": 0, "lost": 0}`. 400 : rien de lisible. 401 : jeton refusé. 413 : envoi trop gros. 429 : trop d'événements d'un coup, `lost` dit combien sont perdus.
+
+Le jeton circule en clair sur le réseau local, comme le reste de la page en HTTP.
+
 ## Alertes
 
 | Alerte | Seuil par défaut |

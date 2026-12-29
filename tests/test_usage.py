@@ -71,7 +71,7 @@ class Rolls(Base):
     def test_database_from_1_1_is_upgraded(self):
         self.st.close()
         p = self.path + "old"
-        db = sqlite3.connect(p); db.executescript(SCHEMA.replace(",a text,y text)", ")"))
+        db = sqlite3.connect(p); db.executescript(SCHEMA.replace(",a text,y text,x text)", ")"))
         self.assertNotIn("y", [r[1] for r in db.execute("pragma table_info(ev)")])
         db.execute("insert into ev(i,t,r,k,s,b,src,dst,n) values(1,?,?,'fw','out',0,'a','b',1)", (int(self.now * 1000),) * 2); db.commit(); db.close()
         self.st = Store(p, clock=lambda: self.now)

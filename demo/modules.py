@@ -1,5 +1,6 @@
 """Modules de la démonstration : de faux Proxmox, Nginx Proxy Manager et Uptime Kuma, et des sondes avec un passé. Tout est inventé."""
-import datetime, math, random, socket, threading, time
+import datetime, ipaddress, math, random, socket, threading, time
+from app.modules import tools
 from . import fake
 
 R = random.Random(11)
@@ -47,6 +48,15 @@ def npm(method, path, body):
     if path.startswith("/api/tokens"):
         return 200, {"token": "jeton-de-demonstration", "expires": "2099-01-01T00:00:00.000Z"}
     cert = lambda n, d: {"nice_name": n, "provider": "letsencrypt", "expires_on": _in(d)}
+    now = lambda n, d, i, l="letsencrypt": {"id": i, "nice_name": n, "provider": l, "domain_names": [n], "expires_on": _in(d), "meta": {}}
+    up = {"enabled": 1, "meta": {"nginx_online": True}}
+    more = {"redirection-hosts": [{"id": 1, "domain_names": ["ancien-site.example.org"], "forward_http_code": 301, "forward_scheme": "https", "forward_domain_name": "maison.example.org", "preserve_path": 1, "ssl_forced": 1, "certificate_id": 1, **up}],
+            "streams": [{"id": 1, "incoming_port": 25565, "forwarding_host": IP(8), "forwarding_port": 25565, "tcp_forwarding": 1, "udp_forwarding": 0, "certificate_id": 0, **up}, {"id": 2, "incoming_port": 51820, "forwarding_host": IP(1), "forwarding_port": 51820, "tcp_forwarding": 0, "udp_forwarding": 1, "certificate_id": 0, **up}],
+            "dead-hosts": [{"id": 1, "domain_names": ["ferme.example.org"], "certificate_id": 0, **up}],
+            "access-lists": [{"id": 1, "name": "Famille", "satisfy_any": 1, "pass_auth": 0}],
+            "certificates": [now("maison.example.org", 62, 1), now("fichiers.example.org", 62, 2), now("photos.example.org", 9, 3), now("supervision.example.org", 62, 4), now("ancien.example.org", -3, 6), now("boutique.example.org", 40, 9, "other")]}
+    if (k := path.split("?")[0].rsplit("/", 1)[-1]) in more:
+        return 200, more[k]
     rows = [("maison.example.org", "http", IP(8), 8123, 1, True, "", 62, 0), ("fichiers.example.org", "https", IP(1), 5001, 1, True, "", 62, 0), ("photos.example.org", "http", IP(1), 2283, 1, True, "", 9, 0),
             ("supervision.example.org", "http", "192.0.2.204", 3001, 1, True, "", 62, 1), ("essais.example.org", "http", "192.0.2.205", 8080, 0, None, "", None, 0),
             ("ancien.example.org", "http", "192.0.2.240", 80, 1, False, "host not found in upstream", -3, 0)]
@@ -55,7 +65,46 @@ def npm(method, path, body):
                  for i, (d, s, h, p, on, ok, e, c, a) in enumerate(rows)]
 
 
+def frp(path):
+    if path == "/api/serverinfo":
+        return {"version": "0.61.0", "bindPort": 7000, "vhostHTTPPort": 8080, "vhostHTTPSPort": 8443, "subdomainHost": "", "tlsForce": False, "clientCounts": 2, "curConns": 5, "totalTrafficIn": 3 * GO, "totalTrafficOut": 11 * GO}
+    p = lambda n, on, c, i, o, **k: {"name": n, "conf": k, "status": "online" if on else "offline", "curConns": c, "todayTrafficIn": i, "todayTrafficOut": o, "lastStartTime": "12-20 08:12:03", "lastCloseTime": ""}
+    return {"proxies": {"tcp": [p("ssh-atelier", 1, 1, 4_100_000, 9_800_000, remotePort=6022), p("jeu", 0, 0, 0, 0, remotePort=25565)], "udp": [p("vocal", 1, 2, 61_000_000, 58_000_000, remotePort=9987)],
+                        "https": [p("galerie", 1, 2, 12_000_000, 740_000_000, customDomains=["galerie.example.org"])]}.get(path.rsplit("/", 1)[-1], [])}
+
+
+def portainer(path):
+    if path == "/api/status":
+        return {"Version": "2.21.4"}
+    if path == "/api/endpoints":
+        return [{"Id": 1, "Name": "serveur-maison", "Type": 1, "Status": 1, "PublicURL": IP(8), "URL": "unix:///var/run/docker.sock"}, {"Id": 2, "Name": "nas", "Type": 2, "Status": 1, "PublicURL": "", "URL": f"tcp://{IP(1)}:9001"},
+                {"Id": 3, "Name": "vps", "Type": 4, "Status": 2, "PublicURL": "", "URL": "tcp://203.0.113.250:9001"}]
+    def box(i, name, image, stack, *ports, state="running", since="Up 12 days"):
+        return {"Id": f"{i:064x}", "Names": ["/" + name], "Image": image, "State": state, "Status": since, "Labels": {"com.docker.compose.project": stack} if stack else {},
+                "Ports": [{"IP": ip, "PrivatePort": to, "PublicPort": p, "Type": t} for ip, p, to, t in ports]}
+    every = "0.0.0.0"
+    return {"1": [box(1, "domotique", "exemple/domotique:2026.12", "maison", (every, 8123, 8123, "tcp"), since="Up 12 days (healthy)"), box(2, "base", "postgres:17", "maison", ("127.0.0.1", 5432, 5432, "tcp")),
+                  box(3, "photos", "exemple/photos:1.9", "photos", (every, 2283, 2283, "tcp"), since="Up 3 hours (unhealthy)"), box(4, "essai", "nginx:1.27", "", state="exited", since="Exited (0) 5 days ago")],
+            "2": [box(5, "sauvegarde", "exemple/sauvegarde:3", "outils", (every, 9443, 9443, "tcp")), box(6, "synchro", "exemple/synchro:1", "outils", (every, 22000, 22000, "udp"))]}.get(path.split("/")[3], [])
+
+
+KGROUPS = [("Sites et courrier", ((1, "Site public", "http"), (2, "Messagerie", "port"), (3, "Boutique", "keyword"))), ("Infrastructure", ((4, "DNS secondaire", "dns"), (5, "Hébergement", "ping")))]
+
+
+def _status(path):
+    if "heartbeat" not in path:
+        return {"config": {"slug": "maison", "title": "État des services", "description": ""}, "incident": None, "maintenanceList": [],
+                "publicGroupList": [{"id": i, "name": n, "weight": i, "monitorList": [{"id": k, "name": m, "type": t} for k, m, t in l]} for i, (n, l) in enumerate(KGROUPS, 1)]}
+    now, last = int(time.time()) // 60 * 60, {3: 0, 5: 3}
+    one = lambda i, k: last.get(i, 1) if k < 6 else 0 if (i, k // 3) in ((2, 11), (4, 20)) else 1
+    stamp = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.000")
+    return {"heartbeatList": {str(i): [{"status": one(i, k), "time": stamp(now - 60 * k), "msg": "", "ping": None if one(i, k) != 1 else 20 + 9 * i + (k * 7 + i) % 13} for k in range(99, -1, -1)] for i in range(1, 6)},
+            "uptimeList": {"1_24": .9991, "2_24": .9987, "3_24": .9421, "4_24": 1, "5_24": .9978}}
+
+
 def kuma(path):
+    if path.startswith("/api/status-page/"):
+        return _status(path)
     out = []
     for i, (n, t, url, host, st, ms, up, cert) in enumerate([("Site public", "http", "https://www.example.org", "", 1, 84, .9991, 62), ("Messagerie", "port", "", "mail.example.org", 1, 31, .9987, None),
                                                           ("Boutique", "keyword", "https://boutique.example.org", "", 0, -1, .9421, 9), ("DNS secondaire", "dns", "", "dns2.example.org", 1, 12, 1, None),
@@ -84,7 +133,70 @@ def _listen(stop):
     return s.getsockname()[1]
 
 
+def status(level="none", *inc, parts=()):
+    """Page d'état publique inventée."""
+    t = lambda h: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - h * 3600))
+    d = {"status": {"indicator": level, "description": "Demo"}, "components": [{"name": p, "status": "partial_outage"} for p in parts],
+         "incidents": [{"name": n, "impact": level, "started_at": t(h), "shortlink": "https://example.org/incident"} for n, h in inc]}
+    return lambda path: d
+
+
+def _ping(ip, halt, o):
+    got, n = [], o.get("count", 10)
+    for i in range(n):
+        if halt.wait(.25):
+            break
+        ms = None if R.random() < .08 else round(R.uniform(.6, 3.4), 2)
+        got += [ms] if ms else []
+        yield {"n": i + 1, "ms": ms, "error": "" if ms else "timeout"}
+    sent = i + 1
+    return {"sent": sent, "got": len(got), "loss": round(100 * (sent - len(got)) / sent, 1), "min": min(got, default=None), "max": max(got, default=None),
+            "avg": round(sum(got) / len(got), 2) if got else None, "jitter": .7 if len(got) > 1 else None}
+
+
+def _trace(ip, halt, o):
+    hops = [("192.0.2.1", .6), ("198.51.100.1", 2.1), (None, None), ("203.0.113.9", 8.4), (ip, 9.2)]
+    for i, (who, ms) in enumerate(hops):
+        halt.wait(.4)
+        yield {"ttl": i + 1, "ip": who, "ms": ms}
+    return {"hops": len(hops), "end": True}
+
+
+def _dns(ip, halt, o):
+    for i, s in enumerate(o["servers"]):
+        halt.wait(.3)
+        yield {"server": s, "ms": 1.4 + 9 * i, "error": "", "records": [{"type": o.get("type", "A"), "data": "203.0.113.80" if i else "0.0.0.0", "ttl": 300}]}
+    return {"same": len(o["servers"]) < 2}
+
+
+def _ports(ip, halt, o):
+    for p, kind, title, server, txt in ((22, "", "", "", "SSH-2.0-OpenSSH_9.6"), (80, "http", "Fichiers", "nginx", ""), (443, "https", "Fichiers", "nginx", ""), (445, "", "", "", "")):
+        halt.wait(.4)
+        yield {"port": p, "kind": kind, "title": title, "server": server, "text": txt}
+    return {"tried": 45, "open": 4}
+
+
+def _wake(ip, halt, o):
+    for i in range(4):
+        halt.wait(.8)
+        yield {"n": i + 1, "ok": i == 3}
+    return {"before": False, "awake": True}
+
+
+def _speed(ip, halt, o):
+    n, secs = 0, o.get("secs", 10)
+    for i in range(secs):
+        if halt.wait(.5):
+            break
+        b = round(R.uniform(2.2e9, 2.36e9))
+        n += b // 8
+        yield {"t": i + 1, "bps": b}
+    return {"bytes": n, "secs": i + 1, "bps": round(n * 8 / (i + 1)), "again": 3, "reverse": bool(o.get("reverse"))}
+
+
 def start(app, stop):
+    tools.PRIVATE = (*tools.PRIVATE, ipaddress.ip_network("192.0.2.0/24"))  # le faux réseau compte comme local
+    app.tools.kinds = {"ping": _ping, "trace": _trace, "dns": _dns, "ports": _ports, "wake": _wake, "speed": _speed}
     port, web = _listen(stop), fake.serve(lambda path: {"ok": True})
     P = lambda name, dev=None, **k: {"name": name, "kind": "tcp", "target": "127.0.0.1", "port": port, "every": 20, "dev": fake.MAC(1, dev) if dev is not None else "", **k}
     checks = {"nas": P("NAS", 1), "maison": P("Serveur maison", 8), "portier": P("Portier vidéo", 9), "site": P("Page d'accueil", kind="http", target=web, port=0),
@@ -102,6 +214,14 @@ def start(app, stop):
             k = app.store.incident_open(i, a, "refused" if since else "timeout")
             if b < now:
                 app.store.incident_close(k, b)
-    app.conf.update({"monitors": checks, "proxmox": {"enabled": True, "url": fake.serve(proxmox), "token": "demo@pam!lecture=00000000-0000-0000-0000-000000000000"},
+    said = {"www.cloudflarestatus.com": status("minor", ("Latence élevée sur une partie de l'Europe", 3), parts=("Paris", "Marseille")),
+            "discordstatus.com": status("major", ("Messages envoyés avec retard", 1.2), parts=("API", "Voix", "Notifications"))}
+    app.fetch["outages"] = lambda url: said.get(url.split("//")[1], status())(url)
+    app.conf.update({"monitors": checks, "proxmox": {"pve": {"enabled": True, "name": "Salon", "url": fake.serve(proxmox), "token": "demo@pam!lecture=00000000-0000-0000-0000-000000000000"},
+                                 "labo": {"enabled": True, "name": "Labo", "url": fake.serve(proxmox), "token": "labo@pam!lecture=00000000-0000-0000-0000-000000000000"}},
                      "npm": {"enabled": True, "url": fake.serve(npm), "user": "demo@example.org", "password": "mot-de-passe-de-demonstration"},
-                     "kuma": {"enabled": True, "url": fake.serve(kuma), "key": "cle-de-demonstration"}})
+                     "frp": {"enabled": True, "url": fake.serve(frp), "user": "demo", "password": "mot-de-passe-de-demonstration"},
+                     "portainer": {"enabled": True, "url": fake.serve(portainer), "key": "jeton-de-demonstration"},
+                     "kuma": {"enabled": True, "url": fake.serve(kuma), "key": "cle-de-demonstration", "page": "maison"},
+                     # aucun vrai site n'est contacté : toutes les pages d'état sont locales
+                     "outages": {"enabled": True, "apps": {"cloudflare": {"show": "always"}, "claude": {"show": "always"}}, "pages": {"hebergeur": {"name": "Mon hébergeur", "url": "https://status.example.org"}}}})

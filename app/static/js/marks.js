@@ -18,7 +18,17 @@ for (const [k, v] of Object.entries({ "c-game": "d-console", "c-iot": "d-iot", "
 
 export const TYPES = () => ({ phone: L("Téléphone", "Phone"), tablet: L("Tablette", "Tablet"), laptop: L("Portable", "Laptop"), desktop: L("Ordinateur", "Computer"), tv: L("Télévision", "TV"), box: L("Boîtier multimédia", "Media box"), speaker: L("Enceinte", "Speaker"), camera: L("Caméra", "Camera"), printer: L("Imprimante", "Printer"), console: L("Console de jeu", "Game console"), nas: "NAS", server: L("Serveur", "Server"), network: L("Équipement réseau", "Network gear"), iot: L("Objet connecté", "Smart device"), light: L("Éclairage", "Light"), plug: L("Prise", "Plug"), appliance: L("Électroménager", "Appliance"), watch: L("Montre", "Watch"), vacuum: L("Aspirateur", "Vacuum"), car: L("Véhicule", "Vehicle"), voip: L("Téléphone fixe", "Desk phone") });
 export const typeName = t => TYPES()[t] || L("Type inconnu", "Unknown type");
-export const devIcon = (c, mute) => h("span.dev" + (c?.on === false ? ".off" : ""), mute ? null : { title: typeName(c?.type) }, icon(P["d-" + (c?.type || "")] ? "d-" + (c?.type || "") : "d-", mute ? "" : typeName(c?.type)));
+const lost = new Set();
+/** Image d'Ubiquiti servie par NetStat ; si elle manque, `other()` prend sa place et on ne la redemande plus. */
+export const photo = (kind, n, sel, other, alt = "") => {
+  const id = kind + "/" + n;
+  if (!n || S.conf?.unifi?.images === false || lost.has(id)) return other();
+  const e = h("img" + sel, { src: `/api/img/${id}.png`, alt, loading: "lazy" });
+  e.addEventListener("error", () => { lost.add(id); const o = other(); o ? e.replaceWith(o) : e.remove(); });
+  return e;
+};
+export const devIcon = (c, mute) => h("span.dev" + (c?.on === false ? ".off" : ""), mute ? null : { title: typeName(c?.type) }, photo("dev", c?.dev, "", () => symbol(c, mute), mute ? "" : typeName(c?.type)));
+const symbol = (c, mute) => icon(P["d-" + (c?.type || "")] ? "d-" + (c?.type || "") : "d-", mute ? "" : typeName(c?.type));
 
 const CATS = () => ({ video: L("Vidéo", "Video"), music: L("Musique", "Music"), call: L("Appels et visio", "Calls and meetings"), social: L("Réseaux sociaux", "Social"), game: L("Jeux", "Games"), mail: L("Courrier", "Mail"), cloud: L("Stockage en ligne", "Cloud storage"), dev: L("Développement", "Development"), ai: L("IA", "AI"), system: L("Système", "System"), security: L("Sécurité", "Security"), vpn: "VPN", iot: L("Objets connectés", "Smart home"), shop: L("Achats", "Shopping"), web: "Web", ads: L("Publicité et mesure", "Ads and analytics"), file: L("Fichiers", "Files") });
 export const appName = id => S.boot?.apps?.[id]?.[0] || id;

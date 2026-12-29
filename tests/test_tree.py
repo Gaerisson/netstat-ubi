@@ -21,13 +21,13 @@ def net(*more):
 
 @unittest.skipUnless(NODE, "Node absent")
 class Tree(unittest.TestCase):
-    def lay(self, nodes, closed=(), hidden=False):
+    def lay(self, nodes, closed=(), hidden=False, leaf=None):
         with tempfile.TemporaryDirectory() as d:
             shutil.copy(SRC, os.path.join(d, "tree.mjs"))
             with open(os.path.join(d, "run.mjs"), "w", encoding="utf-8") as f:
-                f.write('import { layout } from "./tree.mjs"; const [n, c, h] = JSON.parse(process.argv[2]);'
-                        'process.stdout.write(JSON.stringify(layout(n, new Set(c), h).nodes.map(({ kids, ...x }) => x)));')
-            r = subprocess.run([NODE, "run.mjs", json.dumps([nodes, list(closed), hidden])], cwd=d, capture_output=True, text=True, encoding="utf-8", timeout=30)
+                f.write('import { layout } from "./tree.mjs"; const [n, c, h, l] = JSON.parse(process.argv[2]);'
+                        'process.stdout.write(JSON.stringify(layout(n, new Set(c), h, l || undefined).nodes.map(({ kids, ...x }) => x)));')
+            r = subprocess.run([NODE, "run.mjs", json.dumps([nodes, list(closed), hidden, leaf])], cwd=d, capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(r.stderr, "")
         return {x["id"]: x for x in json.loads(r.stdout)}
 
@@ -36,6 +36,10 @@ class Tree(unittest.TestCase):
         for i, a in enumerate(l):
             for b in l[i + 1:]:
                 self.assertFalse(abs(a["x"] - b["x"]) < (a["w"] + b["w"]) / 2 and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"], (a["id"], b["id"]))
+
+    def test_wider_leaves_do_not_overlap(self):
+        n = self.lay(net(*[node(f"d{i}", "dev", "ap") for i in range(23)], *[node(f"e{i}", "dev", "sw") for i in range(9)]), leaf=[250, 38])
+        self.assertEqual((n["d0"]["w"], n["d0"]["h"], n["sw"]["w"]), (250, 38, 196)); self.apart(n)
 
     def test_top_down_without_overlap(self):
         n = self.lay(net(*[node(f"d{i}", "dev", "ap") for i in range(23)], *[node(f"e{i}", "dev", "sw") for i in range(9)]))

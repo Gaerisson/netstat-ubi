@@ -64,6 +64,11 @@ class Conf(Base):
         c.update({"views": [{"id": "bloque", "name": "Bloqué", "f": {"b": 1, "s": "in"}, "panels": ["pulse"], "theme": "neon", "kiosk": True}]})
         self.assertEqual(self.new()["views"][0]["f"]["b"], 1)
 
+    def test_view_keeps_its_columns(self):
+        c = self.new(); v = {"id": "a", "name": "A", "cols": "t,src:220,-why"}; c.update({"views": [v]})
+        self.assertEqual(self.new()["views"][0]["cols"], "t,src:220,-why")
+        with self.assertRaises(Bad): c.update({"views": [{**v, "cols": "<b>"}]})
+
     def test_password(self):
         c = self.new(); self.assertFalse(c.check("x"))
         with self.assertRaises(Bad): c.set_password("short")
@@ -83,6 +88,36 @@ class Conf(Base):
 if __name__ == "__main__": unittest.main()
 
 
+class Proxmoxes(Base):
+    """Plusieurs serveurs Proxmox, et reprise de l'ancien réglage unique."""
+    def old(self, p):
+        with open(self.p, "w", encoding="utf-8") as f:
+            json.dump({"setup": True, "auth": {"mode": "open"}, "proxmox": p}, f)
+        return self.new()
+
+    def test_the_former_single_server_is_kept_with_its_token_and_certificate(self):
+        c = self.old({"enabled": True, "url": "https://p.test:8006", "token": "a@b!c=d", "pin": "ab"})
+        self.assertEqual(c["proxmox"], {"pve": {"enabled": True, "name": "", "url": "https://p.test:8006", "token": "a@b!c=d", "pin": "ab"}})
+        c.update({"proxmox": {"labo": {"url": "https://q.test:8006", "token": "e"}}})
+        self.assertEqual(sorted(self.new()["proxmox"]), ["labo", "pve"])
+
+    def test_the_former_empty_setting_leaves_no_server(self):
+        c = self.old({"enabled": False, "url": "", "token": "", "pin": ""})
+        self.assertEqual((c["proxmox"], c["auth"]["mode"]), ({}, "open"))
+
+    def test_a_server_token_does_not_follow_a_new_address(self):
+        c = self.new()
+        c.update({"proxmox": {"a": {"url": "https://a.test:8006", "token": "t"}, "b": {"url": "https://b.test:8006", "token": "u"}}})
+        c.pin("proxmox:a", "11"); c.pin("proxmox:b", "22"); c.pin("proxmox:gone", "33")
+        with self.assertRaises(Bad) as x:
+            c.update({"proxmox": {"a": {"url": "https://z.test:8006"}}})
+        self.assertEqual((x.exception.args[0], c["proxmox"]["a"]["url"]), ("secret", "https://a.test:8006"))
+        c.update({"proxmox": {"a": {"url": "https://z.test:8006", "token": "v"}}})
+        self.assertEqual((c["proxmox"]["a"]["pin"], c["proxmox"]["b"]["pin"], sorted(c["proxmox"])), ("", "22", ["a", "b"]))
+        c.update({"proxmox": {"a": None}})
+        self.assertEqual(list(c["proxmox"]), ["b"])
+
+
 class Topo(Base):
     SW = {"baie": {"name": "Baie", "host": "192.168.1.9", "version": "2c", "community": "tres-secret", "password": "autre-secret"}}
 
@@ -98,6 +133,13 @@ class Topo(Base):
         self.assertEqual(c["switches"]["baie"]["host"], "192.168.1.9")
         c.update({"switches": {"baie": {"host": "192.168.1.66", "community": "x", "password": "y"}}})
         self.assertEqual(c["switches"]["baie"]["host"], "192.168.1.66")
+
+    def test_reading_a_web_page_needs_the_password_again(self):
+        c = self.new(); c.update({"switches": {"baie": {**self.SW["baie"], "version": "3", "user": "u"}}})
+        with self.assertRaises(Bad) as x: c.update({"switches": {"baie": {"version": "web"}}})
+        self.assertEqual((x.exception.args[0], c["switches"]["baie"]["version"]), ("secret", "3"))
+        c.update({"switches": {"baie": {"version": "web", "password": "page"}}}); c.update({"switches": {"baie": {"name": "Bureau"}}})
+        self.assertEqual((c["switches"]["baie"]["version"], c["switches"]["baie"]["password"]), ("web", "page"))
 
     def test_node_edits_and_reset(self):
         c = self.new(); c.update({"topo": {"nodes": {"02:00:00:00:00:01": {"name": "Baie", "x": 12.5, "y": -40}}}})

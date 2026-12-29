@@ -1,6 +1,6 @@
 """Actions sur la passerelle : tout se passe sur une passerelle inventée, à état, dans la mémoire."""
 import json, os, tempfile, unittest
-from app.actions import Actions, Gate, Lock, Refus, dhcp_view, ports_view
+from app.actions import Actions, Gate, Lock, Refus, dhcp_view, ports_view, syslog
 from app.config import Bad, Config
 from app.net import HttpError
 from demo.gateway import Gateway
@@ -138,6 +138,68 @@ class Pass(Base):
         return next((r for r in self.gw.rest["portforward"] if r["dst_port"] == port), None)
 
 
+class Syslog(Pass):
+    """Envoi du journal vers NetStat réglé en un geste, sur une passerelle qui garde tout le reste tel quel."""
+    TO = {"ip": "192.0.2.61", "port": 5514}
+    NEED = {"firewall_default_policy", "security_detections", "triggers"}
+
+    @property
+    def row(self): return next(r for r in self.gw.settings if r["key"] == "rsyslogd")
+
+    def test_reads_the_state(self):
+        f = lambda **k: syslog([{"key": "mgmt"}, {"_id": "x", "key": "rsyslogd", "enabled": True, "this_controller": False, "ip": "192.0.2.61", "port": 514, "contents": []} | k])
+        self.assertEqual(f()["server"], "192.0.2.61:514")
+        self.assertEqual(f(this_controller=True)["server"], ""); self.assertEqual(f(enabled=False)["server"], ""); self.assertEqual(f(port="")["server"], "192.0.2.61:514")
+        for bad in ({"_id": 3}, {"enabled": "oui"}, {"ip": 4}, {"port": [1]}):
+            with self.assertRaises(Refus) as x: f(**bad)
+            self.assertEqual(x.exception.motif, "unexpected")
+        with self.assertRaises(Refus): syslog([{"key": "mgmt"}])
+
+    def test_sets_checks_then_restores(self):
+        was = dict(self.row)
+        e = self.do("syslog.set", **self.TO); self.assertEqual((e["state"], e["why"]), ("ok", ""), e)
+        r = self.row; self.assertEqual((r["enabled"], r["this_controller"], r["ip"], r["port"]), (True, False, "192.0.2.61", 5514))
+        self.assertEqual(set(r["contents"]), {"device", "client", "admin_activity"} | self.NEED)
+        m, path, body = self.gw.writes[-1]; self.assertEqual((m, path), ("PUT", f"/api/s/default/rest/setting/rsyslogd/{was['_id']}")); self.assertEqual(body["debug"], False)
+        self.no("same", "syslog.set", **self.TO)
+        p = self.act.undo(e["id"], "x"); self.assertIn(["syslog-stop", ""], p["warn"])
+        self.assertEqual(self.act.do(p["token"], "", "x")["state"], "ok"); self.assertEqual(self.row, was)
+
+    def test_another_server_is_never_replaced_silently(self):
+        self.row.update(enabled=True, this_controller=False, ip="192.0.2.8", port=514)
+        p = self.act.plan("syslog.set", self.TO, "x")
+        self.assertIn(["syslog-other", "192.0.2.8:514"], p["warn"]); self.assertEqual(p["strong"], "192.0.2.8")
+        with self.assertRaises(Refus): self.act.do(p["token"], "", "x")
+        self.assertEqual(self.gw.writes, [])
+
+    def test_refuses_what_makes_no_sense(self):
+        for ip in ("203.0.113", "8.8.8.8", "127.0.0.1", "0.0.0.0", "169.254.1.1", "netstat", "", None, 4): self.no("ip", "syslog.set", ip=ip, port=5514)
+        for port in (0, 65536, "5514", None, True, 1.5): self.no("port", "syslog.set", ip="192.0.2.61", port=port)
+        self.no("kind", "syslog.restore", raw={})
+        self.no("kind", "port.restore", raw={})
+
+    def test_unknown_shape_stops_there(self):
+        self.gw.settings = [r for r in self.gw.settings if r["key"] != "rsyslogd"]
+        self.no("unexpected", "syslog.set", **self.TO)
+
+    def test_without_a_known_list_of_events(self):
+        del self.row["contents"]
+        p = self.act.plan("syslog.set", self.TO, "x"); self.assertIn(["syslog-events", ""], p["warn"])
+        self.assertEqual(self.act.do(p["token"], "", "x")["state"], "ok"); self.assertNotIn("contents", self.row)
+
+    def test_missing_events_alone_are_added(self):
+        self.row.update(enabled=True, this_controller=False, ip="192.0.2.61", port=5514)
+        self.assertEqual(self.do("syslog.set", **self.TO)["state"], "ok"); self.assertLessEqual(self.NEED, set(self.row["contents"]))
+
+    def test_a_gateway_that_forgets_is_seen(self):
+        self.gw.ignore = ("ip",)
+        self.assertEqual(self.do("syslog.set", **self.TO)["state"], "unseen")
+
+    def test_nothing_secret_is_kept(self):
+        self.do("syslog.set", **self.TO)
+        self.assertNotIn("ne-doit-jamais-sortir", open(os.path.join(self.dir.name, "actions.json"), encoding="utf8").read())
+
+
 class Dhcp(Pass):
     def test_l_apercu_n_ecrit_rien(self):
         p = self.act.plan("dhcp.set", {"mac": A, "ip": "192.0.2.50"}, "192.0.2.99")
@@ -194,11 +256,32 @@ class Dhcp(Pass):
         self.no("name", "name", mac=A, name="a\nb")
 
 
+    def test_note(self):
+        e = self.do("note", mac=A, note="Onduleur\nbaie 2")
+        self.assertEqual((e["state"], self.gw.user(A)["note"]), ("ok", "Onduleur\nbaie 2"))
+        self.no("same", "note", mac=A, note="Onduleur\nbaie 2")
+        self.no("note", "note", mac=A, note="x" * 501)
+        self.no("note", "note", mac=A, note="a\0b")
+        self.act.do(self.act.undo(e["id"], "")["token"], "", ""); self.assertEqual(self.gw.user(A).get("note") or "", "")
+
+
 class Resultats(Pass):
     def test_refus_de_la_passerelle(self):
         self.fil.fail = HttpError(403)
         e = self.do("dhcp.set", mac=A, ip="192.0.2.50")
         self.assertEqual((e["state"], e["why"], e["undo"]), ("failed", "auth", False))
+
+    def test_la_passerelle_dit_pourquoi(self):
+        for said, why in (("api.err.FixedIpAlreadyUsedByClient", "held"), ("api.err.NoPermission", "readonly"), ("api.err.LoginRequired", "auth"), ("api.err.Inconnu", "http:400")):
+            self.fil.fail = HttpError(400, said)
+            e = self.do("dhcp.set", mac=A, ip="192.0.2.50")
+            self.assertEqual((e["state"], e["why"]), ("failed", why))
+
+    def test_qui_tient_l_adresse(self):
+        for a, who in ({"mac": A, "ip": "192.0.2.20"}, "NAS"), ({"mac": C, "ip": "192.0.2.10"}, "Poste"), ({"mac": C, "ip": "192.0.2.5"}, "Switch"):
+            with self.assertRaises(Refus) as x:
+                self.act.plan("dhcp.set", a, "")
+            self.assertEqual(x.exception.by, who)
 
     def test_sans_reponse_mais_fait(self):
         self.fil.after = TimeoutError()
@@ -420,6 +503,23 @@ class Vues(Pass):
         self.assertEqual(v["conflicts"], [{"ip": "192.0.2.20", "macs": [B, C], "why": "twice"}])
         self.assertNotIn("ne-doit-jamais-sortir", json.dumps(v))
 
+    def clash(self):
+        return dhcp_view(self.gw.rest["networkconf"], self.gw.rest["user"], self.stas, self.devs)["conflicts"]
+
+    def test_deux_reservations_pour_la_meme_adresse(self):
+        self.gw.rest["user"].append({"mac": C, "use_fixedip": True, "fixed_ip": "192.0.2.77", "network_id": "n1"})
+        self.gw.rest["user"][0] |= {"use_fixedip": True, "fixed_ip": "192.0.2.77", "network_id": "n1"}
+        self.assertEqual([(c["ip"], c["why"]) for c in self.clash()], [("192.0.2.77", "both")])
+
+    def test_reservee_a_l_un_et_utilisee_par_l_autre(self):
+        self.stas[1]["ip"] = "192.0.2.30"
+        self.stas.append({"mac": C, "ip": "192.0.2.20"})
+        self.assertEqual([(c["ip"], c["why"]) for c in self.clash()], [("192.0.2.20", "reserved")])
+
+    def test_adresse_d_un_equipement_ou_de_la_passerelle(self):
+        self.stas += [{"mac": C, "ip": "192.0.2.5"}, {"mac": "02:00:00:00:00:77", "ip": "192.0.2.1"}, {"mac": AP, "ip": "192.0.2.6"}]
+        self.assertEqual([(c["ip"], c["why"], c["macs"]) for c in self.clash()], [("192.0.2.1", "gateway", ["02:00:00:00:00:77"]), ("192.0.2.5", "gear", sorted([C, SW]))])
+
     def test_dhcp_bloques_et_places_libres(self):
         """Un appareil bloqué reste visible, même hors ligne ; une adresse réservée n'est pas libre, même inutilisée."""
         users = [{"mac": A, "name": "Coupé", "blocked": True}, {"mac": C, "name": "Absent", "use_fixedip": True, "fixed_ip": "192.0.2.30"}]
@@ -441,6 +541,178 @@ class Vues(Pass):
         a, b = ports_view(rules, [x, after, {**x, "p": 22, "n": 40}], [])
         self.assertEqual((a["hits"], a["ips"], a["last"], a["logged"]), (5, 1, 9, True))
         self.assertEqual((b["hits"], b["logged"]), (0, False))
+
+
+class Regles(Pass):
+    """Bloquer ou autoriser depuis un tableau : une règle de pare-feu, placée en premier, reprise si elle n'est pas conforme."""
+    def add(self, who="192.0.2.99", word="", **a):
+        return self.do("rule.add", who, word, **{"action": "block", "way": "out", "device": "192.0.2.10", "what": "ip", "value": "203.0.113.7", **a})
+
+    def refuse(self, motif, **a):
+        self.no(motif, "rule.add", **{"action": "block", "way": "out", "device": "192.0.2.10", "what": "ip", "value": "203.0.113.7", **a})
+
+    def test_bloquer_une_adresse_pour_un_appareil(self):
+        self.gw.order["z-in", "z-out"] = ["ancienne"]
+        e = self.add()
+        p = self.gw.policies[0]
+        self.assertEqual((e["state"], p["action"], p["source"]["firewallZoneId"], p["destination"]["firewallZoneId"]), ("ok", {"type": "BLOCK"}, "z-in", "z-out"))
+        self.assertEqual(p["source"]["trafficFilter"], {"type": "MAC_ADDRESS", "macAddressFilter": {"macAddresses": [A]}})
+        self.assertEqual(p["destination"]["trafficFilter"]["ipAddressFilter"]["items"], [{"type": "IP_ADDRESS", "value": "203.0.113.7"}])
+        self.assertEqual(p["ipProtocolScope"], {"ipVersion": "IPV4"})
+        self.assertEqual(self.gw.order["z-in", "z-out"], [p["id"], "ancienne"])
+
+    def test_pays_domaine_application_et_port(self):
+        self.add(what="country", value="de", port="443", proto="tcp")
+        self.add(what="domain", value="Pub.Example.com")
+        self.add(what="app", value="netflix")
+        self.add(what="port", value="25", device="", word="25")
+        a, b, c, d = self.gw.policies
+        f = a["destination"]["trafficFilter"]
+        self.assertEqual((f["type"], f["regionFilter"], f["portFilter"]["items"]), ("REGION", {"regions": ["DE"]}, [{"type": "PORT_NUMBER", "value": 443}]))
+        self.assertEqual(a["ipProtocolScope"]["protocolFilter"], {"type": "NAMED_PROTOCOL", "protocol": {"name": "TCP"}, "matchOpposite": False})
+        self.assertEqual(b["destination"]["trafficFilter"]["domainFilter"], {"type": "DOMAINS", "domains": ["pub.example.com"]})
+        self.assertEqual(c["destination"]["trafficFilter"]["applicationFilter"], {"applicationIds": [2]})
+        self.assertEqual((d["destination"]["trafficFilter"]["type"], d["ipProtocolScope"]["protocolFilter"]["type"], "trafficFilter" in d["source"]), ("PORT", "PRESET", False))
+
+    def test_en_entree_les_reponses_attendues_passent_encore(self):
+        self.add(way="in", what="country", value="CN", device="")
+        p = self.gw.policies[0]
+        self.assertEqual((p["source"]["firewallZoneId"], p["source"]["trafficFilter"]["type"], p["destination"], p["connectionStateFilter"]),
+                         ("z-out", "REGION", {"firewallZoneId": "z-in"}, ["NEW", "INVALID"]))
+
+    def test_autoriser_en_entree_reste_en_ipv4_et_se_confirme(self):
+        a = {"action": "allow", "way": "in", "what": "country", "value": "DE", "device": "192.0.2.20"}
+        self.refuse("device", **{**a, "device": ""})
+        with self.assertRaises(Refus) as x:
+            self.add(**a)
+        self.assertEqual(x.exception.motif, "word")
+        self.assertEqual(self.add(word="192.0.2.20", **a)["state"], "ok")
+        p = self.gw.policies[0]
+        self.assertEqual((p["action"], p["ipProtocolScope"]["ipVersion"]), ({"type": "ALLOW", "allowReturnTraffic": True}, "IPV4"))
+
+    def test_entre_deux_reseaux(self):
+        self.assertEqual(self.add(value="192.0.2.140")["state"], "ok")
+        self.assertEqual(self.gw.policies[0]["destination"]["firewallZoneId"], "z-iot")
+        self.refuse("samenet", value="192.0.2.20")
+
+    def test_refus(self):
+        self.refuse("ip", value="x")
+        self.refuse("country", what="country", value="Allemagne")
+        self.refuse("domain", what="domain", value="a b")
+        self.refuse("noapp", what="app", value="Inconnue")
+        self.refuse("way", way="in", what="domain", value="example.com")
+        self.refuse("port", what="port", value="0")
+        self.refuse("net", device="198.51.100.4")
+        self.refuse("gateway", device="192.0.2.1")
+        self.refuse("kind", what="tout")
+        self.refuse("minutes", minutes=-1)
+        self.gw.zones = []
+        self.refuse("nozones")
+        self.gw.official = False
+        self.refuse("nozones")
+
+    def test_deja_faite(self):
+        self.add()
+        self.refuse("same")
+
+    def test_appareil_important_ou_soi_meme(self):
+        for who, dev in (("192.0.2.10", "192.0.2.10"), ("192.0.2.99", "192.0.2.20")):
+            with self.assertRaises(Refus) as x:
+                self.add(who=who, device=dev)
+            self.assertEqual(x.exception.motif, "word")
+
+    def test_pays_deja_filtre_par_la_passerelle(self):
+        warn = lambda **a: [w[0] for w in self.act.plan("rule.add", {"action": "allow", "way": "out", "device": "192.0.2.10", "what": "country", "value": "DE", **a}, "x")["warn"]]
+        self.assertIn("country-unknown", warn())
+        self.gw.settings.append({"_id": "u", "key": "usg", "geo_ip_filtering_enabled": True, "geo_ip_filtering_block": "allow", "geo_ip_filtering_countries": "FR,BE", "geo_ip_filtering_traffic_direction": "both"})
+        self.assertIn("country-blocked", warn())
+        self.assertFalse([w for w in warn(value="FR") if w.startswith("country")])
+        self.act.geo = lambda ip: "DE"
+        self.assertIn("country-blocked", warn(what="ip", value="203.0.113.7"))
+        self.gw.settings[-1]["geo_ip_filtering_traffic_direction"] = "ingress"
+        self.assertNotIn("country-blocked", warn())
+
+    def test_mal_placee_elle_est_reprise(self):
+        self.gw.order["z-in", "z-out"] = ["ancienne"]
+        self.gw.ignore = ("order",)
+        e = self.add(minutes=60)
+        self.assertEqual((e["state"], e["why"], self.gw.policies, self.act.pending()), ("failed", "order", [], 0))
+
+    def test_sans_son_filtre_elle_est_reprise(self):
+        """Une règle dont la passerelle oublie la destination bloquerait tout."""
+        self.gw.ignore = ("destination",)
+        e = self.add()
+        self.assertEqual((e["state"], e["why"], self.gw.policies), ("failed", "altered", []))
+
+    def test_annuler_puis_remettre(self):
+        e = self.add(minutes=60)
+        r = self.act.do(self.act.undo(e["id"], "x")["token"], "", "x")
+        self.assertEqual((r["state"], self.gw.policies, self.act.pending()), ("ok", [], 0))
+        r = self.act.do(self.act.undo(r["id"], "x")["token"], "", "x")
+        self.assertEqual((r["state"], len(self.gw.policies), self.act.pending()), ("ok", 1, 1))
+        self.assertEqual(self.gw.order["z-in", "z-out"], [self.gw.policies[0]["id"]])
+
+    def test_une_suppression_ne_se_demande_pas_directement(self):
+        self.add()
+        self.no("kind", "rule.close", id=self.gw.policies[0]["id"])
+
+    def test_echeance(self):
+        self.add(minutes=60)
+        self.act.tick()
+        self.assertEqual(len(self.gw.policies), 1)
+        self.t += 3600
+        self.act.tick()
+        l = self.act.log()[0]
+        self.assertEqual((self.gw.policies, self.act.pending(), l["kind"], l["state"], l["auto"]), ([], 0, "rule.close", "ok", True))
+
+    def test_echeance_d_une_regle_modifiee_ailleurs(self):
+        self.add(minutes=60)
+        self.gw.policies[0]["action"] = {"type": "ALLOW"}
+        self.t += 3600
+        self.act.tick()
+        self.assertEqual((len(self.gw.policies), self.act.pending(), self.act.log()[0]["kind"], self.act.log()[0]["why"]), (1, 0, "rule.close", "changed"))
+
+    def test_beaucoup_de_regles(self):
+        """Les listes de la passerelle arrivent par pages."""
+        self.gw.apps = [{"id": i, "name": f"App {i}"} for i in range(450)]
+        self.add(what="app", value="app 449")
+        self.assertEqual(self.gw.policies[0]["destination"]["trafficFilter"]["applicationFilter"], {"applicationIds": [449]})
+
+
+class Vpn(Pass):
+    def setUp(self):
+        super().setUp()
+        self.gw.rest["networkconf"].append({"_id": "v1", "name": "Tunnel", "purpose": "vpn-client", "x_wireguard_private_key": "ne-doit-jamais-sortir"})
+
+    def test_envoyer_un_appareil_puis_le_ramener(self):
+        e = self.do("vpn", mac=A, vpn="v1", strict=True)
+        r = self.gw.routes[0]
+        self.assertEqual((e["state"], r["network_id"], r["enabled"], r["kill_switch_enabled"], r["target_devices"]), ("ok", "v1", True, True, [{"client_mac": A, "type": "CLIENT"}]))
+        v = self.act.vpn()
+        self.assertEqual(v, {"list": [{"id": "v1", "name": "Tunnel"}], "on": {A: {"id": "v1", "strict": True}}})
+        self.assertNotIn("ne-doit-jamais-sortir", json.dumps(v))
+        self.assertEqual(self.do("vpn", mac=A, vpn="")["state"], "ok")
+        self.assertEqual((self.act.vpn()["on"], len(self.gw.routes)), ({}, 1))
+
+    def test_annuler(self):
+        e = self.do("vpn", mac=A, vpn="v1")
+        self.act.do(self.act.undo(e["id"], "x")["token"], "", "x")
+        self.assertFalse(self.gw.routes[0]["enabled"])
+
+    def test_refus(self):
+        self.no("vpn", "vpn", mac=A, vpn="autre")
+        self.no("same", "vpn", mac=A, vpn="")
+        self.no("gateway", "vpn", mac=SW, vpn="v1")
+        self.gw.routes = None
+        self.no("novpn", "vpn", mac=A, vpn="v1")
+        self.assertEqual(self.act.vpn(), {"list": [], "on": {}})
+
+    def test_une_autre_route_est_signalee_et_laissee(self):
+        autre = {"_id": "z", "description": "Perso", "enabled": True, "network_id": "v1", "target_devices": [{"client_mac": A, "type": "CLIENT"}]}
+        self.gw.routes.append(dict(autre))
+        self.assertIn("otherroute", [w[0] for w in self.act.plan("vpn", {"mac": A, "vpn": "v1"}, "x")["warn"]])
+        self.do("vpn", mac=A, vpn="v1")
+        self.assertEqual(self.gw.routes[0], autre)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,9 @@
 .wg > h2 { flex: none; display: flex; align-items: center; gap: .5rem; } .wg > h2 > span:not(.ed) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wg > .pb { min-height: 0; overflow: auto; align-content: stretch; grid-auto-rows: minmax(min-content, auto); scrollbar-width: thin; scrollbar-color: var(--ln) transparent; }
 .wg .pulse, .wg .plot { min-height: 80px; height: 100%; } .wg .pulse > svg, .wg .plot > svg { position: absolute; inset: 0; }
-.wg .flowbox { min-height: 0; height: 100%; } .wg.p-flow { background: radial-gradient(120% 90% at 50% 45%, color-mix(in srgb, var(--ac) 9%, var(--sf)), var(--sf) 70%); }
+.flowwrap { display: flex; flex-direction: column; gap: 6px; } .flowwrap > .phead { flex-wrap: nowrap; align-items: start; } .flowkey { margin: 0; gap: .2rem .8rem; }
+.wg .flowwrap { overflow: hidden; }
+.wg .flowbox { min-height: 0; height: auto; flex: 1; } .wg.p-flow { background: radial-gradient(120% 90% at 50% 45%, color-mix(in srgb, var(--ac) 9%, var(--sf)), var(--sf) 70%); }
 .wg .tw { margin: 0; overflow: visible; } .wg th { background: var(--sf); z-index: 2; }
 .wg > .pb { flex: 1 1 0; height: auto; }
 
@@ -66,3 +68,10 @@ dialog.wide { width: min(860px, calc(100vw - 24px)); } .cat { display: grid; gap
 @media (prefers-reduced-motion: reduce) { .wg, .editbar, .st .beat::after { animation: none; } }
 .lg.kw1 { --c: var(--w1); } .lg.kdns { --c: var(--dns); }
 .kiosk .head > button, .kiosk .head > .btn { opacity: .4; transition: opacity .3s; } .kiosk .head:is(:hover, :focus-within) > :is(button, .btn) { opacity: 1; }
+/* Page Carte */
+.mapgrid { display: grid; gap: 16px; } .mapstage { height: max(420px, calc(100dvh - 190px)); } .mapstage :is(.worldc, .flowwrap, .flowbox) { flex: 1; min-height: 0; } .mapnet { display: grid; gap: 16px; min-width: 0; } .mapnet > header.head { display: none; }
+.mapside { gap: 12px; } .mapside[hidden] { display: none; } .mapside .head { flex-wrap: nowrap; align-items: center; justify-content: space-between; } .mapside .btn { align-self: start; }
+.mapbody { display: grid; gap: 16px; align-content: start; min-height: 0; } .mapbody h3 { margin: 0 0 .3rem; font-size: .95rem; } .mapsum { width: 100%; border-collapse: collapse; } .mapsum :is(th, td) { padding: .3rem 0; text-align: left; font-weight: 500; } .mapsum .r { text-align: right; font-variant-numeric: tabular-nums; } .mapsum thead th { color: var(--ink2); font-size: .85rem; }
+@media (min-width: 1101px) and (max-width: 1700px) { .mapgrid.open .worldw.worldw:has(.wtop) { grid-template-columns: minmax(0, 1fr); } .mapgrid.open .wtop { display: none; } }
+@media (min-width: 1101px) { .mapgrid.open { grid-template-columns: minmax(0, 1fr) 360px; } .mapside { height: max(420px, calc(100dvh - 190px)); } .mapbody { overflow: auto; flex: 1; scrollbar-width: thin; } }
+@media (max-width: 720px) { .mapstage { height: max(460px, calc(100dvh - 240px)); } }

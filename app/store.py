@@ -6,11 +6,12 @@ import threading
 import time
 from collections import OrderedDict, deque
 from .apps import app_of, talk
+from .risk import risk as risk_of
 
-COLS = "i t r k s b src sp dst p pr rule z redir dom sure ms cc n w a y".split()
+COLS = "i t r k s b src sp dst p pr rule z redir dom sure ms cc n w a y x".split()
 SCHEMA = """
 create table if not exists ev(i integer primary key,t int,r int,k text,s text,b int,src text,sp int,dst text,p int,pr text,
- rule text,z text,redir int,dom text,sure int,ms real,cc text,n int,w text,a text,y text);
+ rule text,z text,redir int,dom text,sure int,ms real,cc text,n int,w text,a text,y text,x text);
 create index if not exists ev_t on ev(t);
 create index if not exists ev_src on ev(src,t);
 create index if not exists ev_dst on ev(dst,t);
@@ -23,14 +24,17 @@ create table if not exists beat(id text,t int,s int,ms real,primary key(id,t)) w
 create table if not exists beat_h(id text,h int,up int,n int,ms real,primary key(id,h)) without rowid;
 create table if not exists incident(i integer primary key,id text,t int,end int,why text);
 create table if not exists alert(i integer primary key,kind text,sev text,dev text,data text,t int,end int);
+create table if not exists threat(i integer primary key,kind text,src text,sev text,first int,last int,n int,data text,done int);
 create table if not exists known(id text primary key,t int) without rowid;
 """
 GROUP, HOLD, SETTLE, BIN = 2.0, 5.0, 3.0, 5   # HOLD : au-delà, une connexion qui insiste reprend une ligne en tête
 DAY = 86400
 WINDOW = 15            # minutes couvertes par les classements
+AP_DAYS = 14       # une dizaine de mesures par borne et par minute : gardées moins longtemps
 METRIC_DAYS = 35
 VOL = 600              # tranches des volumes par appareil, en secondes
 ROLL_DAYS = 8          # cumuls par application, type de communication et pays
+ROLL_MAX = 60000       # cumuls en attente d'écriture au-delà desquels une destination nouvelle n'est plus comptée
 BUDGET = 2.5           # secondes accordées au décompte exact d'une recherche
 
 
@@ -57,7 +61,7 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False, timeout=10)
         self.db.executescript("pragma journal_mode=wal;pragma synchronous=normal;pragma temp_store=memory;" + SCHEMA)
         have = [c[1] for c in self.db.execute("pragma table_info(ev)")]
-        for c in ("w", "a", "y"):
+        for c in ("w", "a", "y", "x"):
             if c not in have:
                 self.db.execute(f"alter table ev add column {c} text")
         now = clock()
@@ -75,15 +79,19 @@ class Store:
     # --- écriture ---
     @staticmethod
     def _tag(e):
-        """Application (a) d'après le domaine, type de communication (y) d'après le port puis l'application."""
+        """Application (a) d'après le domaine, type de communication (y) d'après le port puis l'application, risque (x)."""
         e["a"] = app_of(e["dom"])
         e["y"] = "dns" if e["k"] == "dns" else talk(e["p"], e["pr"], e["a"])
+        e["x"] = risk_of(e)
 
     def _roll(self, e, n):
         h, b, dev = e["t"] // 3600000, 1 if e["b"] else 0, e["dst"] if e["s"] == "in" else e["src"]
-        for k, key in (("a", e["a"]), ("y", e["y"] if e["k"] == "fw" else ""), ("c", ("i" if e["s"] == "in" else "o") + e["cc"] if e["cc"] else "")):
+        for k, key in (("a", e["a"]), ("y", e["y"] if e["k"] == "fw" else ""), ("c", ("i" if e["s"] == "in" else "o") + e["cc"] if e["cc"] else ""),
+                       ("d", (e["dom"] or e["dst"]) if e["k"] == "fw" and e["s"] == "out" else "")):
             if key:
                 i = (h, dev, k, key, b)
+                if k == "d" and i not in self.roll and len(self.roll) >= ROLL_MAX:
+                    continue
                 self.roll[i] = self.roll.get(i, 0) + n
 
     def _push(self, e):
@@ -325,7 +333,9 @@ class Store:
                 with self.db:
                     self.db.execute("delete from ev where t<?", (int((now - self.keep) * 1000),))
                     self.db.execute("delete from metric where t<?", (int(now // 60) - METRIC_DAYS * 1440,))
+                    self.db.execute("delete from metric where k like 'ap_:%' and t<?", (int(now // 60) - AP_DAYS * 1440,))
                     self.db.execute("delete from alert where t<?", (int((now - 90 * DAY) * 1000),))
+                    self.db.execute("delete from threat where last<?", (int((now - 90 * DAY) * 1000),))
                     self.db.execute("delete from vol where m<?", (int(now - METRIC_DAYS * DAY) // VOL,))
                     self.db.execute("delete from roll where h<?", (int(now - ROLL_DAYS * DAY) // 3600,))
                     self.db.execute("delete from hour where h<?", (int(now // 3600) - 720,))
@@ -352,7 +362,7 @@ class Store:
         finally:
             c.close()
 
-    def search(self, q, b=None, s="", dev="", ips=(), limit=300, wan=(), hide=(), app="", talk="", cc="", pr="", port=None, since=None):
+    def search(self, q, b=None, s="", dev="", ips=(), limit=300, wan=(), hide=(), app="", talk="", cc="", pr="", port=None, since=None, risk="", src="", dst="", rule="", srcips=(), dstips=()):
         """Recherche dans l'historique ; since en secondes. « total » vaut None si le décompte dépasse le temps accordé."""
         w, a = ["t>?"], [int((self.clock() - min(since or self.keep, self.keep)) * 1000)]
         marks = lambda l: ",".join("?" * len(l))
@@ -370,6 +380,14 @@ class Store:
         exact = [(c, v) for c, v in (("a", app), ("y", talk), ("cc", cc.upper()), ("pr", pr.upper()), ("p", port)) if v]
         for c, v in exact:
             w.append(f"{c}=?"); a.append(v)
+        if risk:
+            w.append(f"substr(x,1,1) in ({marks(risk)})"); a += list(risk)
+        # filtres de colonne : chacun cherche dans la sienne, noms d'appareils compris
+        for v, cols, known in ((src, ("src",), srcips), (dst, ("dst", "dom"), dstips), (rule, ("rule",), ())):
+            if v:
+                known = list(known)[:100]
+                w.append("(" + " or ".join([f"{c} like ? escape '\\'" for c in cols] + ([f"{cols[0]} in ({marks(known)})"] if known else [])) + ")")
+                a += [_like(v)] * len(cols) + known
         hide = list(hide)[:300]
         if hide:
             w.append(f"src not in ({marks(hide)}) and dst not in ({marks(hide)})"); a += hide * 2
@@ -385,14 +403,14 @@ class Store:
             w.append("(" + " or ".join(cond) + ")")
         where = " and ".join(w)
         # une recherche de texte lit la table dans l'ordre d'arrivée : bien plus rapide qu'un aller-retour par l'index
-        src, by = ("ev not indexed", "i") if (q or exact) and not devs and not since else ("ev", "t")
-        rows = self._read(f"select {','.join(COLS)} from {src} where {where} order by {by} desc limit ?", [*a, limit])
+        table, by = ("ev not indexed", "i") if (q or exact or risk or src or dst or rule) and not devs and not since else ("ev", "t")
+        rows = self._read(f"select {','.join(COLS)} from {table} where {where} order by {by} desc limit ?", [*a, limit])
         rows.sort(key=lambda r: -r["t"])
         if len(rows) < limit:
             tot = {"c": len(rows), "n": sum(r["n"] for r in rows)}
         else:
             try:
-                tot = self._read(f"select count(*) c,coalesce(sum(n),0) n from {src} where {where}", a, BUDGET)[0]
+                tot = self._read(f"select count(*) c,coalesce(sum(n),0) n from {table} where {where}", a, BUDGET)[0]
             except sqlite3.OperationalError:
                 tot = {"c": None, "n": None}
         return {"total": tot["c"], "n": tot["n"], "rows": [self._out(r) for r in rows]}
@@ -462,6 +480,33 @@ class Store:
                 c[2].add(dev)
         return [[key, c[0], c[1], len(c[2])] for key, c in heapq.nlargest(top, out.items(), key=lambda x: x[1][0] + x[1][1])]
 
+    def roll_since(self, k="d"):
+        """Première heure comptée pour ce classement, en ms, ou None."""
+        with self.lock:
+            m = [i[0] for i in self.roll if i[2] == k]
+        d = self._read("select min(h) h from roll where k=?", [k])[0]["h"]
+        m = min(m + ([d] if d is not None else []), default=None)
+        return None if m is None else m * 3600000
+
+    def country(self, cc, seconds, hide=(), top=12):
+        """Détail d'un pays sur la période : [autorisés, bloqués] par sens, puis classements. None si la lecture est trop longue."""
+        hide = list(hide)[:300]
+        w, a = "cc=? and t>?", [cc, int((self.clock() - min(seconds, self.keep)) * 1000)]
+        if hide:
+            m = ",".join("?" * len(hide))
+            w, a = f"{w} and src not in ({m}) and dst not in ({m})", a + hide * 2
+        try:
+            rows = self._read(f"select s='in' i,b,src,dst,dom,a,p,pr,sum(n) n,max(t) t from ev where {w} group by 1,2,3,4,5,6,7,8", a, BUDGET)
+        except sqlite3.OperationalError:
+            return None
+        out, lists = {"in": [0, 0], "out": [0, 0], "last": max((r["t"] for r in rows), default=None)}, {k: {} for k in ("devices", "apps", "dst", "src", "port")}
+        for r in rows:
+            out["in" if r["i"] else "out"][r["b"]] += r["n"]
+            for k, key in (("devices", r["dst"] if r["i"] else r["src"]), ("apps", r["a"]), ("src", r["src"] if r["i"] else ""), ("dst", "" if r["i"] else r["dom"] or r["dst"]), ("port", f"{r['p']}/{r['pr']}" if r["p"] else "")):
+                if key:
+                    lists[k].setdefault(key, [0, 0])[r["b"]] += r["n"]
+        return out | {k: [[key, *c] for key, c in heapq.nlargest(top, d.items(), key=lambda x: sum(x[1]))] for k, d in lists.items()}
+
     def main(self, k, seconds, top=4):
         """Clés principales de chaque appareil : {appareil: [clé, …]}."""
         out = {}
@@ -504,6 +549,36 @@ class Store:
     def alerts(self, limit=200):
         rows = self._read("select * from alert order by i desc limit ?", (limit,))
         return [{**r, "data": json.loads(r["data"])} for r in rows]
+
+    def threat_put(self, r):
+        v = (r["kind"], r["src"], r["sev"], r["first"], r["last"], r["n"], json.dumps(r["data"], ensure_ascii=False), r["done"])
+        with self.dblock, self.db:
+            return self.db.execute("insert or replace into threat(i,kind,src,sev,first,last,n,data,done) values(?,?,?,?,?,?,?,?,?)", (r["i"], *v)).lastrowid
+
+    def threat_done(self, i, on):
+        with self.dblock, self.db:
+            return self.db.execute("update threat set done=? where i=?", (int(on), i)).rowcount > 0
+
+    def threats(self, limit=300):
+        rows = self._read("select * from threat order by last desc limit ?", (limit,))
+        return [{**r, "data": json.loads(r["data"])} for r in rows]
+
+    def threat_count(self):
+        """Constats à regarder : ni classés, ni simple bruit de fond."""
+        return self._read("select count(*) n from threat where done=0 and sev<>'info'")[0]["n"]
+
+    def risky(self):
+        """Sorties à risque déjà vues, pour ne signaler que les nouvelles."""
+        return [(r["src"], r["dst"], r["p"]) for r in self._read("select distinct src,dst,p from ev where k='fw' and s='out' and b=0 and x>='2' limit 20000", budget=5)]
+
+    def exposed(self):
+        """Connexions à risque passées sur 24 h, par appareil et par port ; le correspondant est le dernier vu."""
+        return self._read("select src,dst,p,x,sum(n) n,max(t) t from ev where t>? and k='fw' and b=0 and x>='2' group by case s when 'in' then dst else src end,p,x order by t desc limit 100",
+                          (int((self.clock() - DAY) * 1000),))
+
+    def opened_at(self):
+        h = self._read("select min(h) h from hour")[0]["h"]
+        return h * 3600 if h else None
 
     # --- surveillance : battements (48 h), résumé par heure (90 jours), incidents ---
 

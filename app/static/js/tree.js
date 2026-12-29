@@ -3,10 +3,10 @@ export const SIZE = { box: [196, 60], leaf: [184, 38] };
 const GAP = 22, DROP = 58, RAIL = 16, LINE = 8, COL = 10;
 
 /**
- * nodes : liste du serveur ; closed : identifiants repliés ; all : montrer aussi les nœuds masqués.
+ * nodes : liste du serveur ; closed : identifiants repliés ; all : montrer aussi les nœuds masqués ; leaf : taille d'un appareil.
  * Rend { nodes, by } ; chaque nœud reçoit x (centre), y (haut), w, h, up1 (parent affiché), leaf, inside (nombre replié).
  */
-export function layout(nodes, closed = new Set(), all = false) {
+export function layout(nodes, closed = new Set(), all = false, leaf = SIZE.leaf) {
   const src = new Map(nodes.map(n => [n.id, n])), by = new Map(), gone = n => n.hidden && !all;
   const parent = n => { const seen = new Set([n.id]); let p = src.get(n.p); while (p && gone(p) && !seen.has(p.id)) { seen.add(p.id); p = src.get(p.p); } return p && !gone(p) ? p.id : null; };
   for (const n of nodes) if (!gone(n)) by.set(n.id, { ...n, up1: parent(n), kids: [] });
@@ -27,7 +27,7 @@ export function layout(nodes, closed = new Set(), all = false) {
     const open = !closed.has(n.id);
     n.inside = open ? 0 : count(n); n.total = n.kids.length;
     n.leaf = (n.k === "dev" && !n.kids.length) || (n.k === "grp" && !open);
-    [n.w, n.h] = SIZE[n.leaf ? "leaf" : "box"];
+    [n.w, n.h] = n.leaf ? leaf : SIZE.box;
     out.push(n);
     if (!open || !n.kids.length) return { w: n.w, put: (x, y) => { n.x = x + n.w / 2; n.y = y; } };
     let kids = n.kids, wans = [];
@@ -38,10 +38,10 @@ export function layout(nodes, closed = new Set(), all = false) {
     }
     const boxes = kids.map(c => [c, box(c)]), leaves = boxes.filter(([c]) => c.leaf), rest = boxes.filter(([c]) => !c.leaf).map(([, b]) => b);
     if (leaves.length) {
-      const cols = Math.ceil(leaves.length / COL), per = Math.ceil(leaves.length / cols), lw = SIZE.leaf[0] + RAIL;
+      const cols = Math.ceil(leaves.length / COL), per = Math.ceil(leaves.length / cols), lw = leaf[0] + RAIL;
       rest.unshift({ w: cols * lw + (cols - 1) * GAP / 2, put: (x, y) => leaves.forEach(([c, b], i) => {
         const col = Math.floor(i / per);
-        c.rail = true; b.put(x + col * (lw + GAP / 2) + RAIL, y + (i % per) * (SIZE.leaf[1] + LINE));
+        c.rail = true; b.put(x + col * (lw + GAP / 2) + RAIL, y + (i % per) * (leaf[1] + LINE));
       }) });
     }
     const inner = rest.reduce((a, b) => a + b.w, 0) + GAP * Math.max(0, rest.length - 1), row = wans.length * (SIZE.box[0] + GAP) - GAP, w = Math.max(n.w, inner, row);

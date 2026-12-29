@@ -26,19 +26,31 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import VERSION
 from .alerts import Alerts, Notifier
-from .apps import APPS, TALKS
+from .audit import doors, findings, score
+from .apps import APPS, TALKS, app_of
 from .actions import OPEN, Actions, Gate, Lock, Refus, dhcp_view, motif, ports_view
-from .config import Bad, Config, Tries, _url, check
+from .config import Bad, Config, Tries, _page, _url, check
+from .images import Images
 from .kinds import kind
+from .plan import review
+from .modules.detect import Detect, address
+from .modules.frp import Frp
 from .modules.kuma import Kuma
-from .modules.monitor import Monitors, probe
+from .modules.monitor import Monitors, aimed, probe
 from .modules.npm import Npm
+from .modules.outages import PAGES as STATUS_PAGES, Outages
+from .modules.portainer import Portainer
 from .modules.proxmox import Proxmox
-from .modules.scan import Scan
+from .modules.scan import Scan, subnet
 from .modules.snmp import Agent, Switch
+from .modules.webswitch import WebSwitch
+from .modules.tools import HOME, Stop, Toolbox
+from .names import Names
 from .net import Client, code
 from .packets.capture import Capture, No
+from .parse import incoming
 from .sources import AdGuard, Domains, Geo, HomeAssistant, Poller, Syslog
+from .threats import Threats
 from .store import Store
 from .topology import build
 from .unifi import Unifi, measures
@@ -49,15 +61,16 @@ BRANDS = {re.sub(r"[^a-z0-9]", "", x.lower()): i for i, (n, *_) in APPS.items() 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 CSP = ("default-src 'none';script-src 'self';style-src 'self';img-src 'self' data:;connect-src 'self';manifest-src 'self';"
        "form-action 'self';base-uri 'none';frame-ancestors 'none'")
-SAMPLE, MAX_STREAMS, SESSION, BODY = 40, 20, 7 * 86400, 65536
+SAMPLE, MAX_STREAMS, SESSION, BODY, EVENTS = 40, 20, 7 * 86400, 65536, 1 << 20
+SPEED = 256 << 20        # plus gros envoi d'un essai de débit
 SOURCES = ("unifi", "adguard", "ha")
-MODULES = ("kuma", "proxmox", "npm")            # facultatifs, éteints par défaut
-SECRET = {"unifi": "key", "adguard": "password", "ha": "token", "kuma": "key", "proxmox": "token", "npm": "password"}
-LABEL = {"unifi": "UniFi", "adguard": "AdGuard Home", "ha": "Home Assistant", "kuma": "Uptime Kuma", "proxmox": "Proxmox", "npm": "Nginx Proxy Manager"}
+MODULES = ("kuma", "npm", "frp", "portainer", "outages")            # facultatifs, éteints par défaut
+SECRET = {"unifi": "key", "adguard": "password", "ha": "token", "kuma": "key", "proxmox": "token", "npm": "password", "frp": "password", "portainer": "key"}
+LABEL = {"unifi": "UniFi", "adguard": "AdGuard Home", "ha": "Home Assistant", "kuma": "Uptime Kuma", "proxmox": "Proxmox", "npm": "Nginx Proxy Manager", "frp": "FRP", "portainer": "Portainer", "outages": "Pages d'état / Status pages"}
 GEO, GEO_MAX = "dbip-country-lite.csv.gz", 30 << 20
 EMPTY = {"gateway": None, "wans": [], "aps": [], "switches": [], "clients": [], "wifi": {}, "vpn": None, "health": {}}
 CSV = (("t", "time"), ("k", "source"), ("s", "direction"), ("b", "blocked"), ("src", "from"), ("sp", "from_port"), ("dst", "to"), ("p", "to_port"),
-       ("pr", "protocol"), ("dom", "domain"), ("cc", "country"), ("rule", "rule"), ("w", "interface"), ("n", "count"))
+       ("pr", "protocol"), ("dom", "domain"), ("cc", "country"), ("rule", "rule"), ("w", "interface"), ("n", "count"), ("x", "risk"))
 dumps = lambda x: json.dumps(x, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -114,7 +127,8 @@ class App:
         self.data, self.download, self.geo_lock = data, download, threading.Lock()
         self.isp, self.isp_log = {"t": 0, "w": []}, deque(maxlen=180)
         self.geo = Geo(next((p for n in ("dbip-country-lite.csv.gz", "dbip-country-lite.csv") if os.path.isfile(p := os.path.join(data, n))), None))
-        self.syslog = Syslog(self.store, self.domains, self.geo)
+        self.threats, self.threat_n = Threats(self.store), self.store.threat_count()
+        self.syslog = Syslog(self.store, self.domains, self.geo, threats=self.threats)
         self.notifier = Notifier(self.conf)
         self.alerts = Alerts(self.conf, self.store, self.notifier)
         self.auth = Auth(self.conf, self._key(os.path.join(data, "session.key")))
@@ -124,12 +138,16 @@ class App:
         self.ips, self.last_seen, self.out_seen, self.measured, self.slow_data = {}, {}, {}, None, {}
         self.cache, self.cache_t, self.slow_t = {}, 0, -99.
         self.meter, self.known, self.flows, self.flow_lock = Meter(), {}, {}, threading.Lock()
-        self.scan = Scan()
-        self.monitors = Monitors(self.store, self.conf)
+        self.scan, self.detect = Scan(), Detect()
+        self.tools = Toolbox(avoid=lambda: self.honeypots()[0])
+        self.speed, self.speeding = 6, threading.Lock()     # essai de débit du navigateur : durée, un seul à la fois
+        self.dns, self.images = Names(), Images(os.path.join(data, "img"))
+        self.monitors = Monitors(self.store, self.conf, avoid=lambda: self.honeypots()[0])
         self.unlock, self.every = Lock(self.conf), 2
-        self.actions = Actions(os.path.join(data, "actions.json"), self._gate, self._vital)
+        self.actions = Actions(os.path.join(data, "actions.json"), self._gate, self._vital, geo=lambda ip: self.geo.get(ip))
         self.capture = Capture(os.path.join(data, "captures"))
-        self.tables, self.tables_lock = None, threading.Lock()
+        self.tables, self.tables_lock, self.rights = None, threading.Lock(), None
+        self.traps, self.traps_lock = (None, 0, [], ""), threading.Lock()
         self.files = self._files()
         self.reload()
 
@@ -166,7 +184,7 @@ class App:
     def start(self):
         self.started = True
         for f in (lambda: self.syslog.listen(self.sysport, self.stop), lambda: self.syslog.loop(self.stop), lambda: self.notifier.loop(self.stop),
-                  self._writer, self._watcher, self._slower, self._closer):
+                  self._writer, self._watcher, self._slower, self._closer, self._namer):
             threading.Thread(target=f, daemon=True).start()
         for name in self.run:
             self._launch(name)
@@ -176,6 +194,8 @@ class App:
         self.stop.set()
         self.wake.set()
         self.scan.stop()
+        self.detect.stop()
+        self.tools.stop()
         self.capture.clear()
         for _, _, stop in list(self.run.values()):
             stop.set()
@@ -205,6 +225,15 @@ class App:
             self._guard(self.actions.tick)
             self._guard(self.capture.tick)
 
+    def _namer(self):
+        """Demande au DNS local le nom des appareils que la passerelle ne sait pas nommer."""
+        while not self.stop.wait(20):
+            self._guard(self.named)
+
+    def named(self):
+        own = [urlsplit(self.conf[s]["url"]).hostname for s in ("adguard", "unifi") if self.conf[s]["enabled"]]
+        self.dns.refresh([c["ip"] for c in self.raw_net()[0]["clients"] if c["ip"] and not c["name"]], [(h, 53) for h in dict.fromkeys(own) if h])
+
     def _slower(self):
         while not self.stop.is_set():
             self.wake.wait(30)
@@ -216,20 +245,28 @@ class App:
     # --- réglages à chaud ---
     @staticmethod
     def _switch(c):
+        if c["version"] == "web":
+            return WebSwitch(Client(address("http", c["host"], c["port"]), timeout=8, cap=1 << 20), c["password"], c["user"])
         return Switch(Agent(c["host"], c["port"], c["version"], c["community"], c["user"], c["auth"], c["password"]))
 
     def _make(self, name, c, on_pin=None, pin=None, period=None):
+        if name == "outages":
+            return Outages(c["apps"], c["pages"], self._apps_seen, fetch=self.fetch.get(name))
         k = {"fetch": self.fetch.get(name), "pin": c["pin"] if pin is None else pin, "on_pin": on_pin, "period": period}
         if name == "unifi":
             return Gateway(c["url"], c["key"], c["site"], **k)
         if name == "adguard":
             return AdGuard(c["url"], c["user"], c["password"], self.store, self.domains, **k)
         if name == "kuma":
-            return Kuma(c["url"], c["key"], **k)
-        if name == "proxmox":
+            return Kuma(c["url"], c["key"], page=c["page"], **k)
+        if name.startswith("proxmox"):
             return Proxmox(c["url"], c["token"], **k)
         if name == "npm":
             return Npm(c["url"], c["user"], c["password"], **k)
+        if name == "frp":
+            return Frp(c["url"], c["user"], c["password"], **k)
+        if name == "portainer":
+            return Portainer(c["url"], c["key"], **k)
         return HomeAssistant(c["url"], c["token"], c["gateway"], c["aps"], c["wifi"], **k)
 
     def reload(self, force=()):
@@ -240,7 +277,7 @@ class App:
             for name in SOURCES + MODULES:
                 c, old = conf[name], self.run.get(name)
                 period = conf["refresh"].get(name)
-                sig = dumps([{k: v for k, v in c.items() if k != "pin"}, period]) if c["enabled"] and c["url"] else None
+                sig = dumps([{k: v for k, v in c.items() if k != "pin"}, period]) if c["enabled"] and c.get("url", True) else None
                 if old and old[0] == sig and name not in force:
                     continue
                 if old:
@@ -253,6 +290,20 @@ class App:
                     stop = threading.Event()
                     # une ancienne source qui finit son dernier appel ne doit plus rien écrire dans les réglages
                     self.run[name] = (sig, self._make(name, c, lambda v, n=name, s=stop: s.is_set() or conf.pin(n, v), period=period), stop)
+                    if self.started:
+                        self._launch(name)
+            pve = {"proxmox:" + k: c for k, c in conf["proxmox"].items() if c["enabled"] and c["url"]}
+            for name in {*pve, *(n for n in self.run if n.startswith("proxmox:"))}:
+                c, old = pve.get(name), self.run.get(name)
+                sig = dumps({k: v for k, v in c.items() if k not in ("name", "pin")}) if c else None
+                if old and old[0] == sig and name not in force:
+                    continue
+                if old:
+                    old[2].set()
+                    del self.run[name]
+                if c:
+                    stop = threading.Event()
+                    self.run[name] = (sig, self._make(name, c, lambda v, n=name, s=stop: s.is_set() or conf.pin(n, v)), stop)
                     if self.started:
                         self._launch(name)
             want = {"switch:" + k: c for k, c in conf["switches"].items() if c["enabled"] and c["host"]}
@@ -333,14 +384,47 @@ class App:
         self.reload((name,))
 
     # --- actions sur la passerelle ---
+    def _write_key(self):
+        """La clé de lecture suffit si son compte peut écrire ; une clé à part, si elle est saisie, passe avant."""
+        a = self.conf["actions"]
+        return a["key"] or ("" if a["retype"] else self.conf["unifi"]["key"])
+
     def _gate(self, force=False):
-        """Passerelle en écriture, avec sa clé à part. `force` : une fermeture promise a lieu même si les actions sont éteintes depuis."""
-        u, a = self.conf["unifi"], self.conf["actions"]
-        if not (u["enabled"] and u["url"] and a["key"] and (a["enabled"] or force)):
+        """Passerelle en écriture. `force` : une fermeture promise a lieu même si les actions sont éteintes depuis."""
+        u, a, key = self.conf["unifi"], self.conf["actions"], self._write_key()
+        if not (u["enabled"] and u["url"] and key and (a["enabled"] or force)):
             raise Refus("off")
         if u["url"].startswith("https:") and not u["pin"]:
             raise Refus("cert")             # on n'écrit qu'à une passerelle déjà reconnue par la lecture
-        return Gate(Client(u["url"].rstrip("/") + "/proxy/network", {"X-API-KEY": a["key"], "Accept": "application/json"}, pin=u["pin"]), u["site"])
+        return Gate(Client(u["url"].rstrip("/") + "/proxy/network", {"X-API-KEY": key, "Accept": "application/json"}, pin=u["pin"]), u["site"])
+
+    def _rights(self):
+        """Ce que la passerelle dit du compte de la clé d'écriture : « yes », « no » ou « unknown ». Rien n'est écrit pour le savoir."""
+        u, key, now, old = self.conf["unifi"], self._write_key(), time.monotonic(), self.rights
+        sig = u["url"], u["site"], u["pin"], key
+        if old and old[0] == sig and now - old[1] < (300 if old[2] != "unknown" else 60):
+            return old[2]
+        try:
+            v = self._gate(True).rights()
+        except Exception:
+            v = "unknown"
+        self.rights = sig, now, v
+        return v
+
+    def honeypots(self):
+        """(adresses pièges de la passerelle, erreur). En cas d'échec, les dernières connues restent évitées."""
+        with self.traps_lock:
+            src, now, old = self.source("unifi"), time.monotonic(), self.traps
+            if not self.conf["unifi"]["enabled"]:
+                return [], ""
+            if src and old[0] is src and now - old[1] < (60 if old[3] else 600):
+                return old[2], old[3]
+            try:
+                l, err = src.honeypots(), ""
+            except Exception:
+                l, err = old[2], "honeypot"
+            self.traps = src, now, l, err
+            return l, err
 
     def _vital(self):
         """Adresses dont dépend NetStat : les couper se confirme en connaissance de cause."""
@@ -354,6 +438,7 @@ class App:
         if a and not self.unlock.left(tok):
             raise Refus("locked")
         moves = isinstance(u, dict) and any(k in u and u[k] != self.conf["unifi"][k] for k in ("url", "enabled", "site"))
+        moves = moves or isinstance(u, dict) and "key" in u and not u["key"] and not self.conf["actions"]["key"]
         if self.actions.pending() and (moves or isinstance(a, dict) and (a.get("enabled") is False or "key" in a and not a["key"])):
             raise Refus("pending")
 
@@ -372,9 +457,26 @@ class App:
                 except Exception as x:
                     err = motif(x)
                 self.tables = src, now, (err, data)
-        return {"dhcp": data[0], "ports": None if data[1] is None else ports_view(data[1], self.store.inbound(2000), self.actions.expires()), "error": err,
+            rights = self._rights() if src and not err else "unknown"
+        return {"dhcp": data[0] and self._planned(data[0]), "ports": None if data[1] is None else ports_view(data[1], self.store.inbound(2000), self.actions.expires()), "error": err,
                 "log": self.actions.log(), "expires": self.actions.expires(),
-                "act": {"enabled": a["enabled"], "key": bool(a["key"]), "code": bool(a["code"]), "left": self.unlock.left(tok), "pending": self.actions.pending()}}
+                "act": {"enabled": a["enabled"], "key": bool(self._write_key()), "own": bool(a["key"]), "rights": rights, "code": bool(a["code"]), "left": self.unlock.left(tok), "pending": self.actions.pending()}}
+
+    def _planned(self, view):
+        """Vue DHCP rapprochée du plan d'adressage ; un appareil absent garde le type que son nom laisse deviner."""
+        types = {c["id"]: c["type"] for c in self.net()["clients"]}
+        devs = self.conf["devices"]
+        for r in (r for n in view["nets"] for r in n["rows"]):
+            if not types.get(r["mac"]):
+                types[r["mac"]] = kind(r, (devs.get(r["mac"]) or {}).get("type"))[0]
+        return review(view, self.conf["plan"], types)
+
+    def vpn(self):
+        """Clients VPN de la passerelle ; liste vide avec le motif si elle ne permet pas de les lire."""
+        try:
+            return {**self.actions.vpn(), "error": ""}
+        except Exception as x:
+            return {"list": [], "on": {}, "error": x.motif if isinstance(x, Refus) else motif(x)}
 
     def source(self, name):
         r = self.run.get(name)
@@ -394,27 +496,39 @@ class App:
             return {"ok": not err, "error": err}
         if name not in SECRET:
             raise Bad("invalid", "src")
-        c, field = dict(self.conf[name]), SECRET[name]
-        for k in ("url", "site", "user", "gateway", field):
+        saved = self.conf[name]
+        if name == "proxmox":
+            saved = (saved.get(b["id"]) if isinstance(b.get("id"), str) else None) or {"url": "", "token": "", "pin": ""}
+        c, field = dict(saved), SECRET[name]
+        for k in ("url", "site", "user", "gateway", "page", field):
             if isinstance(b.get(k), str) and (k != field or b[k]) and k in c:
                 c[k] = b[k].strip()
         try:
             c["url"] = _url(c["url"])
         except ValueError:
             raise Bad("invalid", name + ".url") from None
-        if not c["url"] or name != "adguard" and not c[field] or name == "npm" and not c["user"]:
+        if "page" in c:
+            try:
+                c["page"] = _page(c["page"])
+            except ValueError:
+                raise Bad("invalid", name + ".page") from None
+        if not c["url"] or name not in ("adguard", "frp") and not c[field] and not c.get("page") or name == "npm" and not c["user"]:
             return {"ok": False, "error": "missing"}
-        same = c["url"] == self.conf[name]["url"]
-        if not same and self.conf[name][field] and c[field] == self.conf[name][field] and not b.get(field):
+        same = c["url"] == saved["url"]
+        if not same and saved[field] and c[field] == saved[field] and not b.get(field):
             return {"ok": False, "error": "secret"}         # le secret enregistré ne part pas vers une autre adresse
         src = self._make(name, c, pin=c["pin"] if same else "")
         try:
             if name == "adguard":
                 r = src.fetch("/control/status")
                 info = {"version": str(r.get("version", ""))[:30], "running": bool(r.get("protection_enabled"))}
-            elif name in MODULES:
+            elif name in MODULES or name == "proxmox":
                 src.poll()
-                info = {k: len(v) if isinstance(v, list) else v for k, v in src.net.items() if k in ("monitors", "nodes", "guests", "hosts", "plus")}
+                info = {k: len(v) if isinstance(v, list) else v for k, v in src.net.items() if k in ("monitors", "nodes", "guests", "hosts", "plus", "proxies", "envs")}
+                if name == "portainer":
+                    info["containers"] = sum(len(e["containers"]) for e in src.net["envs"])
+                if p := src.net.get("page"):
+                    info.update(groups=len(p["groups"]), page=p["error"])
             else:
                 src.poll()
                 n = src.net
@@ -432,6 +546,8 @@ class App:
         if not b.get("target"):
             return {"ok": False, "error": "missing"}
         m = check("monitors", {k: v for k, v in b.items() if k != "src"})
+        if aimed(m["target"]) in self.honeypots()[0]:
+            return {"ok": False, "error": "honeypot"}
         ok, ms, why, days = probe(m)
         return {"ok": bool(ok), "error": None if ok else why, "info": {"ms": ms, "days": days}}
 
@@ -441,16 +557,20 @@ class App:
         if not (b.get("host") or old):
             return {"ok": False, "error": "missing"}
         c = check("switches", {**(old or {}), **{k: v for k, v in b.items() if k not in ("src", "id") and not (k in ("community", "password") and v == "")}})
-        if not (c["community"] if c["version"] == "2c" else c["user"]):
+        if not c[{"2c": "community", "3": "user", "web": "password"}[c["version"]]]:
             return {"ok": False, "error": "missing"}
         field = "community" if c["version"] == "2c" else "password"
-        if old and (c["host"], c["port"]) != (old["host"], old["port"]) and old[field] and not b.get(field):
+        moved = old and ((c["host"], c["port"]) != (old["host"], old["port"]) or c["version"] == "web" != old["version"])
+        if moved and old[field] and not b.get(field):
             return {"ok": False, "error": "secret"}         # même règle que pour les autres sources
         s = self._switch(c)
         try:
             s.poll()
         except Exception as x:
             return {"ok": False, "error": code(x)}
+        finally:
+            if c["version"] == "web":
+                s.quit()        # ces switchs n'acceptent que quelques sessions
         n = s.net
         return {"ok": True, "error": None, "info": {"name": n["name"], "model": n["descr"][:80], "brand": n["brand"], "ports": len(n["ports"]),
                                                     "neigh": len(n["neigh"]), "fdb": len(n["fdb"]), "poe": any(p["poe"] is not None for p in n["ports"])}}
@@ -467,21 +587,24 @@ class App:
     def net(self):
         n, fresh = self.raw_net()
         conf, ha = self.conf, self.source("ha")
-        names, devs = dict(ha.names) if ha else {}, conf["devices"]
+        names, devs, dns = dict(ha.names) if ha else {}, conf["devices"], self.dns.all()
+        origin = lambda d, c, ip: next(((x, o) for x, o in ((d.get("name"), "own"), (c.get("name"), "ucg"), (dns.get(ip), "dns"), (names.get(ip), "ha")) if x), ("", ""))
         clients, seen = [], set()
         for c in n["clients"]:
             d = devs.get(c["id"]) or devs.get(c["ip"]) or {}
             seen |= {c["id"], c["ip"]}
             if c["ip"]:
                 self.ips[c["id"]] = c["ip"]
-            clients.append({**c, "name": d.get("name") or c["name"] or names.get(c["ip"], ""), "hidden": d.get("hidden", False), "lan": d.get("lan", False), "on": True})
+            name, src = origin(d, c, c["ip"])
+            clients.append({**c, "name": name, "from": src, "note": d.get("note") or c.get("note") or "", "note_ucg": c.get("note") or "", "hidden": d.get("hidden", False), "quiet": d.get("quiet", False), "lan": d.get("lan", False), "on": True})
             clients[-1]["type"], clients[-1]["kind"] = kind(clients[-1], d.get("type"))
             self.known[c["id"]] = clients[-1]["name"], c["ip"]
         used = {c["ip"] for c in clients}
         for i, d in devs.items():       # appareils réglés mais absents en ce moment
             if i not in seen:
                 ip = i if self._is_ip(i) else self.ips.get(i, "")
-                clients.append({"id": i, "ip": "" if ip in used else ip, "name": d.get("name") or names.get(ip, ""), "hidden": d.get("hidden", False), "lan": d.get("lan", False), "on": False})
+                name, src = origin(d, {}, ip)
+                clients.append({"id": i, "ip": "" if ip in used else ip, "name": name, "from": src, "note": d.get("note") or "", "note_ucg": "", "hidden": d.get("hidden", False), "quiet": d.get("quiet", False), "lan": d.get("lan", False), "on": False})
                 clients[-1]["type"], clients[-1]["kind"] = kind(clients[-1], d.get("type"))
         used = {c["ip"] for c in clients}
         wans, ifaces = [], {}
@@ -504,24 +627,40 @@ class App:
     def _health(r):
         return {"on": bool(r), "error": r.retry.error if r else None, "last": int(r.retry.last * 1000) if r and r.retry.last else None}
 
+    def _apps_seen(self):
+        """Applications réellement jointes depuis 24 h → nombre d'appareils."""
+        return {k: n for k, ok, _, n in self.store.tops("a", 86400, top=300) if ok}
+
+    def _outages(self):
+        """Lignes lues ; None tant que le module allumé n'a rien lu : les alertes gardent alors leur état."""
+        r = self.source("outages")
+        return [] if not r else r.net and [x for x in r.net["rows"]]
+
     def modules(self):
         """Dernière lecture de chaque module allumé ; un module éteint n'apparaît pas."""
-        return {k: {**self._health(r), "net": r.net} for k in MODULES if (r := self.source(k))}
+        return self._modules(lambda r: {"net": r.net})
+
+    def _modules(self, more):
+        """Kuma et NPM directement, puis « proxmox » : un état par serveur."""
+        d = {k: {**self._health(r), **more(r)} for k in MODULES if (r := self.source(k))}
+        pve = {k: {**self._health(r), "name": self._label("proxmox:" + k), **more(r)} for k in list(self.conf["proxmox"]) if (r := self.source("proxmox:" + k))}
+        return {**d, "proxmox": pve} if pve else d
 
     def _certs(self):
         """Certificats du proxy inverse qui servent à un domaine actif, en jours restants."""
         r, now = self.source("npm"), time.time()
-        return [{"id": f"npm:{h['id']}", "name": (h["domains"] or ["?"])[0], "days": int((h["cert"]["end"] - now) // 86400),
+        net = (r.net or {}) if r else {}
+        return [{"id": f"npm:{kind}{h['id']}", "name": (h["domains"] or [f":{h.get('port', '?')}"])[0], "days": int((h["cert"]["end"] - now) // 86400),
                  "life": (h["cert"]["end"] - h["cert"]["start"]) / 86400 if h["cert"]["start"] else None}
-                for h in ((r.net or {}).get("hosts", ()) if r else ()) if h["on"] and h["cert"] and h["cert"]["end"]]
+                for k, kind in (("hosts", ""), ("redirects", "redirects:"), ("streams", "streams:")) for h in net.get(k, ()) if h["on"] and h["cert"] and h["cert"]["end"]]
 
     def status(self):
         s, src = self.syslog, {}
         for name in SOURCES:
             src[name] = self._health(self.source(name))
         sw = {k: self._health(self.source("switch:" + k)) for k in self.conf["switches"]}
-        return {"sources": src, "switches": sw, "modules": {k: self._health(r) for k in MODULES if (r := self.source(k))}, "alerts": self.alerts.active(), "disk": bool(self.store.error), "geo": self.geo.active, "seq": self.conf.seq, "version": VERSION,
-                "syslog": {"on": bool(s.senders), "last": int(s.last_event) * 1000 if s.last_event and s.last_event < 1e11 else s.last_event, "heard": bool(s.received),
+        return {"sources": src, "switches": sw, "modules": self._modules(lambda r: {}), "alerts": self.alerts.active(), "wall": self.alerts.wall(), "threats": self.threat_n, "disk": bool(self.store.error), "geo": self.geo.active, "seq": self.conf.seq, "version": VERSION,
+                "events": dict(s.api), "syslog": {"on": bool(s.senders), "last": int(s.last_event) * 1000 if s.last_event and s.last_event < 1e11 else s.last_event, "heard": bool(s.received),
                            "rejected": s.rejected_from, "skew": bool(s.skew), "dropped": s.dropped, "unknown": s.unknown, "firewall": bool(s.firewall)}}
 
     def topo(self, net):
@@ -538,7 +677,7 @@ class App:
             now = time.monotonic()
             if now - self.cache_t >= .9 or not self.cache:
                 net = self.net()
-                hide = {c["ip"] for c in net["clients"] if c["hidden"] and c["ip"]}
+                hide = {c["ip"] for c in net["clients"] if (c["hidden"] or c["quiet"]) and c["ip"]}
                 pan = self.store.panels(hide)
                 pan["cc"] = {i: c for k in ("att", "dst") for i, *_ in pan[k] if (c := self.geo.get(i))}
                 for k, v in (("net", net), ("isp", self.isp), ("panels", pan), ("status", self.status()), ("slow", self.slow_data), ("topo", self.topo(net))):
@@ -551,7 +690,7 @@ class App:
     def slow(self):
         """Lectures longues de l'historique, hors du chemin de l'affichage."""
         net = self.net()["clients"]
-        lan, hide = {c["ip"]: c for c in net if c["lan"] and c["ip"]}, {c["ip"] for c in net if c["hidden"] and c["ip"]}
+        lan, hide = {c["ip"]: c for c in net if c["lan"] and c["ip"]}, {c["ip"] for c in net if (c["hidden"] or c["quiet"]) and c["ip"]}
         out = {"outgoing": self.store.outgoing(lan)}
         for r in out["outgoing"]:
             if not r["b"]:
@@ -566,7 +705,10 @@ class App:
     def _label(self, k):
         if k in LABEL:
             return LABEL[k]
-        k = k.partition(":")[2]
+        kind, _, k = k.partition(":")
+        if kind == "proxmox":
+            c = self.conf["proxmox"].get(k) or {}
+            return c.get("name") or urlsplit(c.get("url") or "").hostname or k
         c = self.conf["switches"].get(k) or {}
         return c.get("name") or c.get("host") or k
 
@@ -586,6 +728,7 @@ class App:
             if c["lan"] and t > self.out_seen.get(c["id"], self.t0 * 1000):
                 self.out_seen[c["id"]] = t
                 out.append({"id": c["id"], "name": c["name"] or c["ip"]})
+        found, names = self._found(), self.names()
         k0 = int(now // 5) - 12
         burst = sum(v[1] for k, w in self.store.bins().items() if int(k) >= k0 for s, v in w.items() if s != "dns")
         self.alerts.check({
@@ -594,7 +737,40 @@ class App:
             "lan_out": out, "burst": burst, "silent": now - max(self.syslog.last or 0, self.t0) if self.syslog.senders else 0,
             "sources": {self._label(k): s[1].retry.error for k, s in list(self.run.items())},
             "monitors": {"down": self.monitors.down(), "certs": self.monitors.certs() + self._certs()},
-            "disk": bool(self.store.error)})
+            "outages": self._outages(),
+            "threats": [{**r, "name": names.get(r["src"])} for r in found], "disk": bool(self.store.error)})
+
+    def _found(self):
+        """Détections locales : seuils et appareils admis relus à chaque passage."""
+        t = self.threats
+        for k in t.limits:
+            t.limits[k] = max(2, int(self.alerts.rule(k)["value"] or t.limits[k]))
+        t.trust = set(self.conf["alerts"]["normal"])
+        found = t.take()
+        self.threat_n = self.store.threat_count()
+        return found
+
+    def audit(self):
+        """Bilan de sécurité, calculé à la demande sur les dernières 24 heures."""
+        net, c, rows = self.net(), self.conf, self.store.threats()
+        names, act = self.names(), c["actions"]
+        try:
+            geo = self.actions.geo()
+        except Exception:
+            geo = None      # sans clé d'écriture ou si la passerelle ne répond pas : le bilan reste lisible sans elle
+        f = {"heard": bool(self.syslog.received), "firewall": bool(self.syslog.firewall), "exposed": self.store.exposed(), "opened": self.store.opened(),
+             "threats": {s: sum(r["sev"] == s and not r["done"] for r in rows) for s in ("bad", "warn")}, "certs": self._certs(),
+             "updates": [d["name"] for d in (net.get("gateway") or {}, *(net.get("aps") or ()), *(net.get("switches") or ())) if d.get("update")], "write": bool(act["enabled"] and act["key"]), "code": bool(act["code"]),
+             "plain": [k for k in ("unifi", "adguard", "npm", "kuma", "ha", "frp", "portainer") if c[k]["enabled"] and str(c[k]["url"]).lower().startswith("http://")]
+                      + [s["name"] or s["host"] for s in c["switches"].values() if s["enabled"] and s["version"] == "web"],
+             "community": [s["name"] or s["host"] for s in c["switches"].values() if s["enabled"] and s["version"] == "2c"]}
+        l, inb = findings(f), [{**r, "cc": r["cc"] or self.geo.get(r["src"]) or ""} for r in self.store.inbound(5000)]
+        return {"find": l, "score": score(l, f), "doors": doors(inb, geo, f["firewall"]), "geo": geo, "hosts": self.hosts({i for x in l for i in (x.get("ip"), x.get("peer")) if i}, names)}
+
+    def threat_rows(self):
+        names, rows = self.names(), self.store.threats()
+        ips = {i for r in rows for i in (r["src"], r["data"].get("dst")) if i}
+        return {"rows": rows, "hosts": self.hosts(ips, names), "normal": [{"ip": i, "name": names.get(i, "")} for i in self.conf["alerts"]["normal"]]}
 
     # --- lecture ---
     def message(self, v, seen, bins):
@@ -643,10 +819,12 @@ class App:
         if g("wan"):
             wan = [i for i, w in net["ifaces"].items() if w == g("wan")] or ["?"]
         names = {**net["names"], **{c["ip"]: c["name"] for c in net["clients"] if c["ip"]}}
-        ips = [i for i, x in names.items() if q and q.lower() in x.lower()]
-        hide = () if g("hidden") == "1" else {c["ip"] for c in net["clients"] if c["hidden"] and c["ip"]} - set(dev)
+        find = lambda v: [i for i, x in names.items() if v and v.lower() in x.lower()]
+        ips = find(q)
+        hide = () if g("hidden") == "1" else {c["ip"] for c in net["clients"] if (c["hidden"] or c["quiet"]) and c["ip"]} - set(dev)
         more = {}
-        for k, name, ok in (("app", "app", APPS.__contains__), ("type", "talk", TALKS.__contains__), ("cc", "cc", re.compile(r"[A-Za-z]{2}").fullmatch), ("pr", "pr", re.compile(r"[A-Za-z0-9-]{1,12}").fullmatch)):
+        for k, name, ok in (("app", "app", APPS.__contains__), ("type", "talk", TALKS.__contains__), ("cc", "cc", re.compile(r"[A-Za-z]{2}").fullmatch), ("pr", "pr", re.compile(r"[A-Za-z0-9-]{1,12}").fullmatch),
+                            ("risk", "risk", re.compile(r"[1-3]{1,3}").fullmatch)):
             if g(k):
                 if not ok(g(k)):
                     raise Bad("invalid", k)
@@ -656,6 +834,9 @@ class App:
                 if not re.fullmatch(r"[0-9]{1,7}", g(k)) or not lo <= int(g(k)) <= hi:
                     raise Bad("invalid", k)
                 more[k] = int(g(k))
+        for k in ("src", "dst", "rule"):
+            if v := g(k).strip():
+                more |= {k: v} if k == "rule" else {k: v, k + "ips": find(v)}
         return self.store.search(q, {"0": 0, "1": 1}.get(g("b")), g("s"), dev, ips, limit, wan, hide, **more), names
 
     def _flows(self, seconds):
@@ -697,7 +878,11 @@ class App:
                         c[1] += 1
             traffic = {"apps": [[self._app(n), n, v, k] for n, (v, k) in sorted(total.items(), key=lambda x: -x[1][0])[:40]], "by": {i: one(d)[:8] for i, d in flows.items() if i not in off}}
         return {"since": st.volume_since(), "total": [sum(d["rx"] for d in out), sum(d["tx"] for d in out)], "devices": out[:300], "series": st.volume_series("", s, 96, off),
-                "apps": st.tops("a", s, hide=hide), "types": st.tops("y", s, hide=hide), "countries": st.tops("c", s, hide=hide), "traffic": traffic}
+                "apps": st.tops("a", s, hide=hide), "types": st.tops("y", s, hide=hide), "countries": st.tops("c", s, hide=hide),
+                "dests": [[*r, app_of(r[0])] for r in st.tops("d", s, hide=hide)], "counted": {k: st.roll_since(k) for k in "aycd"}, "traffic": traffic}
+
+    def country(self, cc, s):
+        return self.store.country(cc.upper(), s, {c["ip"] for c in self.net()["clients"] if c["hidden"] and c["ip"]})
 
     def device(self, ips):
         st, net = self.store, self.net()
@@ -809,7 +994,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/boot":
             mode = app.auth.mode
             return self._send(200, {"need": "setup" if not mode or mode == "open" and not app.conf["setup"] else "" if self._ok() else "login", "mode": mode, "lang": app.conf["lang"],
-                                    "theme": app.conf["theme"], "version": VERSION, "apps": APPS})
+                                    "theme": app.conf["theme"], "version": VERSION, "apps": APPS, "status": STATUS_PAGES})
         if not u.path.startswith("/api/"):
             return self._send(404, {"error": "not_found"})
         if not self._ok():
@@ -824,19 +1009,40 @@ class Handler(BaseHTTPRequestHandler):
             return self._csv(*app.search(p, 20000))
         if u.path == "/api/scan":
             return self._send(200, app.scan.state({c["ip"]: (c["name"], c["id"]) for c in app.net()["clients"] if c["ip"]}))
+        if u.path == "/api/detect":
+            return self._send(200, app.detect.state())
+        if u.path == "/api/tool":
+            return self._send(200, app.tools.state())
+        if u.path == "/api/speed":
+            return self._down()
         if u.path == "/api/control":
             return self._send(200, app.control(self._read("netstat_act")))
+        if u.path == "/api/vpn":
+            return self._send(200, app.vpn())
         if u.path == "/api/settings":
             return self._send(200, {"conf": app.conf.public(), "rules": app.alerts.rules(), "errors": app.notifier.errors, "syslog_port": app.sysport})
         if u.path == "/api/series":
-            keys = [k for k in p.get("k", [""])[0].split(",") if re.fullmatch(r"[a-z]{2,10}(:WAN[2-8]?)?", k)][:16]
+            keys = [k for k in p.get("k", [""])[0].split(",") if re.fullmatch(r"[a-z]{2,10}(:WAN[2-8]?)?|apn:[0-9a-f:]{17}|ap[uir]:[0-9a-f:]{17}:[0-9a-z.]{1,3}", k)][:16]
             s, n = num("s", 3600, 300, 35 * 86400), num("n", 120, 10, 500)
             return self._send(200, {k: app.store.series(k, s, n) for k in keys})
+        if m := re.fullmatch(r"/api/img/(dev|asn)/([0-9]{1,10})\.png", u.path):
+            d = app.images.get(*m.groups()) if app.conf["unifi"]["images"] else None
+            return self._send(200, d, "image/png", cache="private, max-age=604800") if d else self._send(404, {"error": "not_found"}, cache="private, max-age=600")
         if u.path == "/api/usage":
             s = num("s", 86400, 0, 10 ** 7)
             return self._send(200, app.usage(s)) if s in SPANS else self._send(400, {"error": "invalid", "field": "s"})
+        if u.path == "/api/country":
+            cc, s = p.get("cc", [""])[0], num("s", 86400, 0, 10 ** 7)
+            if not re.fullmatch(r"[A-Za-z]{2}", cc) or s not in SPANS:
+                return self._send(400, {"error": "invalid", "field": "s" if s not in SPANS else "cc"})
+            r = app.country(cc, s)
+            return self._send(200, r) if r else self._send(503, {"error": "slow"})
         if u.path == "/api/alerts":
             return self._send(200, {"rows": app.store.alerts(200)})
+        if u.path == "/api/threats":
+            return self._send(200, app.threat_rows())
+        if u.path == "/api/audit":
+            return self._send(200, app.audit())
         if u.path == "/api/modules":
             return self._send(200, app.modules())
         if u.path == "/api/capture" or u.path.startswith("/api/capture/"):
@@ -934,6 +1140,47 @@ class Handler(BaseHTTPRequestHandler):
             self._refused(x)
         finally:
             if not read:
+                self._drain()
+
+    def _down(self):
+        """Essai de débit vers le navigateur : des octets sans intérêt pendant quelques secondes."""
+        app = self.app
+        if not app.speeding.acquire(blocking=False):
+            return self._send(409, {"error": "busy"})
+        try:
+            self.close_connection = True
+            self.send_response(200)
+            self._heads("application/octet-stream", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            d, end = os.urandom(1 << 18), time.monotonic() + app.speed
+            while time.monotonic() < end and not app.stop.is_set():
+                self.wfile.write(d)
+        finally:
+            app.speeding.release()
+
+    def _up(self):
+        """Essai de débit depuis le navigateur : lu et jeté, rien n'est gardé."""
+        app, size, origin, held = self.app, self.headers.get("Content-Length", ""), self.headers.get("Origin"), False
+        left = -1
+        try:
+            if not self._host() or self.headers.get("X-NetStat") != "1" or origin and urlsplit(origin).netloc != self.headers.get("Host"):
+                return self._send(403, {"error": "host"})
+            if not self._ok():
+                return self._send(401, {"error": "login"})
+            if not size.isdigit() or len(size) > 12 or int(size) > SPEED:
+                return self._send(413 if size.isdigit() else 411, {"error": "size"})
+            held = app.speeding.acquire(blocking=False)
+            if not held:
+                return self._send(409, {"error": "busy"})
+            room, left, t = memoryview(bytearray(1 << 18)), int(size), time.perf_counter()
+            while left and time.perf_counter() - t < 30 and (n := self.rfile.readinto(room[:min(left, len(room))])):
+                left -= n
+            self._send(200, {"bytes": int(size) - left, "secs": time.perf_counter() - t})
+        finally:
+            if held:
+                app.speeding.release()
+            if left:
                 self._drain()
 
     def do_PUT(self):
@@ -1075,11 +1322,28 @@ class Handler(BaseHTTPRequestHandler):
         except No as x:
             self._refused(x)
         except Refus as x:
-            self._send(403 if x.motif == "locked" else 409, {"error": x.motif} | ({"field": x.champ} if x.champ else {}))
+            self._send(403 if x.motif == "locked" else 409, {"error": x.motif} | ({"field": x.champ} if x.champ else {}) | ({"by": x.by} if x.by else {}))
         except (BrokenPipeError, ConnectionError, TimeoutError):
             self.close_connection = True
         except OSError:
             self._send(500, {"error": "disk"})
+
+    def _events(self):
+        """Entrée pour un autre outil : le jeton suffit, il ne donne aucun droit de lecture."""
+        size = self.headers.get("Content-Length", "")
+        tok = self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        if not self.app.conf.may_send(tok):
+            self._send(401, {"error": "token"})
+            return self._drain()
+        if not size.isdigit() or int(size) > EVENTS:
+            self._send(413 if size.isdigit() else 411, {"error": "size"})
+            return self._drain()
+        ok, bad = incoming(self.rfile.read(int(size)), time.time())
+        lost = self.app.syslog.take(ok, bad)
+        r = {"accepted": len(ok) - lost, "refused": bad, "lost": lost}
+        if not ok:
+            return self._send(400, {"error": "invalid", **r})
+        self._send(429, {"error": "busy", **r}) if lost else self._send(200, r)
 
     def _act(self, what, b, ip):
         app, tok = self.app, self._read("netstat_act")
@@ -1117,6 +1381,8 @@ class Handler(BaseHTTPRequestHandler):
                     r = app.actions.do(text("token"), text("word") if "word" in b else "", ip)
                 finally:
                     app.tables = None
+                    if g := app.source("unifi"):
+                        g.stale()
         except (Bad, Refus):
             raise
         except Exception as x:              # passerelle injoignable, clé refusée, réponse inattendue
@@ -1131,6 +1397,10 @@ class Handler(BaseHTTPRequestHandler):
         app, path = self.app, urlsplit(self.path).path
         if path == "/api/capture/open":
             return self._open()
+        if path == "/api/speed":
+            return self._up()
+        if path == "/api/events":
+            return self._events()
         size = self.headers.get("Content-Length", "")
         if not size.isdigit() or int(size) > BODY:
             self.close_connection = True
@@ -1172,23 +1442,63 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "not_found"})
             getattr(app.capture, what)()
             return self._send(200, app.capture.state())
+        if path == "/api/events/key":
+            if type(b.get("on")) is not bool:
+                raise Bad("invalid", "on")
+            tok = app.conf.set_events(b["on"])
+            return self._send(200, {"token": tok} if tok else {"ok": True})
         if path == "/api/settings":
             app.protect(b, self._read("netstat_act"))
             app.update(b)
             return self._send(200, {"ok": True, "conf": app.conf.public()})
+        if path == "/api/threat":
+            if type(b.get("i")) is not int or type(b.get("done")) is not bool:
+                raise Bad("invalid", "i")
+            if not app.threats.done(b["i"], b["done"]):
+                raise Bad("not_found", "i")
+            app.threat_n = app.store.threat_count()
+            return self._send(200, {"ok": True})
+        if path == "/api/seen":
+            l = b.get("items")
+            if not isinstance(l, list) or not 0 < len(l) <= 20 or not all(isinstance(a, dict) and isinstance(a.get("kind"), str) and isinstance(a.get("dev"), str) and type(a.get("t")) is int for a in l):
+                raise Bad("invalid", "items")
+            app.alerts.ack(l)
+            return self._send(200, {"wall": app.alerts.wall()})
         if path == "/api/test":
             return self._send(200, app.test(b))
         if path == "/api/trust":
-            if b.get("src") not in SECRET:
+            kind, _, k = str(b.get("src")).partition(":")
+            if (k not in app.conf["proxmox"]) if kind == "proxmox" else b.get("src") not in SECRET:
                 raise Bad("invalid", "src")
             app.trust(b["src"])
             return self._send(200, {"ok": True})
-        if path == "/api/scan":
+        if path == "/api/tool":
             if b.get("stop"):
-                app.scan.stop()
+                app.tools.stop()
                 return self._send(200, {"ok": True})
             try:
-                ok = app.scan.start(b["net"] if isinstance(b.get("net"), str) else "")
+                if b.get("kind") in HOME and app.honeypots()[1] and b.get("force") is not True:
+                    raise Stop("honeypot_unknown")
+                ok = app.tools.start(b.get("kind"), b)
+            except ValueError as x:
+                raise Bad("invalid", str(x)) from None
+            except Stop as x:
+                return self._send(409, {"error": x.args[0]})
+            return self._send(200 if ok else 409, {"ok": ok} if ok else {"error": "busy"})
+        if path in ("/api/scan", "/api/detect"):
+            what = app.scan if path == "/api/scan" else app.detect
+            if b.get("stop"):
+                what.stop()
+                return self._send(200, {"ok": True})
+            net = b["net"] if isinstance(b.get("net"), str) else ""
+            try:
+                subnet(net)
+                skip, err = app.honeypots()
+                if err and b.get("force") is not True:
+                    return self._send(409, {"error": "honeypot"})
+                if what is app.detect and b.get("gateway") is True:
+                    return self._send(200, {"found": what.gateway(net, skip)})
+                ok = what.start(net, skip)
             except ValueError:
                 raise Bad("invalid", "net") from None
             return self._send(200 if ok else 409, {"ok": ok} if ok else {"error": "busy"})

@@ -133,6 +133,12 @@ class Search(unittest.TestCase):
         r = s.state({"192.168.9.2": ("NAS", "02:00:00:00:00:09")})
         self.assertEqual((r["done"], r["total"], [(x["ip"], x["known"], x["mac"]) for x in r["found"]]), (6, 6, [("192.168.9.1", "", ""), ("192.168.9.2", "NAS", "02:00:00:00:00:09")]))
 
+    def test_skipped_addresses_are_never_probed(self):
+        seen = []; s = Scan(lambda ip: seen.append(ip), 5000); s.start("192.168.9.0/29", ["192.168.9.3", "192.168.77.1", "2001:db8::9"])
+        while s.on: time.sleep(.01)
+        self.assertEqual(sorted(seen), [f"192.168.9.{i}" for i in (1, 2, 4, 5, 6)])
+        self.assertEqual((s.state()["total"], s.state()["skipped"]), (5, ["192.168.9.3"]))
+
     def test_one_at_a_time_and_stop(self):
         s = Scan(lambda ip: None, 20); s.start("192.168.9.0/24"); self.assertFalse(s.start("192.168.9.0/24")); s.stop(); t = time.time()
         while s.on and time.time() - t < 3: time.sleep(.01)

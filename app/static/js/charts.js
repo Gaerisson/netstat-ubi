@@ -2,7 +2,9 @@
 import { h, s, fill, sync, text } from "./dom.js";
 import { L, num, hm, date, time, country } from "./i18n.js";
 import { flag } from "./flags.js";
+import { opener } from "./link.js";
 import { now } from "./state.js";
+import { shape, trace, columns } from "./shape.js";
 
 let tipBox;
 export const tip = {
@@ -21,17 +23,6 @@ const nice = v => { if (!(v > 0)) return 1; const p = 10 ** Math.floor(Math.log1
 const tall = (box, H) => box.closest(".wg") ? Math.max(80, Math.floor(box.clientHeight)) : H;
 /** Redessine quand la taille change ; rend une fonction d'arrêt. */
 const sized = (box, draw) => { let was = ""; const o = new ResizeObserver(() => { const n = Math.floor(box.clientWidth), k = n + "x" + tall(box, 0); if (n && k !== was) { was = k; draw(n); } }); o.observe(box); return () => o.disconnect(); };
-/** Courbe lissée qui passe par chaque mesure sans jamais dépasser (interpolation monotone). */
-const smooth = p => {
-  if (p.length < 3) return p.map((q, i) => (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1)).join("");
-  const n = p.length - 1, m = [], k = [];
-  for (let i = 0; i < n; i++) m[i] = (p[i + 1][1] - p[i][1]) / (p[i + 1][0] - p[i][0] || 1);
-  k[0] = m[0]; k[n] = m[n - 1];
-  for (let i = 1; i < n; i++) k[i] = m[i - 1] * m[i] <= 0 ? 0 : 2 * m[i - 1] * m[i] / (m[i - 1] + m[i]);
-  let d = "M" + p[0][0].toFixed(1) + " " + p[0][1].toFixed(1);
-  for (let i = 0; i < n; i++) { const e = (p[i + 1][0] - p[i][0]) / 3; d += `C${(p[i][0] + e).toFixed(1)} ${(p[i][1] + k[i] * e).toFixed(1)} ${(p[i + 1][0] - e).toFixed(1)} ${(p[i + 1][1] - k[i + 1] * e).toFixed(1)} ${p[i + 1][0].toFixed(1)} ${p[i + 1][1].toFixed(1)}`; }
-  return d;
-};
 let grads = 0;
 
 /** Pouls : une barre toutes les 5 s, autorisé vers le haut, bloqué vers le bas. Le défilement est une seule transition CSS. */
@@ -80,7 +71,7 @@ export function pulse(box, get, H0 = 170) {
 
 /** Courbes sur un axe unique. Une série « neg » est dessinée sous la ligne de base (envoi, sous la réception). */
 export function lines(box, H0 = 190) {
-  let H = H0, W = 0, series = null, fmt = num, cfg = {};
+  let H = H0, W = 0, series = null, fmt = num, cfg = {}, shown = "";
   const draw = w => {
     W = w || W;
     if (!W) return;
@@ -95,16 +86,21 @@ export function lines(box, H0 = 190) {
     const days = t1 - t0 > 90000e3, nt = Math.max(1, Math.min(Math.max(2, Math.floor(W / 130)), Math.floor((t1 - t0) / (days ? 86400e3 : 60e3))));     // jamais deux fois le même jour ou la même minute
     for (let i = 0; i <= nt; i++) { const t = t0 + (t1 - t0) * i / nt; tx.append(s("text", { x: X(t), y: H - 3, "text-anchor": i === 0 ? "start" : i === nt ? "end" : "middle" }, days ? new Date(t).toLocaleDateString(document.documentElement.lang, { weekday: "short", day: "numeric" }) : hm(t))); }
     svg.append(ax);
+    const form = shape(localStorage.shape, document.documentElement.dataset.theme), ink = s(shown === form ? "g" : "g.reveal"); shown = form;
+    svg.append(ink);
     for (const x of series) {
+      const kind = form === "bars" && !x.area ? "line" : form;      // plusieurs séries superposées : les barres se cacheraient entre elles
       const segs = []; let cur = [];
       x.points.forEach((p, i) => { if (i && p[0] - x.points[i - 1][0] > (x.step || 60e3) * 3.5) { segs.push(cur); cur = []; } cur.push(p); });
       segs.push(cur);
       for (const g of segs) {
         if (!g.length) continue;
-        const d = smooth(g.map(p => [X(p[0]), Y(p[1] || 0, x.neg)]));
+        const at = g.map(p => [X(p[0]), Y(p[1] || 0, x.neg)]);
+        if (kind === "bars") { const b = s("path.cols", { d: columns(at, y0) }); b.style.fill = x.color; ink.append(b); continue; }
+        const d = trace(kind, at);
         if (x.area) { const a = s("path.area", { d: d + `L${X(g.at(-1)[0]).toFixed(1)} ${y0}L${X(g[0][0]).toFixed(1)} ${y0}Z` }); const id = "g" + ++grads, stop = (o, v) => { const e = s("stop", { offset: o }); e.style.stopColor = x.color; e.style.stopOpacity = v; return e; };
-          svg.append(s("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1: 0, x2: 0, y1: x.neg ? H - foot : pad, y2: y0 }, stop(0, .5), stop(1, .04))); a.style.fill = `url(#${id})`; a.style.opacity = 1; svg.append(a); }
-        const l = s("path.line", { d }); l.style.stroke = x.color; if (x.dash) l.setAttribute("stroke-dasharray", "5 4"); svg.append(l);
+          svg.append(s("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1: 0, x2: 0, y1: x.neg ? H - foot : pad, y2: y0 }, stop(0, .5), stop(1, .04))); a.style.fill = `url(#${id})`; a.style.opacity = 1; ink.append(a); }
+        const l = s("path.line", { d }); l.style.stroke = x.color; if (x.dash) l.setAttribute("stroke-dasharray", "5 4"); ink.append(l);
       }
     }
     svg.append(s("line.base", { x1: G, x2: W, y1: y0, y2: y0 }), tx);
@@ -119,7 +115,9 @@ export function lines(box, H0 = 190) {
     svg.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); tip.hide(); });
     fill(box, svg);
   };
-  return { set(x, f = num, c = {}) { series = x.filter(q => q.points?.length); fmt = f; cfg = c; draw(); }, stop: sized(box, draw) };
+  const off = sized(box, draw), again = () => { if (series) draw(); };
+  addEventListener("theme", again);
+  return { set(x, f = num, c = {}) { series = x.filter(q => q.points?.length); fmt = f; cfg = c; draw(); }, stop: () => { removeEventListener("theme", again); off(); } };
 }
 
 /** Une case par heure sur 7 jours : plus la case est pleine, plus il y a eu de blocages. */
@@ -150,13 +148,13 @@ export function spark(e, values, color = "var(--w1)") {
 }
 
 /** Classement : longueur = total, part bloquée en bout de barre. rows : [clé, autorisé, bloqué] */
-export function bars(box, rows, { label = k => k, sub, cc, icon: mark, fmt, onpick, empty, only, title } = {}) {
+export function bars(box, rows, { label = k => k, sub, cc, icon: mark, fmt, onpick, empty, only, title, out } = {}) {
   if (!rows?.length) return fill(box, h("p.empty", empty || L("Rien sur les 15 dernières minutes.", "Nothing in the last 15 minutes.")));
   let ol = box.firstElementChild;
   if (!ol?.classList.contains("bars")) fill(box, ol = h("ol.bars" + (fmt ? ".wide" : "")));
   const max = Math.max(...rows.map(r => r[1] + r[2]));
   sync(ol, rows, r => r[0], r => {
-    const name = h("span.bn"), val = h("b.bv"), no = h("span.bx"), a = h("i.a"), b = h("i.b"), e = h("li", h(onpick ? "button.bar" : "div.bar", { type: onpick && "button", onclick: onpick && (() => onpick(r[0])) }, name, val, h("span.bt", a, b), no));
+    const name = h("span.bn"), val = h("b.bv"), no = h("span.bx"), a = h("i.a"), b = h("i.b"), e = h("li", h(onpick ? "button.bar" : "div.bar", { type: onpick && "button", onclick: onpick && (() => onpick(r[0])) }, name, val, h("span.bt", a, b), no), out && opener(r[0], only));
     Object.assign(e, { name, val, a, b, no });
     return e;
   }, (e, r) => {
