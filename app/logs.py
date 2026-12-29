@@ -5,6 +5,7 @@ après toutes les règles de l'utilisateur. Jamais de règle pour l'entrée : au
 couperait les ouvertures de ports. L'entrée est couverte par la politique par défaut et par les ouvertures de ports.
 """
 from .gate import Refus, _ip
+from .net import HttpError, code as motif
 from .rules import MARK, SCOPE, Rules, within
 
 EVENTS = ("firewall_default_policy", "security_detections", "triggers")      # ce que NetStat lit dans le journal : pare-feu et sécurité
@@ -36,7 +37,7 @@ def _new(s, ip="", port=0):
     return {**new, **({"contents": s["events"] + [x for x in EVENTS if x not in s["events"]]} if s["events"] is not None else {})}
 
 
-_end = lambda p, k: (p.get(k) or {}).get("firewallZoneId")
+_end = lambda p, k: (p.get(k) or {}).get("zoneId")
 _pair = lambda p: (_end(p, "source"), _end(p, "destination"))
 _act = lambda p: (p.get("action") or {}).get("type")
 _origin = lambda p: (p.get("metadata") or {}).get("origin")
@@ -60,21 +61,46 @@ def _order(g, pair, new=None):
 class Logs(Rules):
     """À mêler à Actions."""
 
-    def _audit(self, g):
+    last = ""           # dernière phrase de refus de la passerelle, pour la montrer
+
+    def _audit(self, g, soft=False):
+        """`soft` : une lecture refusée au compte est signalée sans cacher les autres ; pour écrire, il faut tout lire."""
+        no = []
+
+        def part(f, *ks):
+            try:
+                return f()
+            except HttpError as x:
+                if not soft or motif(x) not in ("auth", "readonly"):
+                    raise
+                no.append(x)
+                return None, [{"k": k, "name": "", "state": "denied", "why": ""} for k in ks]
+        (s, l), (_, fw), (_, rules) = part(lambda: self._sent(g), "syslog", "default"), part(lambda: (None, self._opened(g)), "forward"), part(lambda: (None, self._ruled(g)), "zones")
+        if len(no) == 3:
+            raise no[0]
+        return s, [*l, *fw, *rules]
+
+    @staticmethod
+    def _sent(g):
         s = syslog(g.read("get/setting"))
-        l = [{"k": "syslog", "name": "", "state": "ok" if s["server"] else "off", "why": ""},
-             {"k": "default", "name": "", "state": "manual" if s["events"] is None else "ok" if set(EVENTS) <= set(s["events"]) else "off", "why": ""}]
+        return s, [{"k": "syslog", "name": "", "state": "ok" if s["server"] else "off", "why": ""},
+                   {"k": "default", "name": "", "state": "manual" if s["events"] is None else "ok" if set(EVENTS) <= set(s["events"]) else "off", "why": ""}]
+
+    @staticmethod
+    def _opened(g):
         fw = [r for r in g.read("rest/portforward") if r.get("enabled") and isinstance(r.get("_id"), str)]
-        l += [{"k": "forward", "name": str(r.get("name") or r.get("dst_port") or ""), "state": "ok" if r.get("log") else "off", "why": "", "id": r["_id"]} for r in fw]
+        return [{"k": "forward", "name": str(r.get("name") or r.get("dst_port") or ""), "state": "ok" if r.get("log") else "off", "why": "", "id": r["_id"]} for r in fw]
+
+    def _ruled(self, g):
         try:
             zones = self._zones(g)[2]
         except Refus as x:
             if x.motif != "nozones":
                 raise
-            return s, [*l, {"k": "zones", "name": "", "state": "manual", "why": "nozones"}]
+            return [{"k": "zones", "name": "", "state": "manual", "why": "nozones"}]
         rows = [p for p in g.items("firewall/policies") if isinstance(p.get("id"), str)]
         on = [p for p in rows if p.get("enabled")]
-        l += [{"k": "rule", "name": str(p.get("name") or ""), "state": "ok" if p.get("loggingEnabled") else "off", "why": "", "id": p["id"]} for p in on if _origin(p) == "USER_DEFINED"]
+        l = [{"k": "rule", "name": str(p.get("name") or ""), "state": "ok" if p.get("loggingEnabled") else "off", "why": "", "id": p["id"]} for p in on if _origin(p) == "USER_DEFINED"]
         low = lambda z: str(z.get("name")).lower()
         for a in zones:
             for b in zones:
@@ -98,17 +124,24 @@ class Logs(Rules):
                 elif {p["id"] for p in here if _act(p) != "ALLOW" and _fresh(p)} - set(_order(g, pair)["beforeSystemDefined"]):
                     x.update(state="manual", why="behind")
                 l.append(x)
-        return s, l
+        return l
 
     def logs(self):
         """État des journaux de la passerelle, en lecture seule."""
-        s, l = self._audit(self.gate())
-        return {"list": [{k: x[k] for k in ("k", "name", "state", "why")} for x in l], "server": s["server"], "n": sum(x["state"] in ("off", "missing") for x in l)}
+        g = self.gate()
+        s, l = self._audit(g, True)
+        denied = "part" if any(x["state"] == "denied" for x in l) else ""
+        if denied:
+            try:
+                denied = "readonly" if g.rights() == "no" else denied
+            except Exception:
+                pass
+        return {"denied": denied, "last": self.last, "list": [{k: x[k] for k in ("k", "name", "state", "why")} for x in l], "server": s["server"] if s else "", "n": sum(x["state"] in ("off", "missing") for x in l)}
 
     def _journal(self, g, x):
         """Crée la règle éteinte, la range après celles de l'utilisateur, puis l'allume. Au moindre écart, elle est retirée."""
-        body = {"enabled": False, "name": x["rule"], "description": "NetStat Ubi", "loggingEnabled": True, "action": {"type": "ALLOW", "allowReturnTraffic": True}, "source": {"firewallZoneId": x["pair"][0]},
-                "destination": {"firewallZoneId": x["pair"][1]}, "ipProtocolScope": {"ipVersion": "IPV4_AND_IPV6"}, "connectionStateFilter": ["NEW"]}
+        body = {"enabled": False, "name": x["rule"], "description": "NetStat Ubi", "loggingEnabled": True, "action": {"type": "ALLOW", "allowReturnTraffic": True}, "source": {"zoneId": x["pair"][0]},
+                "destination": {"zoneId": x["pair"][1]}, "ipProtocolScope": {"ipVersion": "IPV4_AND_IPV6"}, "connectionStateFilter": ["NEW"]}
         i = ""
         try:
             i = g.official("POST", "firewall/policies", body).get("id")
@@ -170,6 +203,7 @@ class Logs(Rules):
         def send():
             err = self._each([*([set_syslog] if write else []), *(lambda x=x: rule(x) for x in todo["rule"]), *(lambda x=x: forward(x) for x in todo["forward"]),
                               *(lambda x=x: done["made"].append(self._journal(g, x)) for x in todo["pair"])])
+            self.last = (getattr(err, "text", "") or motif(err)) if err else ""
             if err and not any(done.values()):
                 raise err
         seen = []

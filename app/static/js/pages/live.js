@@ -8,7 +8,7 @@ import { WIDGETS } from "../widgets.js";
 import { arrange } from "../board.js";
 
 export const presets = () => [
-  [L("Tout", "Everything"), {}], [L("Bloqué", "Blocked"), { b: 1 }], [L("Pare-feu", "Firewall"), { s: "fw" }], [L("Entrant", "Inbound"), { s: "in" }], [L("Entrant autorisé", "Inbound allowed"), { s: "in", b: 0 }], [L("DNS refusé", "DNS refused"), { s: "dns", b: 1 }], [L("Entre appareils", "Between devices"), { s: "lan" }],
+  [L("Tout", "Everything"), {}], [L("Bloqué", "Blocked"), { b: 1 }], [L("Pare-feu", "Firewall"), { s: "fw" }], [L("Entrant", "Inbound"), { s: "in" }], [L("Entrant non bloqué", "Inbound not blocked"), { s: "in", b: 0 }], [L("DNS refusé", "DNS refused"), { s: "dns", b: 1 }], [L("Entre appareils", "Between devices"), { s: "lan" }],
   ...(S.net?.wans.length > 1 ? S.net.wans.map(w => [w.name, { wan: w.id }]) : []),
 ];
 const KEYS = ["q", "b", "s", "dev", "wan", "app", "type", "cc", "pr", "port", "since", "risk", "src", "dst", "rule"], byName = (a, b) => a[1].localeCompare(b[1]);

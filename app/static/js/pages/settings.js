@@ -214,9 +214,12 @@ function events() {
 /** Ce que la passerelle journalise, vérifié à la demande ; `to` : destination du journal s'il n'est envoyé nulle part. */
 function audit(to) {
   const out = h("div.result", { "aria-live": "polite" }), WHAT = {
-    syslog: () => L("Envoi du journal", "Log sending"), default: () => L("Connexions refusées par défaut, entrantes comprises", "Connections refused by default, inbound included"), forward: n => L(`Ouverture de port « ${n} »`, `Port opening “${n}”`),
+    syslog: () => L("Envoi du journal", "Log sending"), default: () => L("Connexions refusées par défaut, entrantes comprises", "Connections refused by default, inbound included"), forward: n => n ? L(`Ouverture de port « ${n} »`, `Port opening “${n}”`) : L("Ouvertures de ports", "Port openings"),
     rule: n => L(`Règle « ${n} »`, `Rule “${n}”`), pair: n => L(`Trafic autorisé ${n}`, `Allowed traffic ${n}`), zones: () => L("Règles du pare-feu", "Firewall rules") };
-  const STATE = { ok: ["good", "check", () => L("journalisé", "logged")], off: ["warn", "warn", () => L("non journalisé", "not logged")], missing: ["warn", "warn", () => L("aucune règle ne le journalise", "no rule logs it")], manual: ["hint", "info", () => L("à régler dans UniFi", "to be set in UniFi")] };
+  const STATE = { ok: ["good", "check", () => L("journalisé", "logged")], off: ["warn", "warn", () => L("non journalisé", "not logged")], missing: ["warn", "warn", () => L("aucune règle ne le journalise", "no rule logs it")], manual: ["hint", "info", () => L("à régler dans UniFi", "to be set in UniFi")],
+    denied: ["warn", "warn", () => L("lecture refusée par la passerelle", "reading refused by the gateway")] };
+  const DENIED = { part: () => L("La clé est acceptée, mais son compte UniFi n'a pas le droit de lire tout ce qui est marqué « refusée ». Créez la clé depuis un compte administrateur de la passerelle, puis relancez la vérification.", "The key is accepted, but its UniFi account may not read everything marked “refused”. Create the key from an administrator account on the gateway, then check again."),
+    readonly: () => L("La clé vient d'un compte en lecture seule : NetStat peut vérifier, pas créer. Utilisez la clé d'un compte administrateur.", "The key belongs to a read-only account: NetStat can check, not create. Use an administrator account's key.") };
   const WHY = { nozones: () => L("pare-feu par zones absent", "no zone-based firewall"), paused: () => L("la règle de NetStat est suspendue", "NetStat's rule is paused"), behind: () => L("la règle de NetStat est mal placée", "NetStat's rule is misplaced") };
   const line = x => { const [cl, ic, t] = STATE[x.state]; return h("p." + cl, icon(ic), h("span", WHAT[x.k](x.name), L(" : ", ": "), WHY[x.why]?.() || t())); };
   const check = async () => {
@@ -233,7 +236,9 @@ function audit(to) {
         check();                                         // même refusée ou incomplète, l'action a pu en faire une partie
       } }, icon("in"), L("Activer et créer ce qui manque", "Turn on and create what is missing"));
       fill(out, a.server && h("p.hint", L(`Journal envoyé à ${a.server}`, `Log sent to ${a.server}`)), bad.length ? bad.map(line) : h("p.good", icon("check"), L("Tout est journalisé, en entrée comme en sortie.", "Everything is logged, inbound and outbound.")),
-        good.length > 0 && h("details", h("summary", L(`${num(good.length)} déjà journalisés`, `${num(good.length)} already logged`)), good.map(line)), a.n > 0 && h("div.acts", make));
+        good.length > 0 && h("details", h("summary", L(`${num(good.length)} déjà journalisés`, `${num(good.length)} already logged`)), good.map(line)),
+        DENIED[a.denied] && h("p.warn", icon("warn"), h("span", DENIED[a.denied]())), a.last && h("p.hint", icon("info"), h("span", L("Réponse de la passerelle au dernier essai : ", "Gateway's answer to the last attempt: "), a.last)),
+        a.n > 0 && !a.denied && h("div.acts", make));
     } catch (x) { fill(out, h("p.warn", icon("warn"), fault(x.code))); }
     finally { see.disabled = false; }
   };

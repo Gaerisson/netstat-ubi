@@ -73,6 +73,14 @@ class Control(Web):
         self.app.update({"unifi": {"enabled": False}})
         s, d = self.js("GET", "/api/logs"); self.assertEqual((s, d["list"], d["n"], bool(d["error"])), (200, [], 0, True))
 
+    def test_a_refused_write_key_is_named(self):
+        real = self.gw.handle; self.gw.handle = lambda *a: (401, {})
+        try:
+            self.assertEqual(self.js("GET", "/api/logs")[1]["error"], "auth")
+            self.app.conf["actions"]["key"] = "ancienne"; self.assertEqual(self.js("GET", "/api/logs")[1]["error"], "writekey")
+        finally:
+            self.gw.handle = real
+
     def test_vpn_clients_are_listed_without_their_secrets(self):
         self.assertEqual(self.js("GET", "/api/vpn"), (200, {"list": [], "on": {}, "error": ""}))
         self.gw.rest["networkconf"].append({"_id": "v1", "name": "Tunnel", "purpose": "vpn-client", "x_wireguard_private_key": "ne-doit-jamais-sortir"})

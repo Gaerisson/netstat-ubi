@@ -15,10 +15,16 @@ class Refus(Exception):
         self.motif, self.champ, self.by = motif, champ, by
 
 
+def zoned(p, key="zoneId"):
+    """Règle de pare-feu dont la zone porte ce nom de champ : « zoneId » ici, « firewallZoneId » sur les passerelles plus anciennes."""
+    side = lambda v: {key if k in ("zoneId", "firewallZoneId") else k: x for k, x in v.items()}
+    return {k: side(v) if k in ("source", "destination") and isinstance(v, dict) else v for k, v in p.items()}
+
+
 class Gate:
     """Lecture et écriture avec la clé d'écriture. Une réponse d'une forme inconnue arrête l'action."""
     def __init__(self, client, site="default"):
-        self.client, self.site, self.uid = client, site, ""
+        self.client, self.site, self.uid, self.key = client, site, "", ""       # key : nom du champ de zone sur cette passerelle
 
     def _json(self, method, path, body=None):
         return json.loads(self.client.send(method, path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"} if body is not None else None) or b"{}")
@@ -57,6 +63,10 @@ class Gate:
             self.uid = next((x["id"] for x in self.items("sites", "") if x.get("internalReference") == self.site), "")
         if not self.uid:
             raise Refus("nosite")
+        if method in ("POST", "PUT") and path.split("?")[0] != "firewall/policies/ordering" and path.startswith("firewall/policies"):
+            if not self.key:
+                self.items("firewall/policies")
+            body = zoned(body, self.key or "zoneId")
         return self._call(method, f"/integration/v1/sites/{self.uid}/{path}", body)
 
     def items(self, path, base=None):
@@ -69,8 +79,13 @@ class Gate:
                 raise Refus("unexpected")
             l += d["data"]
             if not d["data"] or len(l) >= (d.get("totalCount") or 0):
-                return l
-        raise Refus("unexpected")
+                break
+        else:
+            raise Refus("unexpected")
+        if path == "firewall/policies":         # ses règles d'origine disent quel nom elle emploie
+            self.key = next((k for p in l for k in ("zoneId", "firewallZoneId") if isinstance(p.get("source"), dict) and k in p["source"]), "")
+            l = [zoned(p) for p in l]
+        return l
 
     def cycle(self, mac, port):
         """Coupe puis remet l'alimentation d'un port : API officielle, sinon commande interne."""

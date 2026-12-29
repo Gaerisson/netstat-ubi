@@ -8,10 +8,10 @@ from urllib.parse import urlsplit
 
 
 class HttpError(Exception):
-    """`said` : motif annoncé par la passerelle dans le corps de sa réponse, quand elle en donne un."""
-    def __init__(self, status, said=""):
+    """`said` : motif annoncé par la passerelle dans le corps de sa réponse, quand elle en donne un. `text` : sa phrase, telle quelle."""
+    def __init__(self, status, said="", text=""):
         super().__init__(f"HTTP {status}")
-        self.status, self.said = status, said
+        self.status, self.said, self.text = status, said, text
 
 
 SAID = {"api.err.FixedIpAlreadyUsedByClient": "held", "api.err.NoPermission": "readonly", "api.err.LoginRequired": "auth"}
@@ -24,6 +24,15 @@ def said(data):
     except (ValueError, KeyError, TypeError, RecursionError):
         return ""
     return msg if isinstance(msg, str) and msg.startswith("api.err.") else ""
+
+
+def words(data):
+    """« message » d'une erreur de l'API officielle, sur une ligne et raccourci."""
+    try:
+        msg = json.loads(data)["message"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return ""
+    return " ".join(msg.split())[:200] if isinstance(msg, str) else ""
 
 
 class CertChanged(Exception):
@@ -107,7 +116,7 @@ class Client:
                     if len(data) > self.cap:
                         raise ValueError("réponse trop grande")
                     if not 200 <= r.status < 300:
-                        raise HttpError(r.status, said(data))
+                        raise HttpError(r.status, said(data), words(data))
                     return data
                 except HttpError:
                     raise

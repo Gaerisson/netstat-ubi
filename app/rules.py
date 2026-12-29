@@ -8,7 +8,7 @@ import re
 import secrets
 import time
 
-from .gate import MAC, Refus, _ip, _net, networks, ports
+from .gate import MAC, Refus, _ip, _net, networks, ports, zoned
 from .net import HttpError
 
 MARK = "NetStat "
@@ -165,7 +165,7 @@ class Rules:
             src, dst = (far, there), (near, here)
         if l:
             dst = dst[0], {"type": "PORT", **dst[1], "portFilter": _ports(l)}
-        side = lambda x: {"firewallZoneId": x[0]["id"], **({"trafficFilter": x[1]} if x[1] else {})}
+        side = lambda x: {"zoneId": x[0]["id"], **({"trafficFilter": x[1]} if x[1] else {})}
         v4 = what == "ip" or way == "in" and (act == "allow" or dev)
         scope = {"ipVersion": "IPV4" if v4 else "IPV4_AND_IPV6"}
         if proto in PROTO:
@@ -199,7 +199,7 @@ class Rules:
     def _post(self, g, body, show, about, end):
         """Création, placement en premier, puis relecture : une règle incomplète ou mal placée est retirée."""
         find = lambda: self._policy(g, name=body["name"])
-        order = "firewall/policies/ordering?sourceFirewallZoneId={}&destinationFirewallZoneId={}".format(*(body[k]["firewallZoneId"] for k in ("source", "destination")))
+        order = "firewall/policies/ordering?sourceFirewallZoneId={}&destinationFirewallZoneId={}".format(*(body[k]["zoneId"] for k in ("source", "destination")))
         read = lambda: g.official("GET", order).get("orderedFirewallPolicyIds") or {}
 
         def send():
@@ -247,13 +247,13 @@ class Rules:
         if a["until"] and a["until"] <= self.clock():
             raise Refus("expired")
         warn, strong = self._stakes(a["show"], a["about"], who)
-        return {"about": a["about"], "before": {}, "after": a["show"], "warn": warn, "strong": strong, **self._post(g, a["raw"], a["show"], a["about"], a["until"])}
+        return {"about": a["about"], "before": {}, "after": a["show"], "warn": warn, "strong": strong, **self._post(g, zoned(a["raw"]), a["show"], a["about"], a["until"])}
 
     def _rule_end(self, g, x):
         """Échéance d'une règle : (préparation du retrait, « changed » ou « gone » s'il n'y a plus rien à retirer)."""
         r = x["rule"]
         p = self._policy(g, x["id"], r["policy"])
-        if not p or not within(r["body"], p):
+        if not p or not within(zoned(r["body"]), p):
             return None, "changed" if p else "gone"
         return self._rule_close(g, {"id": p["_id"], "show": r["show"], "about": r["about"]}, "", ""), ""
 

@@ -2,7 +2,7 @@
 import json, os, tempfile, unittest
 from app.actions import Actions, Gate, Lock, Refus, dhcp_view, ports_view, syslog
 from app.config import Bad, Config
-from app.net import HttpError
+from app.net import HttpError, words
 from demo.gateway import Gateway
 
 
@@ -99,7 +99,7 @@ class Fil:
         if method != "GET" and self.after:
             raise self.after
         if s != 200:
-            raise HttpError(s)
+            raise HttpError(s, text=words(json.dumps(d)))
         return json.dumps(d).encode()
 
 
@@ -565,11 +565,23 @@ class Regles(Pass):
     def refuse(self, motif, **a):
         self.no(motif, "rule.add", **{"action": "block", "way": "out", "device": "192.0.2.10", "what": "ip", "value": "203.0.113.7", **a})
 
+    def test_ancienne_passerelle(self):
+        self.gw.zone_key = "firewallZoneId"; e = self.add(); self.assertEqual(e["state"], "ok"); self.refuse("same"); self.assertEqual(len(self.gw.policies), 1)
+
+    def test_regle_retenue_avant_le_changement_de_nom(self):
+        """Une annulation ou une échéance enregistrée par une version précédente porte l'ancien nom du champ."""
+        old = lambda b: {k: {"firewallZoneId" if i == "zoneId" else i: w for i, w in v.items()} if k in ("source", "destination") else v for k, v in b.items()}
+        self.add(minutes=60); x = self.act.d["expires"][0]; x["rule"]["body"] = old(x["rule"]["body"])
+        self.assertEqual(self.act._rule_end(self.act.gate(), x)[1], "")
+        raw = {k: v for k, v in self.gw.policies[0].items() if k not in ("id", "index", "metadata")}; self.gw.policies.clear(); self.gw.order.clear()
+        p = self.act._rule_restore(self.act.gate(), {"raw": old(raw), "until": 0, "show": x["rule"]["show"], "about": x["rule"]["about"]}, "x", "rule.restore"); p["send"]()
+        self.assertEqual((self.gw.policies[0]["source"]["zoneId"], p["bad"](p["check"]())), ("z-in", ""))
+
     def test_bloquer_une_adresse_pour_un_appareil(self):
         self.gw.order["z-in", "z-out"] = ["ancienne"]
         e = self.add()
         p = self.gw.policies[0]
-        self.assertEqual((e["state"], p["action"], p["source"]["firewallZoneId"], p["destination"]["firewallZoneId"]), ("ok", {"type": "BLOCK"}, "z-in", "z-out"))
+        self.assertEqual((e["state"], p["action"], p["source"]["zoneId"], p["destination"]["zoneId"]), ("ok", {"type": "BLOCK"}, "z-in", "z-out"))
         self.assertEqual(p["source"]["trafficFilter"], {"type": "MAC_ADDRESS", "macAddressFilter": {"macAddresses": [A]}})
         self.assertEqual(p["destination"]["trafficFilter"]["ipAddressFilter"]["items"], [{"type": "IP_ADDRESS", "value": "203.0.113.7"}])
         self.assertEqual(p["ipProtocolScope"], {"ipVersion": "IPV4"})
@@ -591,8 +603,8 @@ class Regles(Pass):
     def test_en_entree_les_reponses_attendues_passent_encore(self):
         self.add(way="in", what="country", value="CN", device="")
         p = self.gw.policies[0]
-        self.assertEqual((p["source"]["firewallZoneId"], p["source"]["trafficFilter"]["type"], p["destination"], p["connectionStateFilter"]),
-                         ("z-out", "REGION", {"firewallZoneId": "z-in"}, ["NEW", "INVALID"]))
+        self.assertEqual((p["source"]["zoneId"], p["source"]["trafficFilter"]["type"], p["destination"], p["connectionStateFilter"]),
+                         ("z-out", "REGION", {"zoneId": "z-in"}, ["NEW", "INVALID"]))
 
     def test_autoriser_en_entree_reste_en_ipv4_et_se_confirme(self):
         a = {"action": "allow", "way": "in", "what": "country", "value": "DE", "device": "192.0.2.20"}
@@ -606,7 +618,7 @@ class Regles(Pass):
 
     def test_entre_deux_reseaux(self):
         self.assertEqual(self.add(value="192.0.2.140")["state"], "ok")
-        self.assertEqual(self.gw.policies[0]["destination"]["firewallZoneId"], "z-iot")
+        self.assertEqual(self.gw.policies[0]["destination"]["zoneId"], "z-iot")
         self.refuse("samenet", value="192.0.2.20")
 
     def test_refus(self):
@@ -732,7 +744,7 @@ class Vpn(Pass):
 class Journaux(Pass):
     """Vérifier que tout est journalisé, compléter ce qui manque sans changer ce qui passe ou non, puis revenir en arrière."""
     TO = {"ip": "192.0.2.61", "port": 5514}
-    BODY = {"enabled": True, "loggingEnabled": False, "action": {"type": "BLOCK"}, "source": {"firewallZoneId": "z-in"}, "destination": {"firewallZoneId": "z-out"}, "ipProtocolScope": {"ipVersion": "IPV4_AND_IPV6"}}
+    BODY = {"enabled": True, "loggingEnabled": False, "action": {"type": "BLOCK"}, "source": {"zoneId": "z-in"}, "destination": {"zoneId": "z-out"}, "ipProtocolScope": {"ipVersion": "IPV4_AND_IPV6"}}
 
     @property
     def sys(self): return next(r for r in self.gw.settings if r["key"] == "rsyslogd")
@@ -740,20 +752,59 @@ class Journaux(Pass):
     def rule(self, name, **k):
         p = {**self.BODY, "id": "p-" + name, "name": name, "metadata": {"origin": "USER_DEFINED"}, **k}
         self.gw.policies.append(p)
-        self.gw.order.setdefault((p["source"]["firewallZoneId"], p["destination"]["firewallZoneId"]), []).append(p["id"])
+        self.gw.order.setdefault((p["source"]["zoneId"], p["destination"]["zoneId"]), []).append(p["id"])
         return p
 
     def seen(self): return {(x["k"], x["name"]): x["state"] for x in self.act.logs()["list"]}
     def made(self): return [p for p in self.gw.policies if p["name"].startswith("NetStat Journal")]
 
     def test_dit_ce_qui_manque_sans_rien_ecrire(self):
-        self.rule("Caméras", source={"firewallZoneId": "z-in", "trafficFilter": {"type": "MAC_ADDRESS"}}); self.rule("Muette", enabled=False)
+        self.rule("Caméras", source={"zoneId": "z-in", "trafficFilter": {"type": "MAC_ADDRESS"}}); self.rule("Muette", enabled=False)
         self.assertEqual(self.seen(), {("syslog", ""): "off", ("default", ""): "off", ("forward", "Site"): "off", ("rule", "Caméras"): "off",
                                        ("pair", "Internal → External"): "missing", ("pair", "Internal → Objets"): "missing", ("pair", "Objets → External"): "missing"})
         d = self.act.logs(); self.assertEqual((d["n"], d["server"]), (7, "")); self.assertEqual(self.gw.writes, [])
 
+    def test_ancienne_passerelle(self):
+        self.gw.zone_key = "firewallZoneId"; e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], self.act.logs()["n"]), ("ok", 0)); self.assertEqual(len(self.made()), 3)
+
+    def test_dit_pourquoi_la_passerelle_a_refuse(self):
+        real = self.gw.handle
+        self.gw.handle = lambda m, p, b=None: (400, {"statusCode": 400, "message": "zone inconnue"}) if m == "POST" and "firewall/policies" in p else real(m, p, b)
+        e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], e["why"]), ("failed", "partial")); self.assertEqual(self.act.logs()["last"], "zone inconnue")
+        self.gw.handle = real; self.do("logs.set", **self.TO); self.assertEqual(self.act.logs()["last"], "")
+
+    def deny(self, *paths, status=403):
+        real = self.gw.handle
+        self.gw.handle = lambda m, p, b=None: (status, {}) if any(x in p for x in paths) else real(m, p, b)
+
+    def test_une_lecture_refusee_n_efface_pas_les_autres(self):
+        self.deny("get/setting"); d = self.act.logs(); s = self.seen()
+        self.assertEqual((s["syslog", ""], s["default", ""], s["forward", "Site"], s["pair", "Internal → External"]), ("denied", "denied", "off", "missing"))
+        self.assertEqual((d["denied"], d["server"]), ("part", "")); self.assertEqual(self.gw.writes, [])
+        with self.assertRaises(HttpError):              # compléter demande de tout lire : rien n'est fait à moitié
+            self.act.plan("logs.set", dict(self.TO), "x")
+        self.assertEqual(self.gw.writes, [])
+
+    def test_pare_feu_ou_ouvertures_refuses(self):
+        self.deny("rest/portforward", "integration/v1"); s = self.seen()
+        self.assertEqual((s["syslog", ""], s["forward", ""], s["zones", ""]), ("off", "denied", "denied"))
+
+    def test_dit_si_le_compte_est_en_lecture_seule(self):
+        self.deny("get/setting"); self.gw.me = {"role": "readonly"}; self.assertEqual(self.act.logs()["denied"], "readonly")
+        self.gw.me = None; self.assertEqual(self.act.logs()["denied"], "part")
+
+    def test_tout_refuse_reste_une_erreur(self):
+        self.deny("/", status=401)
+        with self.assertRaises(HttpError):
+            self.act.logs()
+
+    def test_une_autre_panne_n_est_pas_un_refus(self):
+        self.deny("get/setting", status=500)
+        with self.assertRaises(HttpError):
+            self.act.logs()
+
     def test_complete_tout_puis_revient_en_arriere(self):
-        cam, was = self.rule("Caméras", source={"firewallZoneId": "z-in", "trafficFilter": {"type": "MAC_ADDRESS"}}), dict(self.sys)
+        cam, was = self.rule("Caméras", source={"zoneId": "z-in", "trafficFilter": {"type": "MAC_ADDRESS"}}), dict(self.sys)
         e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], e["why"]), ("ok", ""), e)
         self.assertEqual(set(self.seen().values()), {"ok"}); self.assertEqual(self.act.logs()["n"], 0)
         self.assertTrue(cam["loggingEnabled"]); self.assertEqual(cam["action"], {"type": "BLOCK"}); self.assertTrue(self.gw.rest["portforward"][0]["log"]); self.assertEqual(self.gw.rest["portforward"][0]["champ_inconnu"], "gardé")
@@ -764,21 +815,21 @@ class Journaux(Pass):
         self.assertEqual(self.gw.policies, [cam]); self.assertFalse(cam["loggingEnabled"]); self.assertFalse(self.gw.rest["portforward"][0]["log"]); self.assertEqual(self.sys, was)
 
     def test_la_regle_creee_passe_apres_les_blocages(self):
-        self.rule("Caméras"  , source={"firewallZoneId": "z-in", "trafficFilter": {"type": "MAC_ADDRESS"}})
+        self.rule("Caméras"  , source={"zoneId": "z-in", "trafficFilter": {"type": "MAC_ADDRESS"}})
         self.do("logs.set", **self.TO)
-        p = next(p for p in self.made() if p["destination"]["firewallZoneId"] == "z-out" and p["source"]["firewallZoneId"] == "z-in")
+        p = next(p for p in self.made() if p["destination"]["zoneId"] == "z-out" and p["source"]["zoneId"] == "z-in")
         self.assertEqual(self.gw.order["z-in", "z-out"], ["p-Caméras", p["id"]])
         self.assertEqual((p["enabled"], p["loggingEnabled"], p["action"]["type"], p["connectionStateFilter"]), (True, True, "ALLOW", ["NEW"]))
         posts = [b for m, u, b in self.gw.writes if m == "POST"]; self.assertTrue(posts and not any(b["enabled"] for b in posts))       # active seulement une fois rangée
 
     def test_n_autorise_jamais_ce_que_la_passerelle_bloque(self):
         self.do("logs.set", **self.TO)
-        self.assertEqual({(p["source"]["firewallZoneId"], p["destination"]["firewallZoneId"]) for p in self.made()}, {("z-in", "z-out"), ("z-in", "z-iot"), ("z-iot", "z-out")})
+        self.assertEqual({(p["source"]["zoneId"], p["destination"]["zoneId"]) for p in self.made()}, {("z-in", "z-out"), ("z-in", "z-iot"), ("z-iot", "z-out")})
 
     def test_un_blocage_qui_passerait_apres_empeche_la_creation(self):
         self.gw.system.insert(0, {**self.BODY, "id": "tri", "name": "Applications bloquées", "metadata": {"origin": "ORCHESTRATED"}})
         self.assertEqual(self.seen()["pair", "Internal → External"], "manual")
-        self.do("logs.set", **self.TO); self.assertNotIn(("z-in", "z-out"), {(p["source"]["firewallZoneId"], p["destination"]["firewallZoneId"]) for p in self.made()})
+        self.do("logs.set", **self.TO); self.assertNotIn(("z-in", "z-out"), {(p["source"]["zoneId"], p["destination"]["zoneId"]) for p in self.made()})
 
     def test_reconnait_la_regle_de_l_utilisateur(self):
         self.rule("LOG - Sortie LAN", action={"type": "ALLOW"}, loggingEnabled=True, connectionStateFilter=["NEW"])

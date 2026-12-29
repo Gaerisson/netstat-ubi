@@ -63,7 +63,7 @@ class Net:
                                 [{"mac": MAC(2, i), "name": n, **fix(f"192.0.2.{141 + i}")} for i, n in enumerate(("Arrosage", "Station météo"))],
                           rules=[{**rule("Sauvegarde d'un ami", "2022", "192.0.2.18", "22"), "src_limiting_enabled": True, "src_limiting_type": "firewall_group", "src_firewall_group_id": "g1"}, rule("Site web maison", "443", "192.0.2.18", "443"), rule("Serveur de jeu", "27100-27110", "192.0.2.10", "27100-27110", "tcp_udp", on=False),
                                  rule("Sauvegarde distante", "2222", "192.0.2.18", "22", src="198.51.100.24", log=False)])
-        self.gw.policies.append({"id": "demo-cam", "name": "Caméras sans Internet", "enabled": True, "loggingEnabled": False, "action": {"type": "BLOCK"}, "source": {"firewallZoneId": "z-iot"}, "destination": {"firewallZoneId": "z-out"},
+        self.gw.policies.append({"id": "demo-cam", "name": "Caméras sans Internet", "enabled": True, "loggingEnabled": False, "action": {"type": "BLOCK"}, "source": {"zoneId": "z-iot"}, "destination": {"zoneId": "z-out"},
                                  "ipProtocolScope": {"ipVersion": "IPV4_AND_IPV6"}, "index": 1, "metadata": {"origin": "USER_DEFINED"}})
         self.gw.order["z-iot", "z-out"] = ["demo-cam"]
         self.gw.devices = list(self.devices(self.t0))

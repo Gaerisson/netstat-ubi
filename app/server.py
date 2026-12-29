@@ -532,7 +532,8 @@ class App:
         try:
             return {**self.actions.logs(), "error": ""}
         except Exception as x:
-            return {"list": [], "server": "", "n": 0, "error": x.motif if isinstance(x, Refus) else motif(x)}
+            why = x.motif if isinstance(x, Refus) else motif(x)
+            return {"list": [], "server": "", "n": 0, "error": "writekey" if why == "auth" and self.conf["actions"]["key"] else why}
 
     def source(self, name):
         r = self.run.get(name)

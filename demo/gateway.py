@@ -20,6 +20,7 @@ class Gateway:
         self.ids = (f"{n:024x}" for n in itertools.count(0xa0))
         self.rest = {"user": [{"_id": next(self.ids), **u} for u in users], "portforward": [{"_id": next(self.ids), **r} for r in rules], "networkconf": copy.deepcopy(list(nets)),
                      "firewallgroup": [{"_id": "g1", "name": "Amis", "group_type": "address-group", "group_members": ["203.0.113.7", "203.0.113.8"]}]}
+        self.zone_key = "zoneId"            # « firewallZoneId » sur les versions plus anciennes : l'autre nom est refusé
         self.me = {"name": "netstat", "is_super": False, "role": "admin"}       # compte de la clé ; None : la passerelle refuse de le dire
         self.settings = [{"_id": next(self.ids), "key": "rsyslogd", "enabled": False, "this_controller": True, "ip": "", "port": 514, "debug": False,
                           "contents": ["device", "client", "admin_activity"]},
@@ -28,7 +29,7 @@ class Gateway:
         # Pare-feu par zones, tel que l'API officielle le présente
         self.zones = [{"id": "z-in", "name": "Internal", "networkIds": ["o1"]}, {"id": "z-out", "name": "External", "networkIds": []}, {"id": "z-iot", "name": "Objets", "networkIds": ["o2"]}]
         self.apps = [{"id": 1, "name": "YouTube"}, {"id": 2, "name": "Net-flix"}]
-        sys = lambda n, a, b, act: {"id": f"sys-{a}-{b}", "name": n, "enabled": True, "loggingEnabled": False, "action": {"type": act}, "source": {"firewallZoneId": a}, "destination": {"firewallZoneId": b},
+        sys = lambda n, a, b, act: {"id": f"sys-{a}-{b}", "name": n, "enabled": True, "loggingEnabled": False, "action": {"type": act}, "source": {"zoneId": a}, "destination": {"zoneId": b},
                                     "ipProtocolScope": {"ipVersion": "IPV4_AND_IPV6"}, "metadata": {"origin": "SYSTEM_DEFINED"}}
         self.system = [sys("Allow All Traffic", "z-in", "z-out", "ALLOW"), sys("Allow All Traffic", "z-in", "z-iot", "ALLOW"), sys("Allow All Traffic", "z-iot", "z-out", "ALLOW"),       # politiques par défaut, dernières de chaque liste
                        sys("Block All Traffic", "z-iot", "z-in", "BLOCK"), sys("Block All Traffic", "z-out", "z-in", "BLOCK"), sys("Block All Traffic", "z-out", "z-iot", "BLOCK")]
@@ -125,12 +126,17 @@ class Gateway:
             if method == "PUT" and "order" not in self.ignore:
                 self.order[k] = list(body["orderedFirewallPolicyIds"]["beforeSystemDefined"])
             return 200, {"orderedFirewallPolicyIds": {"beforeSystemDefined": list(self.order.get(k, [])), "afterSystemDefined": []}}
+        say = lambda x: {k: {self.zone_key if i == "zoneId" else i: w for i, w in v.items()} if k in ("source", "destination") else v for k, v in x.items()}
         if p == ["policies"] and method == "GET":
-            return page(copy.deepcopy(self.policies + self.system))
+            return page([say(x) for x in copy.deepcopy(self.policies + self.system)])
+        if method in ("POST", "PUT"):
+            if any(self.zone_key not in body.get(k, {}) for k in ("source", "destination")):
+                return 400, {"statusCode": 400, "statusName": "BAD_REQUEST", "message": f"'source.{self.zone_key}' must not be null"}
+            body = {k: {"zoneId" if i == self.zone_key else i: w for i, w in v.items()} if k in ("source", "destination") else v for k, v in body.items()}
         if p == ["policies"] and method == "POST":
             row = {**{k: v for k, v in body.items() if k not in self.ignore}, "id": str(uuid.uuid4()), "index": 1, "metadata": {"origin": "USER_DEFINED"}}
             self.policies.append(row)
-            self.order.setdefault((body["source"]["firewallZoneId"], body["destination"]["firewallZoneId"]), []).append(row["id"])
+            self.order.setdefault((body["source"]["zoneId"], body["destination"]["zoneId"]), []).append(row["id"])
             return 200, row
         row = next((r for r in self.policies if p[0] == "policies" and len(p) == 2 and r["id"] == p[1]), None)
         if not row:
