@@ -200,6 +200,43 @@ Chacune se désactive ou se règle dans Réglages, Alertes. Envoi possible vers 
 
 Avec ntfy.sh ou Discord, le nom des appareils concernés passe par ces services.
 
+## Home Assistant (MQTT)
+
+Réglages, Home Assistant (MQTT). Module éteint au départ, en lecture seule : NetStat Ubi publie, Home Assistant ne commande rien.
+
+1. Dans Home Assistant, il faut un courtier (le module complémentaire Mosquitto convient) et l'intégration MQTT.
+2. Créez un compte réservé à NetStat Ubi, sans droit d'administration.
+3. Saisissez l'adresse, le port et ce compte, puis testez. L'essai se connecte sans rien publier.
+
+L'appareil « NetStat Ubi » apparaît seul, sans YAML :
+
+| Type | Entités |
+|---|---|
+| Capteurs | note de sécurité, problèmes ouverts, menaces, appareils connectés, débits, latence, liaison Internet active, requêtes DNS sur 24 h et part bloquée, dernière alerte, version |
+| Capteurs binaires | Internet, alerte grave en cours, logiciel malveillant suspecté, journal du pare-feu reçu |
+| Événements | nouvel appareil (`new`), menace (type de menace), coupure Internet (`down`, `up`) |
+| Présence | un suivi par appareil choisi dans sa fiche ; absent après 3 minutes, inconnu si la passerelle ne répond plus |
+
+Exemple d'automatisation :
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: event.netstat_ubi_new_device
+    not_from: unavailable
+actions:
+  - action: notify.notify
+    data:
+      message: "{{ trigger.to_state.attributes.text }}"
+```
+
+- Une règle d'alerte éteinte, ou un appareil mis en silence, n'envoie pas d'événement.
+- Les noms et les textes suivent la langue des alertes.
+- L'état et la présence sont gardés par le courtier : tout compte autorisé à les lire peut les voir.
+- « Ne plus utiliser » retire les entités de Home Assistant.
+- Sans chiffrement (TLS), le mot de passe circule en clair sur votre réseau. Avec, le certificat est mémorisé au premier contact.
+- Si l'adresse change ou si le chiffrement est retiré, le compte est à saisir de nouveau.
+
 ## Pays
 
 La recherche de pays se fait sur votre serveur : aucune adresse n'est envoyée. Elle lit « IP to Country Lite » de [db-ip.com](https://db-ip.com/db/download/ip-to-country-lite) (licence CC BY 4.0, environ 4 Mo). Le fichier n'est jamais téléchargé sans votre accord.

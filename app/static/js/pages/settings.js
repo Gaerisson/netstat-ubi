@@ -71,6 +71,17 @@ export const SRC = {
     about: () => L("Facultatif. Sert de secours si vous ne pouvez pas créer de clé UniFi. Moins complet que la liaison directe, et ignoré quand elle fonctionne.", "Optional. A fallback if you cannot create a UniFi key. Less complete than the direct link, and ignored while that works."),
     fields: () => [field("ha.url", L("Adresse de Home Assistant", "Home Assistant address"), { ph: "http://192.168.1.3:8123", url: "http://" }), field("ha.token", L("Jeton d'accès longue durée", "Long-lived access token"), { type: "secret", help: L("Dans Home Assistant : votre profil, Sécurité.", "In Home Assistant: your profile, Security.") }), field("ha.gateway", L("Nom d'entité de la passerelle", "Gateway entity name"), { ph: "cloud_gateway_fiber", help: L("Le début commun de ses capteurs, sans « sensor. ».", "The common start of its sensors, without “sensor.”.") }), field("ha.aps", L("Noms d'entité des bornes", "Access point entity names"), { type: "list", help: L("Vide : recherche automatique.", "Blank: found automatically.") }), field("ha.wifi", L("Noms d'entité des réseaux Wi-Fi", "Wi-Fi network entity names"), { type: "list" })],
     info: i => L(`Home Assistant répond : ${num(i.clients)} appareils.`, `Home Assistant answers: ${num(i.clients)} devices.`) },
+  mqtt: { name: "Home Assistant (MQTT)",
+    about: () => L("Facultatif. Publie un appareil « NetStat Ubi » dans Home Assistant : note de sécurité, menaces, Internet, débits, DNS, dernière alerte. Les entités apparaissent seules. Home Assistant ne peut rien commander ici.", "Optional. Publishes a “NetStat Ubi” device in Home Assistant: security score, threats, Internet, rates, DNS, last alert. Entities appear by themselves. Home Assistant cannot control anything here."),
+    help: () => [h("ol.steps", h("li", L("Il faut le courtier Mosquitto et l'intégration MQTT dans Home Assistant.", "You need the Mosquitto broker and the MQTT integration in Home Assistant.")),
+      h("li", L("Créez un compte réservé à NetStat Ubi : un utilisateur Home Assistant sans droit d'administration, ou un accès dans la configuration de Mosquitto.", "Create an account only for NetStat Ubi: a Home Assistant user without administrator rights, or a login in the Mosquitto configuration.")),
+      h("li", L("Reportez ici l'adresse et ce compte, puis testez. Le test se connecte sans rien publier.", "Enter the address and this account here, then test. The test connects without publishing anything."))),
+      h("p.hint", L("La présence d'un appareil se publie au choix, depuis sa fiche. Une règle d'alerte éteinte n'envoie pas d'événement. Les noms suivent la langue des alertes. Tout compte autorisé à lire le courtier peut voir ces valeurs.", "A device's presence is published only if you choose so, from its details. An alert rule that is off sends no event. Names follow the alert language. Any account allowed to read the broker can see these values.")),
+      h("p.hint", L("« Ne plus utiliser » retire les entités de Home Assistant.", "“Stop using” removes the entities from Home Assistant."))],
+    fields: () => [field("mqtt.host", L("Adresse du courtier", "Broker address"), { ph: "192.168.1.3", max: 120, help: L("Sans http:// ni port.", "Without http:// or port.") }), field("mqtt.port", "Port", { type: "number", min: 1, max: 65535, help: L("1883 en général, 8883 avec le chiffrement.", "Usually 1883, or 8883 with encryption.") }),
+      field("mqtt.tls", L("Connexion chiffrée (TLS)", "Encrypted connection (TLS)"), { type: "switch", help: L("Sans elle, le mot de passe circule en clair sur votre réseau.", "Without it, the password travels unencrypted on your network.") }),
+      field("mqtt.user", L("Identifiant", "User name"), { type: "secret" }), field("mqtt.password", L("Mot de passe", "Password"), { type: "secret" })],
+    info: () => L("Le courtier accepte la connexion.", "The broker accepts the connection.") },
   proxmox: { name: "Proxmox",
     about: () => L("Facultatif. Montre vos nœuds, machines virtuelles, conteneurs, stockages et sauvegardes, et les rattache à vos appareils. Rien n'est modifié dans Proxmox.", "Optional. Shows your nodes, virtual machines, containers, storage and backups, and links them to your devices. Nothing is changed in Proxmox."),
     help: () => h("ol.steps", h("li", L("Dans Proxmox : Centre de données, Permissions, Jetons d'API, Ajouter.", "In Proxmox: Datacenter, Permissions, API Tokens, Add.")), h("li", L("Dans Permissions, Ajouter, Permission de jeton : chemin /, rôle PVEAuditor (lecture seule).", "In Permissions, Add, API Token Permission: path /, role PVEAuditor (read only).")), h("li", L("Collez ici l'identifiant et le secret, sous la forme utilisateur@pam!nom=secret.", "Paste the identifier and the secret here, as user@pam!name=secret."))),
@@ -108,7 +119,7 @@ export function source(name, done, url) {
     e.preventDefault(); go.disabled = true; blame(fields, {}, err);
     fill(res, h("p.wait", L("Essai en cours…", "Testing…")));
     try {
-      const b = { src: name }; for (const f of fields) { const v = f.get(); if (typeof v === "string") b[f.path.split(".")[1]] = v; }
+      const b = { src: name }; for (const f of fields) { const v = f.get(); if (typeof v === "string" || name === "mqtt") b[f.path.split(".")[1]] = v; }
       const r = await api("test", b);
       if (r.ok) { fill(res, h("p.good", icon("check"), X.info(r.info))); await write(); }
       else fill(res, h("p.bad", icon("warn"), fault(r.error)), !["missing", "secret"].includes(r.error) && h("button", { type: "button", onclick: () => write().catch(x => blame(fields, x, err)) }, L("Enregistrer quand même", "Save anyway")));
@@ -246,6 +257,7 @@ const SECTIONS = {
   find: [() => L("Chercher des compléments", "Find extras"), "search", () => extras()],
   adguard: [() => "AdGuard Home", "dns", () => source("adguard")],
   ha: [() => "Home Assistant", "overview", () => source("ha")],
+  mqtt: [() => "Home Assistant (MQTT)", "overview", () => source("mqtt")],
   proxmox: [() => "Proxmox", "d-server", () => proxmoxes()],
   npm: [() => "Nginx Proxy Manager", "globe", () => source("npm")],
   portainer: [() => "Portainer", "d-server", () => source("portainer")],

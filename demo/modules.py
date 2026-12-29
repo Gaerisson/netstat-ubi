@@ -2,6 +2,7 @@
 import datetime, ipaddress, json, math, random, socket, threading, time
 from app.modules import tools
 from . import fake
+from .broker import Broker
 
 R = random.Random(11)
 GO = 1 << 30
@@ -222,7 +223,8 @@ def start(app, stop):
               "drop4": "\n".join(json.dumps(x) for x in ({"cidr": "45.143.200.0/22", "sblid": "SBL000001", "rir": "ripencc"}, {"type": "metadata", "records": 1})),
               "drop6": "\n".join(json.dumps(x) for x in ({"cidr": "2a0e:b107::/32", "sblid": "SBL000002", "rir": "ripencc"}, {"type": "metadata", "records": 1}))}
     app.fetch["intel"] = lambda name, key: listed[name].encode()
-    app.conf.update({"intel": {"enabled": True}, "monitors": checks, "proxmox": {"pve": {"enabled": True, "name": "Salon", "url": fake.serve(proxmox), "token": "demo@pam!lecture=00000000-0000-0000-0000-000000000000"},
+    app.conf.update({"mqtt": {"enabled": True, "host": "127.0.0.1", "port": Broker("demo", "mot-de-passe-de-demonstration").port, "user": "demo", "password": "mot-de-passe-de-demonstration"},
+                     "intel": {"enabled": True}, "monitors": checks, "proxmox": {"pve": {"enabled": True, "name": "Salon", "url": fake.serve(proxmox), "token": "demo@pam!lecture=00000000-0000-0000-0000-000000000000"},
                                  "labo": {"enabled": True, "name": "Labo", "url": fake.serve(proxmox), "token": "labo@pam!lecture=00000000-0000-0000-0000-000000000000"}},
                      "npm": {"enabled": True, "url": fake.serve(npm), "user": "demo@example.org", "password": "mot-de-passe-de-demonstration"},
                      "frp": {"enabled": True, "url": fake.serve(frp), "user": "demo", "password": "mot-de-passe-de-demonstration"},

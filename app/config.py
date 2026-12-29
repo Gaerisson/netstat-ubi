@@ -193,6 +193,7 @@ SCHEMA = {
     "outages": {"enabled": _bool, "apps": Map(_match(r"[a-z0-9_-]{1,40}"), {"show": _one("always", "never")}, 200),
                 "pages": Map(_slug, {"name": _text(60), "url": _url}, 20, {"name": "", "url": ""})},
     "intel": {"enabled": _bool, "key": _text(300), "ok": _list(_place, 200)},
+    "mqtt": {"enabled": _bool, "host": _match(r"[A-Za-z0-9.-]{0,120}"), "port": _num(1, 65535), "tls": _bool, "user": _text(120), "password": _text(300)},
     "monitors": Map(_slug, {"name": _text(60), "kind": _one("ping", "tcp", "http", "dns", "cert"), "target": _target, "port": _num(0, 65535),
                             "every": _num(20, 3600), "timeout": _num(1, 30), "retries": _num(0, 10), "on": _bool, "pause": _bool,
                             "dev": _text(60), "expect": _text(100)}, 100,
@@ -202,7 +203,7 @@ SCHEMA = {
     "refresh": {"ui": _num(1, 60), "unifi": _num(5, 300), "adguard": _num(2, 60), "isp": _num(1, 30)},
     "keep": {"hours": _num(1, 720), "mb": _num(50, 20480)},
     "wans": Map(_match(r"WAN[2-8]?"), {"name": _text(40), "iface": _match(r"[A-Za-z0-9_.-]{0,15}"), "down": _num(0, 100000), "up": _num(0, 100000)}),
-    "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "note": _note, "hidden": _bool, "quiet": _bool, "lan": _bool, "nocheck": _bool, "type": _one("", *TYPES)}),
+    "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "note": _note, "hidden": _bool, "quiet": _bool, "lan": _bool, "nocheck": _bool, "track": _bool, "type": _one("", *TYPES)}),
     "audit": {"on": _bool, "hour": _num(0, 23), "nets": _list(_net, 20)},
     "alerts": {"rules": Map(_match(r"[a-z0-9_]{2,20}"), RULE), "cooldown": _num(1, 1440), "sound": _bool, "normal": _list(_ip, 200),
                "wall": {"on": _bool, "min": _sev, "secs": _num(0, 3600)},
@@ -221,6 +222,7 @@ SCHEMA = {
 }
 SECRETS = (("events", "key"), ("unifi", "key"), ("actions", "key"), ("actions", "code"), ("adguard", "password"), ("ha", "token"),
            ("kuma", "key"), ("proxmox", "*", "token"), ("npm", "password"), ("frp", "password"), ("portainer", "key"), ("intel", "key"),
+           ("mqtt", "user"), ("mqtt", "password"),
            ("alerts", "channels", "ntfy", "url"), ("alerts", "channels", "discord", "url"), ("alerts", "channels", "webhook", "url"),
            ("alerts", "channels", "telegram", "token"),
            ("switches", "*", "community"), ("switches", "*", "password"))
@@ -250,6 +252,7 @@ DEFAULT = {
     "npm": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""},
     "frp": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""}, "portainer": {"enabled": False, "url": "", "key": "", "pin": ""}, "monitors": {},
     "outages": {"enabled": False, "apps": {}, "pages": {}}, "intel": {"enabled": False, "key": "", "ok": []},
+    "mqtt": {"enabled": False, "host": "", "port": 1883, "tls": False, "user": "", "password": "", "pin": ""},
     "syslog": {"senders": []}, "refresh": {"ui": 1, "unifi": 10, "adguard": 3, "isp": 2}, "keep": {"hours": 24, "mb": 1024},
     "wans": {}, "devices": {}, "plan": {"ranges": {}, "ok": {}}, "topo": {"nodes": {}, "links": {}}, "switches": {}, "overview": [], "views": [], "hosts": [],
     "audit": {"on": True, "hour": 3, "nets": []},     # contrôles de sécurité de la nuit : rien tant qu'aucun réseau n'est choisi
@@ -364,6 +367,14 @@ class Config:
                     new[src]["pin"] = ""
                     if src == "unifi" and old["url"] and not (isinstance((patch.get("actions") or {}).get("key"), str) and patch["actions"]["key"]):
                         new["actions"].update(key="", enabled=False)          # la clé d'écriture ne sert qu'à la passerelle pour laquelle elle a été saisie
+            old, now, typed = self.d["mqtt"], new["mqtt"], patch.get("mqtt") or {}
+            moved = (now["host"], now["port"]) != (old["host"], old["port"])
+            if old["host"] and (moved or old["tls"] and not now["tls"]):        # ni vers un autre courtier, ni en clair sans l'avoir redonné
+                for field in ("user", "password"):
+                    if old[field] and now[field] and not (isinstance(typed.get(field), str) and typed[field]):
+                        raise Bad("secret", f"mqtt.{field}")
+            if moved:
+                now["pin"] = ""
             typed = (patch.get("unifi") or {}).get("key")
             if isinstance(typed, str) and typed:
                 new["actions"]["retype"] = False      # qui ressaisit la clé prouve qu'il la détient

@@ -43,6 +43,7 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 - Portainer (conteneurs, état, ports publiés) et FRP (tunnels, trafic) : facultatifs, en lecture seule. Le réveil par le réseau envoie une diffusion qui peut ne pas sortir d'un conteneur Docker en réseau pont : NetStat Ubi le vérifie par un ping et le dit.
 - Module Paquets, éteint au départ : ouverture d'un fichier Wireshark ou capture en direct, détail de chaque paquet, conversations et anomalies. Voir [la configuration](docs/CONFIGURATION.md#paquets).
 - Alertes dans la page, et vers Telegram, ntfy, Discord ou l'adresse de votre choix : gravité minimale, heures calmes et résumé de la semaine.
+- Home Assistant par MQTT, éteint au départ : un appareil « NetStat Ubi » et ses entités apparaissent seuls, avec des événements pour vos automatisations et la présence des appareils que vous choisissez. Lecture seule. Voir [la configuration](docs/CONFIGURATION.md#home-assistant-mqtt).
 - Python seul, sans aucune bibliothèque à installer. Aucune donnée ne sort de chez vous, sauf les alertes que vous configurez.
 
 ![Consommation](docs/images/usage.jpg)

@@ -26,11 +26,11 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import VERSION
 from .auditor import GATE, WARM, Auditor, Skip
-from .alerts import Alerts, Notifier
+from .alerts import Alerts, Notifier, text
 from .audit import STATE, WEEK, accept, doors, findings, local, mixed, score, shipped
 from .apps import APPS, TALKS, app_of
 from .actions import OPEN, Actions, Gate, Lock, Refus, dhcp_view, motif, ports_view
-from .config import Bad, Config, Tries, _page, _url, check
+from .config import SCHEMA, Bad, Config, Tries, _page, _url, check
 from .images import Images
 from .kinds import kind
 from .plan import review
@@ -39,6 +39,7 @@ from .modules.frp import Frp
 from .modules.intel import Intel
 from .modules.kuma import Kuma
 from .modules.monitor import Monitors, aimed, probe
+from .modules.mqtt import MALWARE, THREATS, Bridge, probe as mqtt_probe, slug
 from .modules.npm import Npm
 from .modules.outages import PAGES as STATUS_PAGES, Outages
 from .modules.portainer import Portainer
@@ -66,9 +67,9 @@ CSP = ("default-src 'none';script-src 'self';style-src 'self';img-src 'self' dat
 SAMPLE, MAX_STREAMS, SESSION, BODY, EVENTS = 40, 20, 7 * 86400, 65536, 1 << 20
 SPEED = 256 << 20        # plus gros envoi d'un essai de débit
 SOURCES = ("unifi", "adguard", "ha")
-MODULES = ("kuma", "npm", "frp", "portainer", "outages", "intel")            # facultatifs, éteints par défaut
+MODULES = ("kuma", "npm", "frp", "portainer", "outages", "intel", "mqtt")            # facultatifs, éteints par défaut
 SECRET = {"unifi": "key", "adguard": "password", "ha": "token", "kuma": "key", "proxmox": "token", "npm": "password", "frp": "password", "portainer": "key"}
-LABEL = {"unifi": "UniFi", "adguard": "AdGuard Home", "ha": "Home Assistant", "kuma": "Uptime Kuma", "proxmox": "Proxmox", "npm": "Nginx Proxy Manager", "frp": "FRP", "portainer": "Portainer", "outages": "Pages d'état / Status pages", "intel": "Listes de réputation / Reputation lists"}
+LABEL = {"unifi": "UniFi", "adguard": "AdGuard Home", "ha": "Home Assistant", "kuma": "Uptime Kuma", "proxmox": "Proxmox", "npm": "Nginx Proxy Manager", "frp": "FRP", "portainer": "Portainer", "outages": "Pages d'état / Status pages", "mqtt": "Home Assistant (MQTT)", "intel": "Listes de réputation / Reputation lists"}
 GEO, GEO_MAX = "dbip-country-lite.csv.gz", 30 << 20
 EMPTY = {"gateway": None, "wans": [], "aps": [], "switches": [], "clients": [], "wifi": {}, "vpn": None, "health": {}}
 CSV = (("t", "time"), ("k", "source"), ("s", "direction"), ("b", "blocked"), ("src", "from"), ("sp", "from_port"), ("dst", "to"), ("p", "to_port"),
@@ -132,7 +133,9 @@ class App:
         self.threats, self.threat_n = Threats(self.store), self.store.threat_count()
         self.syslog = Syslog(self.store, self.domains, self.geo, threats=self.threats)
         self.notifier = Notifier(self.conf)
-        self.alerts = Alerts(self.conf, self.store, self.notifier)
+        self.alerts = Alerts(self.conf, self.store, self._notify)
+        last = next((a for a in self.store.alerts(20) if a["kind"] not in ("weekly", "more", "test")), None)
+        self.ha_last, self.ha_turn, self.ha_score = last and (last["kind"], last["data"]), threading.Lock(), (0, None)
         self.auth = Auth(self.conf, self._key(os.path.join(data, "session.key")))
         self.port, self.sysport = int(env.get("WEB_PORT") or 8095), int(env.get("SYSLOG_PORT") or 5514)
         self.lock, self.setup_lock, self.stop, self.wake = threading.RLock(), threading.Lock(), threading.Event(), threading.Event()
@@ -266,6 +269,8 @@ class App:
             return Outages(c["apps"], c["pages"], self._apps_seen, fetch=self.fetch.get(name))
         if name == "intel":
             return Intel(c["key"], self.data, fetch=self.fetch.get(name), changed=self.threats.replay)
+        if name == "mqtt":
+            return Bridge(c, self._ha_facts, self._ha_tracked, self.notifier._lang, self.ha_turn, pin=c["pin"], on_pin=on_pin)
         k = {"fetch": self.fetch.get(name), "pin": c["pin"] if pin is None else pin, "on_pin": on_pin, "period": period}
         if name == "unifi":
             return Gateway(c["url"], c["key"], c["site"], **k)
@@ -291,10 +296,12 @@ class App:
             for name in SOURCES + MODULES:
                 c, old = conf[name], self.run.get(name)
                 period = conf["refresh"].get(name)
-                sig = dumps([{k: v for k, v in c.items() if k not in ("pin", "ok")}, period]) if c["enabled"] and c.get("url", True) else None
+                sig = dumps([{k: v for k, v in c.items() if k not in ("pin", "ok")}, period]) if c["enabled"] and c.get("url", True) and c.get("host", True) else None
                 if old and old[0] == sig and name not in force:
                     continue
                 if old:
+                    if name == "mqtt":      # éteint ou parti ailleurs : les entités sont retirées de l'ancien courtier
+                        old[1].retire = not sig or (c["host"], c["port"]) != (old[1].c["host"], old[1].c["port"])
                     old[2].set()
                     del self.run[name]
                     if name == "unifi":
@@ -505,6 +512,8 @@ class App:
         name = b.get("src")
         if name == "switch":
             return self._test_switch(b)
+        if name == "mqtt":
+            return self._test_mqtt(b)
         if name == "monitor":
             return self._test_monitor(b)
         if name in self.conf["alerts"]["channels"]:
@@ -568,6 +577,85 @@ class App:
             return {"ok": False, "error": "honeypot"}
         ok, ms, why, days = probe(m)
         return {"ok": bool(ok), "error": None if ok else why, "info": {"ms": ms, "days": days}}
+
+    def _test_mqtt(self, b):
+        """Une connexion au courtier avec les valeurs saisies ; rien n'est publié."""
+        old = self.conf["mqtt"]
+        c = dict(old)
+        for k in ("host", "port", "tls", "user", "password"):
+            if k in b and not (k in ("user", "password") and b[k] == ""):
+                try:
+                    c[k] = SCHEMA["mqtt"][k](b[k])
+                except (ValueError, TypeError):
+                    raise Bad("invalid", "mqtt." + k) from None
+        if not c["host"]:
+            return {"ok": False, "error": "missing"}
+        moved = (c["host"], c["port"]) != (old["host"], old["port"])
+        if (moved or old["tls"] and not c["tls"]) and any(old[k] and not b.get(k) for k in ("user", "password")):
+            return {"ok": False, "error": "secret"}         # même règle que pour les autres sources
+        try:
+            mqtt_probe(c, pin="" if moved else old["pin"])
+        except Exception as x:
+            return {"ok": False, "error": code(x)}
+        return {"ok": True, "error": None, "info": {}}
+
+    # --- Home Assistant : ce que le pont MQTT publie ---
+    def _notify(self, kind, sev, data, resolved):
+        """Une alerte part vers les messageries et, de son côté, vers Home Assistant."""
+        self.notifier(kind, sev, data, resolved)
+        if not resolved and kind not in ("weekly", "more", "test"):
+            self.ha_last = kind, data
+        ha = self.source("mqtt")
+        if not ha:
+            return
+        more = {k: v for k, v in data.items() if isinstance(v, (str, int, float)) and k != "event_type"}
+        more.update(severity=sev, text=text(kind, data, self.notifier._lang(), resolved))
+        if kind == "new_dev":
+            ha.event("new_device", "new", **more)
+        elif kind == "wan_down":
+            ha.event("outage", "up" if resolved else "down", **more)
+        elif kind in THREATS and not resolved:
+            ha.event("threat", kind, **more)
+        ha.nudge()
+
+    def _ha_facts(self):
+        net, now, u = self.net(), time.time(), self.source("unifi")
+        fresh = bool(u and u.net) and net["fresh"]
+        wans = net["wans"] if fresh else []
+        wan = next((w for w in wans if w.get("active")), None) or {}
+        ups = [w["up"] for w in wans if w.get("up") is not None]
+        rows, active, last = self.store.hours(), self.alerts.active(), self.ha_last
+        ok, no = (sum(r[k] for r in rows if r["k"] == "dns" and r["h"] > now // 3600 - 24) for k in "ab")
+        if now - self.ha_score[0] > 60 or now < self.ha_score[0]:       # le bilan complet coûte plus cher que le reste
+            a = self.audit()
+            self.ha_score = now, (a["score"], sum(a["kpi"]["open"].values()))
+        score, problems = self.ha_score[1]
+        flag = lambda x: "ON" if x else "OFF"
+        return {"score": score, "problems": problems, "threats": self.threat_n,
+                "devices": sum(1 for c in net["clients"] if c.get("on")) if fresh else None,
+                "down": wan.get("down"), "up": wan.get("upl"), "latency": wan.get("lat"), "wan": wan.get("name"),
+                "dns": ok + no, "dns_blocked": round(100 * no / (ok + no), 1) if ok + no else None,
+                "last": text(*last, self.notifier._lang())[:250] if last else None, "version": VERSION,
+                "internet": flag(any(ups)) if ups else None, "serious": flag(any(a["sev"] == "bad" for a in active)),
+                "malware": flag(any(r["kind"] in MALWARE and not r["done"] for r in self.store.threats())),
+                "firewall": flag(self.syslog.firewall or any(r["k"] == "fw" and r["h"] >= now // 3600 - 1 for r in rows))}
+
+    def _ha_tracked(self):
+        """Appareils dont la présence est publiée. Passerelle muette : présence inconnue, jamais « absent »."""
+        want = {i: d for i, d in self.conf["devices"].items() if d.get("track")}
+        if not want:
+            return {}
+        net, u = self.net(), self.source("unifi")
+        fresh, by = bool(u and u.net) and net["fresh"], {}
+        for c in net["clients"]:
+            for i in (c["id"], c["ip"]):
+                if i and (c.get("on") or i.lower() not in by):
+                    by[i.lower()] = c
+        out = {}
+        for i, d in want.items():
+            c = by.get(i.lower()) or {}
+            out[slug(i)] = d.get("name") or c.get("name") or i, bool(c.get("on")) if fresh else None
+        return out
 
     def _test_switch(self, b):
         """Une lecture du commutateur avec les valeurs saisies, complétées par celles déjà enregistrées."""
@@ -1501,7 +1589,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, app.test(b))
         if path == "/api/trust":
             kind, _, k = str(b.get("src")).partition(":")
-            if (k not in app.conf["proxmox"]) if kind == "proxmox" else b.get("src") not in SECRET:
+            if (k not in app.conf["proxmox"]) if kind == "proxmox" else b.get("src") not in (*SECRET, "mqtt"):
                 raise Bad("invalid", "src")
             app.trust(b["src"])
             return self._send(200, {"ok": True})

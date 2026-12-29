@@ -27,6 +27,7 @@ NetStat Ubi queries your UniFi gateway **directly** and receives its firewall lo
 - Optional UniFi actions, off by default: separate write key, code required, preview before each change, check on the gateway, undo.
 - Switches of any brand read over SNMP v2c or v3, read-only, if they follow the standard tables.
 - Alerts in the page, and to Telegram, ntfy, Discord or any address you choose: minimum severity, quiet hours and a weekly summary.
+- Home Assistant over MQTT, off by default: a “NetStat Ubi” device and its entities appear by themselves, with events for your automations and the presence of the devices you choose. Read only.
 - Plain Python, no library to install. No data leaves your home except the alerts you configure.
 
 ## Try it without hardware
