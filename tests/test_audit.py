@@ -29,6 +29,12 @@ class Findings(unittest.TestCase):
         r = findings({**OK, "exposed": [x("3admin", 22, "203.0.113.9", "192.0.2.4")]})
         self.assertEqual(r[0]["ip"], "192.0.2.4")       # l'appareil à protéger est celui qui reçoit
 
+    def test_a_short_lived_certificate_is_late_only_in_its_last_quarter(self):
+        """Certificats de 6 jours et demi : à 3 jours de la fin, ils ne sont pas en retard."""
+        self.assertEqual(kinds(certs=[{"name": "a.example", "days": 3, "life": 160 / 24}]), [])
+        self.assertEqual(kinds(certs=[{"name": "a.example", "days": 1, "life": 160 / 24}]), [("cert", "warn")])
+        self.assertEqual(kinds(certs=[{"name": "a.example", "days": 13, "life": 90}, {"name": "b.example", "days": 13, "life": None}]), [("cert", "warn")] * 2)
+
     def test_open_ports_certificates_updates_and_threats(self):
         self.assertEqual(kinds(opened=[{"rule": "web", "p": 443, "n": 4, "ips": 2, "t": 1}]), [("open", "info")])
         self.assertEqual(kinds(certs=[{"name": "a.example", "days": -1}, {"name": "b.example", "days": 5}, {"name": "c.example", "days": 40}]), [("cert", "bad"), ("cert", "warn")])

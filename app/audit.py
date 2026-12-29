@@ -26,7 +26,7 @@ def findings(f):
     if f["plain"]:
         add("plain", "warn", names=f["plain"])
     for c in f["certs"]:
-        if c["days"] < CERT:
+        if c["days"] < min(CERT, (c.get("life") or 1e9) / 4):
             add("cert", "bad" if c["days"] < 0 else "warn", name=c["name"], days=c["days"])
     if f["opened"]:
         add("open", "info", ports=[r["p"] for r in f["opened"]], n=sum(r["n"] for r in f["opened"]))
