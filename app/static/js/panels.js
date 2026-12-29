@@ -4,7 +4,7 @@ import { S, api, nameOf, wanColor, alertData, match } from "./state.js";
 import { L, num, rate, date, country, rule, port, alertText } from "./i18n.js";
 import { pulse, lines, heat, bars, gauge, spark, key } from "./charts.js";
 import { flow } from "./flow.js";
-import { legend, gear } from "./flowset.js";
+import { legend, gear, funny } from "./flowset.js";
 import { device } from "./table.js";
 import { photo } from "./marks.js";
 import { sortable } from "./sortable.js";
@@ -44,10 +44,10 @@ export function wanCard(w) {
 export const PANELS = {
   flow: { name: () => L("Carte en direct", "Live map"), w: 8, h: 8, icon: "network", make: (el, f) => {
     el.classList.add("flowwrap");
-    const box = h("div.flowbox"), key = h("div.phead"), top = () => fill(key, legend(), gear());
+    const box = h("div.flowbox"), lg = h("div.fkey"), fun = funny(), key = h("div.phead", lg, fun.el, gear()), top = () => fill(lg, legend());
     top(); fill(el, key, box); addEventListener("look", top);
     const x = flow(box, { filter: f && Object.keys(f).length ? r => match(r, f) : null, onpick: device });
-    return { on: "rows net panels status topo", draw: () => { x.net(); x.rows(); }, stop: () => { removeEventListener("look", top); x.stop(); } };
+    return { on: "rows net panels status topo", draw: () => { x.net(); x.rows(); }, stop: () => { removeEventListener("look", top); fun.stop(); x.stop(); } };
   } },
   wans: { name: () => L("Accès Internet", "Internet connections"), w: 4, h: 8, icon: "network", make: el => ({ on: "net", draw: () => S.net?.wans.length ? fill(el, h("div.wans", S.net.wans.map(wanCard)), S.net.gateway && h("div.gw", h("h3", S.net.gateway.model || S.net.gateway.name), h("div.gauges", gauge(L("Processeur", "Processor"), S.net.gateway.cpu, "%", 90), gauge(L("Mémoire", "Memory"), S.net.gateway.mem, "%", 92), S.net.gateway.temp != null && gauge(L("Température", "Temperature"), S.net.gateway.temp, "°C", 85, 110)))) : fill(el, h("p.empty", L("Reliez votre passerelle UniFi dans les réglages pour voir vos accès Internet.", "Connect your UniFi gateway in settings to see your Internet connections."), h("a", { href: "#/settings/unifi" }, L("Relier la passerelle", "Connect the gateway")))) }) },
   pulse: { name: () => L("Pouls du réseau", "Network pulse"), w: 12, h: 4, icon: "live", make: el => {

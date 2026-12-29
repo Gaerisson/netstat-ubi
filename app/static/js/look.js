@@ -1,5 +1,5 @@
 // Aspect de la carte en direct : choix enregistrés dans ce navigateur, couleurs et tailles qui en découlent.
-export const CHOICES = { dns: ["right", "mid"], hue: ["way", "verdict"], size: ["rate", "count", "same"], link: [true, false], pace: [1, .5, 2] };
+export const CHOICES = { dns: ["right", "mid"], hue: ["way", "verdict"], size: ["rate", "count", "same"], link: [true, false], pace: [1, .5, 2], fun: [false, true] };
 
 /** Choix lus du navigateur ; ce qui manque ou n'existe plus reprend la première valeur. */
 export const read = raw => {

@@ -16,6 +16,15 @@ export const legend = () => h("p.legend.flowkey", (look().hue === "way"
   ? [["out", L("sortant", "outbound")], ["in", L("entrant", "inbound")], ["lan", L("entre appareils", "between devices")], ["dns", "DNS"], ["no", L("bloqué", "blocked")]]
   : [["ok", L("autorisé", "allowed")], ["dns", "DNS"], ["no", L("bloqué", "blocked")]]).map(([k, n]) => h("span.lg", h("i", { css: { background: `var(--${k})` } }), n)));
 
+/** Le bouton du mode Fun : il garde sa place et le focus, et suit les autres cartes de la page. */
+export const funny = () => {
+  const off = matchMedia("(prefers-reduced-motion: reduce)").matches, about = off ? L("Votre appareil demande moins d'animations", "Your device asks for fewer animations") : L("Explosions, traînées et compteur de blocages", "Explosions, trails and a block counter");
+  const b = h("button.fun", { type: "button", disabled: off, title: about, onclick: () => set("fun", !look().fun) }, icon("burst"), L("Fun", "Fun"));
+  const show = () => b.setAttribute("aria-pressed", String(look().fun && !off));
+  show(); addEventListener("look", show);
+  return { el: b, stop: () => removeEventListener("look", show) };
+};
+
 export const settings = () => {
   const row = (name, k, list, hint) => h("div.fld", h("span", name), seg(list, look()[k], v => set(k, v)), hint && h("small", hint));
   dialog(L("Aspect de la carte en direct", "Live map appearance"), h("div.set",
@@ -24,6 +33,7 @@ export const settings = () => {
     row(L("Taille des appareils", "Device size"), "size", [["rate", L("Débit", "Rate")], ["count", L("Connexions", "Connections")], ["same", L("Identique", "Same")]]),
     row(L("Épaisseur des lignes", "Line width"), "link", [[true, L("Vitesse du lien", "Link speed")], [false, L("Identique", "Same")]], L("De 100 Mb/s à 10 Gb/s. Ligne fine : Wi-Fi ou vitesse inconnue.", "From 100 Mb/s to 10 Gb/s. Thin line: Wi-Fi or unknown speed.")),
     row(L("Vitesse de l'animation", "Animation speed"), "pace", [[.5, L("Lente", "Slow")], [1, L("Normale", "Normal")], [2, L("Rapide", "Fast")]]),
+    row(L("Mode Fun", "Fun mode"), "fun", [[false, L("Non", "Off")], [true, L("Oui", "On")]], L("Explosions, traînées et compteur quand une connexion est bloquée. Vaut aussi pour la carte du monde.", "Explosions, trails and a counter when a connection is blocked. Also applies to the world map.")),
     h("p.hint", L("Ces choix restent dans ce navigateur.", "These choices stay in this browser."))));
 };
 export const gear = () => h("button.icon", { type: "button", "aria-label": L("Aspect de la carte", "Map appearance"), title: L("Aspect de la carte", "Map appearance"), onclick: settings }, icon("settings"));

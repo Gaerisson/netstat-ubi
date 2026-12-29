@@ -15,7 +15,7 @@ class Look(unittest.TestCase):
         return json.loads(r.stdout)
 
     def test_defaults_and_bad_storage(self):
-        base = {"dns": "right", "hue": "way", "size": "rate", "link": True, "pace": 1}
+        base = {"dns": "right", "hue": "way", "size": "rate", "link": True, "pace": 1, "fun": False}
         got = self.js("[null, '', '{', '[]', '{\"dns\":\"x\",\"hue\":3,\"pace\":99,\"link\":\"no\"}'].map(read)")
         self.assertEqual(got, [base] * 5)
 
@@ -26,7 +26,7 @@ class Look(unittest.TestCase):
         self.assertEqual(self.js("[...speeds(undefined, undefined)]"), [])
 
     def test_keeps_valid_choices(self):
-        mine = {"dns": "mid", "hue": "verdict", "size": "same", "link": False, "pace": 0.5}
+        mine = {"dns": "mid", "hue": "verdict", "size": "same", "link": False, "pace": 0.5, "fun": True}
         self.assertEqual(self.js(f"read({json.dumps(json.dumps(mine))})"), mine)
 
     def test_hue_tells_directions_apart(self):

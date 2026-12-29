@@ -7,6 +7,7 @@ import { PANELS, seg } from "./panels.js";
 import { events, ownCols, device } from "./table.js";
 import { roll, stream } from "./canvas.js";
 import { world } from "./world.js";
+import { funny } from "./flowset.js";
 import { tip, key } from "./charts.js";
 import { flag } from "./flags.js";
 import { appName } from "./marks.js";
@@ -88,7 +89,7 @@ const worldWidget = {
   name: () => L("Carte du monde", "World map"), about: () => L("Les pays qui vous parlent, en direct", "The countries talking to you, live"), icon: "globe", w: 8, h: 7,
   opts: () => [{ k: "top", name: L("Afficher le classement des pays", "Show the country ranking"), d: true, type: "check" }, { k: "bar", name: L("Afficher les filtres de la carte", "Show the map filters"), d: true, type: "check" }],
   make(el, f, o) {
-    const box = h("div.world"), top = h("ol.wtop"), say = h("small.muted"), by = { s: "", dev: "", app: "" };
+    const box = h("div.world"), top = h("ol.wtop"), say = h("small.muted"), by = { s: "", dev: "", app: "" }, fun = funny();
     const pick = o.pick || (cc => go({ cc, ...Object.fromEntries(Object.entries(by).filter(e => e[1])) }));
     let seen = [], some = null, asked = 0, stopped = false;
     const all = () => some || S.panels?.world || [];
@@ -114,7 +115,7 @@ const worldWidget = {
     };
     const bar = o.bar !== false && h("div.wbar", seg([["", L("Tout", "All")], ["out", [icon("out"), way("out")]], ["in", [icon("in"), way("in")]]], "", v => { by.s = v; only(); list(); }),
       devs, apps, say,
-      h("span.wkey", h("i.a"), L("autorisé", "allowed"), h("i.b"), L("bloqué", "blocked")));
+      fun.el, h("span.wkey", h("i.a"), L("autorisé", "allowed"), h("i.b"), L("bloqué", "blocked")));
     fill(el, h("div.worldc", bar, h("div.worldw", box, o.top !== false && top)));
     const m = world(box, { onpick: pick });
     const timer = setInterval(() => some && !document.hidden && count(), 30000);
@@ -125,10 +126,11 @@ const worldWidget = {
       sync(top, r, c => c[0], c => { const e = h("li"); e.n = h("b"); e.x = h("span.bx"); e.a = h("i.a"); e.b = h("i.b"); e.append(h("button.bar", { type: "button", onclick: () => pick(c[0]) }, h("span.bn", flag(c[0], true), " ", country(c[0])), e.n, h("span.bt", e.a, e.b), e.x)); return e; },
         (e, c) => { text(e.n, num(c[1] + c[2])); text(e.x, c[2] ? L(`${num(c[2])} bloqué${c[2] > 1 ? "s" : ""}`, `${num(c[2])} blocked`) : ""); e.a.style.width = c[1] / max * 100 + "%"; e.b.style.width = c[2] / max * 100 + "%"; });
     };
-    return { on: "panels status rows net", stop() { stopped = true; clearInterval(timer); m.stop(); }, draw() {
+    return { on: "panels status rows net", stop() { stopped = true; clearInterval(timer); fun.stop(); m.stop(); }, draw() {
       if (bar && seen[2] !== S.net) { seen[2] = S.net; lists(); }
-      if (seen[0] === S.panels && seen[1] === S.status) return m.rows();
-      seen = [S.panels, S.status, S.net]; list();
+      if (seen[0] !== S.panels || seen[1] !== S.status) { seen = [S.panels, S.status, S.net, seen[3]]; list(); }
+      // totaux et nouvelles connexions arrivent dans le même message : les tirs partent dans tous les cas, une seule fois
+      if (seen[3] !== S.fresh) { seen[3] = S.fresh; m.rows(); }
     } };
   },
 };

@@ -4,6 +4,8 @@ import { L, num, country } from "./i18n.js";
 import { S } from "./state.js";
 import { canvas, colors, calm } from "./canvas.js";
 import { tip } from "./charts.js";
+import { blaster, mix } from "./blast.js";
+import { look } from "./flowset.js";
 
 // Contours volontairement simplifiés (longitude, latitude), tracés pour ce projet.
 const LAND = [
@@ -26,12 +28,12 @@ const lonAt = u => u * 360 - 170, latAt = v => (Math.atan(Math.exp((yT - v * (yT
 
 const ZOOM = 10, SHOWN = 40;
 export function world(box, { home = homeCountry(), onpick } = {}) {
-  const HOME = AT[home] || AT.FR, land = document.createElement("canvas"), note = h("p.wnote", { hidden: true }), shots = [];
+  const HOME = AT[home] || AT.FR, land = document.createElement("canvas"), note = h("p.wnote", { hidden: true }), shots = [], fx = blaster(), lit = new Map();
   // B : la carte entière ; M : la carte telle qu'affichée ; D : celle pour laquelle les continents ont été dessinés
   let B = { x: 0, y: 0, w: 1, h: 1 }, M = B, D = B, z = 1, rows = [], way = "", want = null, theme = "", hot = null, marks = [], late = 0, held = null, last = [1, 1];
   const pos = ([lon, lat]) => [M.x + ((lon + 170 + 360) % 360) / 360 * M.w, M.y + (yT - miller(lat)) / (yT - yB) * M.h];
   const dots = () => {
-    const [W, H] = cv.size, d = Math.min(2, devicePixelRatio || 1), C = colors(), step = Math.max(4.2, Math.min(7.5, M.w / 150)), r = step * .3, dy = step * .87;
+    const [W, H] = cv.size, d = Math.min(2, devicePixelRatio || 1), C = colors(), step = Math.max(3.1, Math.min(6, M.w / 235)), r = step * .31, dy = step * .87;
     land.width = W * d; land.height = H * d; D = M;
     const x = land.getContext("2d"); x.scale(d, d); x.fillStyle = C.ink3; x.globalAlpha = .5; x.beginPath();
     // seule la partie visible est dessinée, quel que soit le grossissement
@@ -58,18 +60,23 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
   const cv = canvas(box, (x, W, H, t, dt) => {
     const C = colors(), H0 = pos(HOME), s0 = M.w / D.w;
     if (theme !== document.documentElement.dataset.theme) dots();
+    const fun = look().fun && !calm.matches; fx.step(dt);
+    x.save(); x.translate(...fx.shift());
     x.drawImage(land, M.x - D.x * s0, M.y - D.y * s0, W * s0, H * s0);
     for (const m of marks) {
       const [px, py] = m.p, bad = m.b > m.a;
       for (const w of m.ways) {
         const c = arc(H0, m.p, w.inb), on = hot === m;
-        x.strokeStyle = x.fillStyle = w.inb ? C.in : C.out; x.globalAlpha = on ? 1 : .42; x.lineWidth = on ? 2.4 : 1 + 1.4 * w.k;
+        x.strokeStyle = x.fillStyle = w.inb ? C.in : C.out; x.globalAlpha = on ? .8 : .2; x.lineWidth = on ? 2.4 : 1 + 1.4 * w.k;
         x.beginPath(); x.moveTo(...H0); x.quadraticCurveTo(...c, px, py); x.stroke();
+        // le courant : des perles vers le pays, des traits vers la maison ; le sens se lit donc aussi sans la couleur
+        x.globalAlpha = on ? 1 : .75; x.lineWidth = w.inb ? 1.3 + w.k : 2 + 1.4 * w.k; x.lineCap = w.inb ? "butt" : "round"; x.setLineDash(w.inb ? [7, 13] : [.1, 11]);
+        x.lineDashOffset = (calm.matches ? 0 : t / 1000 * (18 + 22 * w.k)) * (w.inb ? 1 : -1); x.stroke(); x.setLineDash([]); x.lineCap = "butt";
         if (Math.hypot(px - H0[0], py - H0[1]) > 34) { x.globalAlpha = on ? 1 : .85; head(x, ...(w.inb ? [m.p, c, H0] : [H0, c, m.p]), w.inb, on ? 5 : 3.6); }
       }
       // le disque est partagé : part autorisée et part bloquée
-      const r = 3 + 6 * m.k, q = m.b / (m.a + m.b || 1) * Math.PI * 2;
-      x.globalAlpha = .22; x.fillStyle = bad ? C.no : C.ok; x.beginPath(); x.arc(px, py, r + 4 + (calm.matches ? 0 : 2 * Math.sin(t / 600 + px)), 0, 7); x.fill();
+      const flash = Math.max(0, 1 - (t - (lit.get(m.cc) ?? -1e4)) / 700), r = 3 + 6 * m.k + 2.5 * flash, q = m.b / (m.a + m.b || 1) * Math.PI * 2;
+      x.globalAlpha = .22 + .4 * flash; x.fillStyle = bad ? C.no : C.ok; x.beginPath(); x.arc(px, py, r + 4 + (calm.matches ? 0 : 2 * Math.sin(t / 600 + px)), 0, 7); x.fill();
       x.globalAlpha = 1; x.fillStyle = C.ok; x.beginPath(); x.arc(px, py, r, 0, 7); x.fill();
       if (q > 0) { x.fillStyle = C.no; x.beginPath(); x.moveTo(px, py); x.arc(px, py, r, -Math.PI / 2, -Math.PI / 2 + q); x.fill(); }
       x.strokeStyle = C.sf; x.lineWidth = 1.5; x.beginPath(); x.arc(px, py, r, 0, 7); x.stroke();
@@ -84,28 +91,34 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
     x.textAlign = "start";
     for (let i = shots.length - 1; i >= 0; i--) {
       const o = shots[i]; o.t += dt / o.d;
-      if (o.t >= 1.25) { shots.splice(i, 1); continue; }
       if (o.t < 0) continue;
-      const far = pos(AT[o.cc]), a = o.inb ? far : H0, b = o.inb ? H0 : far, m = arc(a, b, o.inb);
-      x.fillStyle = o.inb ? C.in : C.out;
-      if (o.t < 1) for (let n = 0; n < 12; n++) { const u = o.t - n * .014; if (u < 0) break; const p = at(a, m, b, u); x.globalAlpha = 1 - n / 12; x.beginPath(); x.arc(p[0], p[1], 2.8 - n * .16, 0, 7); x.fill(); }
-      else {
-        // à l'arrivée : un anneau vert si la connexion passe, une croix rouge si elle est bloquée
-        x.globalAlpha = 1 - (o.t - 1) * 4; x.lineWidth = 2.4; x.strokeStyle = o.b ? C.no : C.ok; x.beginPath();
-        if (o.b) { const r = 7; x.moveTo(b[0] - r, b[1] - r); x.lineTo(b[0] + r, b[1] + r); x.moveTo(b[0] + r, b[1] - r); x.lineTo(b[0] - r, b[1] + r); } else x.arc(b[0], b[1], (o.t - 1) * 70, 0, 7);
-        x.stroke();
+      const far = pos(AT[o.cc]), a = o.inb ? far : H0, b = o.inb ? H0 : far, m = arc(a, b, o.inb), k = o.inb ? "in" : "out";
+      // la passerelle arrête tout près de la maison : une entrée juste avant d'arriver, une sortie juste après son départ
+      const near = Math.min(.3, 20 / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1)), end = !o.b ? 1 : o.inb ? 1 - near : near;
+      if (o.t >= end) {
+        const p = at(a, m, b, end), q = at(a, m, b, Math.max(0, end - .02));
+        if (o.b) fx.block(...p, { fun, back: Math.atan2(q[1] - p[1], q[0] - p[0]) }); else { fx.arrive(...p, "ok", { fun }); if (!o.inb) lit.set(o.cc, t); }
+        shots.splice(i, 1); continue;
       }
-      x.globalAlpha = 1;
+      x.strokeStyle = x.fillStyle = C[k]; x.lineCap = "round";
+      let p = at(a, m, b, o.t);
+      if (fun && Math.random() < .6) fx.trail(...p, k);
+      x.globalAlpha = .25; x.beginPath(); x.arc(...p, 6.5, 0, 7); x.fill();
+      x.globalAlpha = 1; x.beginPath(); x.arc(...p, 2.9, 0, 7); x.fill();
+      for (let n = 1; n < 15; n++) { const u = o.t - n * .012; if (u < 0) break; const q = at(a, m, b, u); x.globalAlpha = (1 - n / 15) * .8; x.lineWidth = 4.4 * (1 - n / 15); x.beginPath(); x.moveTo(...p); x.lineTo(...q); x.stroke(); p = q; }
+      x.globalAlpha = 1; x.lineCap = "butt";
     }
     const s = calm.matches ? .4 : (t / 1800) % 1;
     x.strokeStyle = C.ac; x.lineWidth = 2; x.globalAlpha = 1 - s; x.beginPath(); x.arc(...H0, 6 + s * 16, 0, 7); x.stroke(); x.globalAlpha = 1;
     x.fillStyle = C.ink; x.beginPath(); x.arc(...H0, 5, 0, 7); x.fill(); x.fillStyle = C.ac; x.beginPath(); x.arc(...H0, 3, 0, 7); x.fill();
+    fx.draw(x, C); x.restore();
+    if (fun) fx.score(x, W / 2, H - 10, C, L("bloquées", "blocked"));
   }, { label: L("Carte du monde des connexions des 15 dernières minutes", "World map of the connections of the last 15 minutes"), resize(W, H) {
     const k = 2 * Math.PI / (yT - yB), w = Math.min(W, H * k); // le grossissement et le point au centre survivent à un changement de taille
     const cx = (last[0] / 2 - M.x) / M.w, cy = (last[1] / 2 - M.y) / M.h; last = [W, H];
     B = M = { w, h: w / k, x: (W - w) / 2, y: (H - w / k) / 2 };
     if (z > 1) M = put(W / 2 - cx * w * z, H / 2 - cy * w / k * z, W, H);
-    shown(); dots(); place();
+    fx.clear(); shown(); dots(); place();
   } });
   const place = () => {
     const sum = r => (way !== "out" ? r[1] + r[2] : 0) + (way !== "in" ? r[3] + r[4] : 0), max = Math.max(1, ...rows.map(sum));
@@ -125,7 +138,7 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
     return { w, h: ht, x: fit(x, w, W), y: fit(y, ht, H) };
   }
   const move = (x, y) => {
-    M = put(x, y, ...cv.size); place(); cv.kick();
+    M = put(x, y, ...cv.size); place(); fx.clear(); cv.kick();
     clearTimeout(late); late = setTimeout(() => { dots(); cv.kick(); }, 120);
   };
   function zoom(by, x, y) {
@@ -156,10 +169,10 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
     /** `list` : [pays, entrantes autorisées, entrantes bloquées, sortantes autorisées, sortantes bloquées]. */
     draw(list = S.panels?.world || []) { rows = list; place(); note.hidden = !!S.status?.geo || !S.status; if (!note.hidden && !note.firstChild) fill(note, L("Le fichier des pays n'est pas installé : la carte ne peut pas placer les adresses. ", "The country file is not installed: the map cannot place addresses. "), h("a", { href: "#/settings/data" }, L("L'ajouter dans les réglages", "Add it in settings"))); cv.kick(); },
     /** `s` : sens affiché ; `test` : connexions à animer. */
-    only(s, test) { way = s; want = test; shots.length = 0; place(); cv.kick(); },
+    only(s, test) { way = s; want = test; shots.length = 0; fx.clear(); place(); cv.kick(); },
     rows() {
       if (calm.matches || document.hidden) return;
-      const f = S.fresh.filter(r => r.cc && AT[r.cc] && r.cc !== home && (!way || r.s === way) && (!want || want(r))).slice(0, 14);
+      const all = S.fresh.filter(r => r.cc && AT[r.cc] && r.cc !== home && (!way || r.s === way) && (!want || want(r))), f = mix(all.filter(r => r.s !== "in"), all.filter(r => r.s === "in"), 14);
       f.forEach((r, i) => { if (shots.length < 60) shots.push({ cc: r.cc, b: r.b, inb: r.s === "in", t: -i / f.length * .7, d: 1500 }); });
     },
     stop() { clearTimeout(late); cv.stop(); },

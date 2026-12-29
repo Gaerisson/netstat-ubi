@@ -4,8 +4,10 @@
 import { S, client, nameOf, wanOf, wanColor, isp } from "./state.js";
 import { L, rate } from "./i18n.js";
 import { thick } from "./cable.js";
+import { blaster } from "./blast.js";
 import { hue, bulk, speeds } from "./look.js";
 import { look } from "./flowset.js";
+// effets d'arrivée et d'impact
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const CACHE = 2;    // ms : une réponse DNS plus rapide vient de la mémoire du résolveur
 
@@ -34,7 +36,8 @@ export function flow(box, { filter, onpick } = {}) {
   cv.setAttribute("aria-label", L("Carte des connexions en direct entre vos appareils, le résolveur DNS, la passerelle et Internet. Le tableau donne le détail.", "Live map of connections between your devices, the DNS resolver, the gateway and the Internet. The table has the details."));
   box.replaceChildren(cv);
   let W = 0, H = 0, col = {}, dots = [], bursts = [], nodes = [], wans = [], dns = null, foot = 0, raf = 0, seen = true, heat = new Map(), hover = null, rank = [], last = 0;
-  const css = () => { const g = getComputedStyle(document.documentElement); for (const k of ["ok", "no", "dns", "w1", "w2", "ink", "ink2", "ink3", "sf2", "ln", "sf", "warn", "ac", "in", "out", "lan"]) col[k] = g.getPropertyValue("--" + k).trim(); col.font = getComputedStyle(document.body).fontFamily; layout(); kick(); };
+  const fx = blaster();
+  const css = () => { const g = getComputedStyle(document.documentElement); col.light = g.colorScheme === "light"; for (const k of ["ok", "no", "dns", "w1", "w2", "ink", "ink2", "ink3", "sf2", "ln", "sf", "warn", "ac", "in", "out", "lan"]) col[k] = g.getPropertyValue("--" + k).trim(); col.font = getComputedStyle(document.body).fontFamily; layout(); kick(); };
   const small = () => W < 620, gate = () => W * (small() ? .56 : .6), HALF = 17;
   const layout = () => {
     if (!W || !S.net) return;
@@ -84,11 +87,11 @@ export function flow(box, { filter, onpick } = {}) {
   const frame = T => {
     raf = 0;
     if (!W) return;
-    const moving = dots.length || bursts.length;
+    const moving = dots.length || bursts.length || fx.busy;
     if (!moving && T - last < 33) return kick();        // au repos, seul le courant des ISP bouge : 30 images par seconde suffisent
-    last = T;
+    fx.step(T - last); last = T;
     const dpr = Math.min(2, devicePixelRatio || 1), gx = gate();
-    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.lineCap = "round";
+    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.translate(...fx.shift()); c.lineCap = "round";
     for (const n of nodes) {
       const w = warm("s" + n.ip, T, 1600), on = hover === n;
       c.lineWidth = (on ? 1 : w * .6) + n.wide; c.strokeStyle = on ? col.ac : w > 0 ? col.ink3 : col.ln; c.globalAlpha = on ? 1 : .55 + w * .3; trace(n.line);
@@ -125,7 +128,8 @@ export function flow(box, { filter, onpick } = {}) {
       if (!d.lit) { d.lit = true; if (d.src) heat.set((d.k === "dns" || d.r.s === "dns" ? "q" : "s") + (node(d.src)?.ip ?? ""), T); }
       if (run >= d.path.total) {
         const [x, y] = d.path.pts.at(-1);
-        bursts.push({ x, y, stop: d.stop, t: T, k: d.k });
+        if (d.stop) bursts.push({ x, y, t: T, k: d.k });
+        if (!calm.matches) { const q = at(d.path, d.path.total - 6), fun = look().fun; if (d.stop) fx.block(x, y, { fun, k: d.k, back: Math.atan2(q[1] - y, q[0] - x) }); else fx.arrive(x, y, d.k, { fun }); }
         if (d.stop && d.r.s !== "dns") heat.set("gate", T); else d.hit.forEach(i => heat.set(i, T));
         continue;
       }
@@ -134,16 +138,16 @@ export function flow(box, { filter, onpick } = {}) {
       c.strokeStyle = c.fillStyle = col[d.k];
       for (let i = 0; i < 6; i++) { const a = at(d.path, run - tail * (1 - i / 6)), b = at(d.path, run - tail * (1 - (i + 1) / 6)); c.globalAlpha = .08 + .1 * i; c.lineWidth = w * (.6 + i * .2); c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke(); }
       const p = at(d.path, run);
+      if (look().fun && Math.random() < .4) fx.trail(...p, d.k);
       c.globalAlpha = .22; c.beginPath(); c.arc(...p, w * 2.4, 0, 7); c.fill();
       c.globalAlpha = 1; c.beginPath(); c.arc(...p, w, 0, 7); c.fill();
     }
     dots = live;
     bursts = bursts.filter(b => {
-      const p = (T - b.t) / (b.stop ? 900 : 450);
+      const p = (T - b.t) / 900;
       if (p >= 1) return false;
       c.globalAlpha = 1 - p; c.strokeStyle = col[b.k]; c.lineWidth = 2;
-      if (b.stop) { const r = 5; c.beginPath(); c.moveTo(b.x - r, b.y - r); c.lineTo(b.x + r, b.y + r); c.moveTo(b.x + r, b.y - r); c.lineTo(b.x - r, b.y + r); c.stroke(); }
-      if (!calm.matches) { c.beginPath(); c.arc(b.x, b.y, 5 + p * 13, 0, 7); c.stroke(); }
+      { const r = 5; c.beginPath(); c.moveTo(b.x - r, b.y - r); c.lineTo(b.x + r, b.y + r); c.moveTo(b.x + r, b.y - r); c.lineTo(b.x - r, b.y + r); c.stroke(); }
       return true;
     });
     c.globalAlpha = 1; c.textBaseline = "middle";
@@ -163,11 +167,13 @@ export function flow(box, { filter, onpick } = {}) {
       else if (n.v.down != null) { c.fillText(cut("↓ " + rate(n.v.down), tw), tx, n.y + (small() ? 5 : 0)); c.fillText(cut("↑ " + rate(n.v.upl), tw), tx, n.y + (small() ? 19 : 17)); }
       if (!off && n.v.lat != null && !small()) { c.fillStyle = col.ink3; c.fillText(Math.round(n.v.lat) + " ms", tx, n.y + 34); }
     }
-    if (dots.length || bursts.length || flowing) kick();
+    fx.draw(c, col);
+    if (look().fun && !calm.matches) fx.score(c, gate(), H - 8, col, L("bloquées", "blocked"));
+    if (dots.length || bursts.length || fx.busy || flowing) kick();
   };
   function kick() { if (!raf && seen && W && !document.hidden) raf = requestAnimationFrame(frame); }
-  const relook = () => { dots = []; bursts = []; layout(); kick(); };
-  const ro = new ResizeObserver(() => { const w = box.clientWidth, ht = box.clientHeight; if (!w || !ht || (w === W && ht === H)) return; W = w; H = ht; const d = Math.min(2, devicePixelRatio || 1); cv.width = W * d; cv.height = H * d; cv.style.width = W + "px"; cv.style.height = H + "px"; dots = []; bursts = []; layout(); kick(); });
+  const relook = () => { dots = []; bursts = []; fx.clear(); layout(); kick(); };
+  const ro = new ResizeObserver(() => { const w = box.clientWidth, ht = box.clientHeight; if (!w || !ht || (w === W && ht === H)) return; W = w; H = ht; const d = Math.min(2, devicePixelRatio || 1); cv.width = W * d; cv.height = H * d; cv.style.width = W + "px"; cv.style.height = H + "px"; dots = []; bursts = []; fx.clear(); layout(); kick(); });
   const io = new IntersectionObserver(e => { seen = e.at(-1).isIntersecting; if (seen) kick(); });
   const hitAt = e => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; return nodes.find(n => !n.rest && x < n.x + 14 && Math.abs(y - n.y) < 13); };
   cv.addEventListener("pointermove", e => { const n = hitAt(e); if (n !== hover) { hover = n; cv.style.cursor = n ? "pointer" : ""; kick(); } });

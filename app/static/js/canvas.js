@@ -12,6 +12,7 @@ export function colors() {
   if (k !== palKey || !pal) {
     const g = getComputedStyle(root);
     pal = Object.fromEntries(["ok", "no", "dns", "w1", "w2", "ink", "ink2", "ink3", "sf", "sf2", "ln", "warn", "ac", "deep", "in", "out", "lan"].map(n => [n, g.getPropertyValue("--" + n).trim()]));
+    pal.light = g.colorScheme === "light";
     palKey = k;
   }
   return pal;
