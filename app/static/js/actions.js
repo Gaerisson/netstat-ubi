@@ -17,7 +17,7 @@ export const when = t => date(ms(t));
 
 export const PROTO = { tcp: "TCP", udp: "UDP", tcp_udp: "TCP + UDP" };
 const wanName = w => w === "both" ? L("Tous les accès Internet", "Every Internet connection") : w === "wan2" ? "WAN 2" : "WAN 1";
-export const source = v => v && v !== "any" ? v : L("Tout Internet", "The whole Internet");
+export const source = v => v === "?" ? L("Adresses filtrées par la passerelle", "Addresses filtered by the gateway") : v && v !== "any" ? v : L("Tout Internet", "The whole Internet");
 const KIND = {
   "dhcp.set": () => L("Réserver une adresse", "Reserve an address"), "dhcp.free": () => L("Libérer une réservation", "Release a reservation"), name: () => L("Renommer", "Rename"), note: () => L("Écrire la note", "Write the note"),
   block: () => L("Bloquer un appareil", "Block a device"), unblock: () => L("Débloquer un appareil", "Unblock a device"), poe: () => L("Redémarrer l'alimentation du port", "Restart the port's power"),

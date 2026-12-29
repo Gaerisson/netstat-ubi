@@ -49,7 +49,7 @@ from .modules.snmp import Agent, Switch
 from .modules.webswitch import WebSwitch
 from .modules.tools import HOME, Stop, Toolbox
 from .names import Names
-from .net import Client, code
+from .net import Client, HttpError, code
 from .packets.capture import Capture, No
 from .parse import incoming
 from .sources import AdGuard, Domains, Geo, HomeAssistant, Poller, Syslog
@@ -151,7 +151,7 @@ class App:
         self.unlock, self.every = Lock(self.conf), 2
         self.actions = Actions(os.path.join(data, "actions.json"), self._gate, self._vital, geo=lambda ip: self.geo.get(ip))
         self.capture = Capture(os.path.join(data, "captures"))
-        self.tables, self.tables_lock, self.rights = None, threading.Lock(), None
+        self.tables, self.tables_lock, self.rights, self.pause = None, threading.Lock(), None, .4
         self.traps, self.traps_lock = (None, 0, [], ""), threading.Lock()
         self.auditor = Auditor(self)
         self.files = self._files()
@@ -476,16 +476,40 @@ class App:
             elif not src:
                 err = "off"
             else:
-                try:
-                    nets, users, rules = src.rest("networkconf"), src.rest("user"), src.rest("portforward")
-                    data = dhcp_view(nets, users, src._get("sta", src.aside), src._get("device", src.aside)), rules
-                except Exception as x:
-                    err = motif(x)
-                self.tables = src, now, (err, data)
-            rights = self._rights() if src and not err else "unknown"
-        return {"dhcp": data[0] and self._planned(data[0]), "ports": None if data[1] is None else ports_view(data[1], self.store.inbound(2000), self.actions.expires()), "error": err,
+                good = old[3] if old and old[0] is src else {}
+                dhcp, err = self._table(good, "dhcp", lambda: dhcp_view(src.rest("networkconf"), src.rest("user"), src._get("sta", src.aside), src._get("device", src.aside)))
+                rules, bad = self._table(good, "ports", lambda: self._rules(src))
+                err, data = err or bad, (dhcp, rules)
+                self.tables = src, now, (err, data), good
+            rights = self._rights() if src and (data[0] or data[1]) else "unknown"
+        return {"dhcp": data[0] and self._planned(data[0]), "ports": None if data[1] is None else ports_view(data[1][0], self.store.inbound(2000), self.actions.expires(), data[1][1]), "error": err,
                 "log": self.actions.log(), "expires": self.actions.expires(),
                 "act": {"enabled": a["enabled"], "key": bool(self._write_key()), "own": bool(a["key"]), "rights": rights, "code": bool(a["code"]), "left": self.unlock.left(tok), "pending": self.actions.pending()}}
+
+    def _table(self, good, name, read):
+        """Lit une table de la passerelle. Une erreur interne chez elle est passagère : on redemande, puis on garde cinq minutes la dernière lecture réussie."""
+        for again in (True, False):
+            try:
+                v = read()
+                good[name] = time.monotonic(), v
+                return v, ""
+            except Exception as x:
+                hers = isinstance(x, HttpError) and x.status >= 500
+                if hers and again:
+                    time.sleep(self.pause)
+                    continue
+                t, v = good.get(name, (None, None))
+                return (v, "") if hers and t is not None and time.monotonic() - t < 300 else (None, motif(x))
+
+    def _rules(self, src):
+        """Ouvertures, et les groupes d'adresses si l'une d'elles s'y limite."""
+        rules, groups = src.rest("portforward"), []
+        if any(r.get("src_limiting_type") == "firewall_group" or r.get("src_firewall_group_id") or r.get("src_firewallgroup_id") for r in rules):
+            try:
+                groups = src.rest("firewallgroup")
+            except Exception:       # les ouvertures restent montrées, sans le détail des adresses
+                pass
+        return rules, groups
 
     def _planned(self, view):
         """Vue DHCP rapprochée du plan d'adressage ; un appareil absent garde le type que son nom laisse deviner."""

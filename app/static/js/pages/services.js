@@ -50,6 +50,7 @@ function npm(m) {
   return [
     miss.length > 0 && h("p.hint", L("Non lu, sans doute faute de droits pour ce compte NPM : ", "Not read, probably because this NPM account lacks the rights: ") + miss.map(k => PART()[k] || k).join(", ") + "."),
     h("dl.nfacts", [[L("Domaines publiés", "Published hosts"), num(list.filter(x => x.on).length)], [L("En erreur", "With errors"), num(list.filter(x => x.on && x.ok === false).length)], [L("Services muets", "Silent services"), num(mute)], [L("Certificats à renouveler", "Certificates to renew"), num(soon)]].map(([k, v]) => h("div", h("dt", k), h("dd", v)))),
+    list.length > 0 && h("p.hint", L("Les pointillés relient le nom public à la machine qui répond derrière. Ils défilent quand le domaine est actif et restent immobiles quand il est désactivé ; ils ne mesurent pas le trafic.", "The dashes link the public name to the machine that answers behind it. They move when the host is enabled and stay still when it is disabled; they do not measure traffic.")),
     list.length ? h("ul.hosts", list.map(x => {
       const c = machine(x), p = opened(c?.ip || x.host);
       return h("li" + (x.on ? "" : ".offl"), h("div.route",

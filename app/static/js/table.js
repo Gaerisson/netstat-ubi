@@ -5,7 +5,7 @@ import { dir, appIcon, appName, appCat, talkIcon, talkName, devIcon, typeName, T
 import { flag } from "./flags.js";
 import { link } from "./link.js";
 import { parse, dump, move, step, show, size } from "./columns.js";
-import { L, num, time, date, rule, port, country } from "./i18n.js";
+import { L, num, speed, time, date, rule, port, country } from "./i18n.js";
 import { targets } from "./target.js";
 
 const canRule = () => S.conf?.actions?.enabled, aims = r => canRule() && !!targets(r).values;
@@ -202,7 +202,7 @@ export async function device(ip, known) {
       row("IP", c?.ip || ip), row("MAC", c?.id), row(L("Marque", "Brand"), no(c?.brand || c?.oui)), row(L("Modèle", "Model"), no(c?.model)), row(L("Système", "System"), no(c?.os)), row(L("Nom annoncé", "Host name"), c?.host), row(L("Origine du nom", "Name comes from"), origin), row(L("Adresse réservée", "Fixed address"), c && (c.fixed ? L("oui", "yes") : L("non", "no"))), row(L("Réseau", "Network"), c?.net),
       row(L("Raccordement", "Connected to"), live && (c.wired ? [c.sw, c.port && L("port ", "port ") + c.port].filter(Boolean).join(", ") : [c.ssid, c.ap].filter(Boolean).join(", "))),
       lost && row(L("Emplacement", "Place"), h("a", { href: "#/topology?at=" + encodeURIComponent(id) }, L("Inconnu : le placer sur le plan", "Unknown: place it on the map"))),
-      row("Wi-Fi", live && !c.wired && [sig(c.sig), ` ${c.sig ?? "–"} dBm, ${c.band || "–"} GHz, ${L("canal", "channel")} ${c.ch ?? "–"}`]), row(L("Lien", "Link"), c?.link && num(c.link) + " Mbit/s"), row(L("Réémissions", "Retries"), c?.retry != null && num(c.retry, 1) + " %"),
+      row("Wi-Fi", live && !c.wired && [sig(c.sig), ` ${c.sig ?? "–"} dBm, ${c.band || "–"} GHz, ${L("canal", "channel")} ${c.ch ?? "–"}`]), row(L("Lien", "Link"), speed(c?.link)), row(L("Réémissions", "Retries"), c?.retry != null && num(c.retry, 1) + " %"),
       row(L("Débit actuel", "Current rate"), live && L(`${rate(c.down)} reçus, ${rate(c.upl)} envoyés`, `${rate(c.down)} down, ${rate(c.upl)} up`)), row(L("Depuis la connexion", "Since connecting"), live && L(`${bytes(c.rx)} reçus, ${bytes(c.tx)} envoyés`, `${bytes(c.rx)} received, ${bytes(c.tx)} sent`)), row(L("Connecté depuis", "Connected for"), c?.uptime && ago(c.uptime))),
       h("form.devset", { onsubmit: e => { e.preventDefault(); set({ name: name.value.trim() }); } },
         h("label", L("Nom affiché", "Display name"), h("span.inl", name, h("button", { type: "submit" }, L("Enregistrer", "Save")))),

@@ -105,17 +105,31 @@ def dhcp_view(nets, users, stas, devices):
     return {"nets": out, "taken": sorted(x for x in {*seen, *fixed.values(), *own} if _ip(x)), "blocked": [{"mac": u["mac"], "name": names[u["mac"]]} for u in users if u.get("mac") and u.get("blocked")], "conflicts": sorted(clash, key=lambda c: int(_ip(c["ip"])))}
 
 
-def _rule(r):
-    src = r.get("src") or "any"
+def _source(r, groups=()):
+    """Qui peut entrer : vide si tout Internet, « ? » si la passerelle limite sans qu'on sache lire à quoi."""
+    src, on = r.get("src") or "any", r.get("src_limiting_enabled")
+    gid = next((r[k] for k in ("src_firewall_group_id", "src_firewallgroup_id") if r.get(k)), "")
+    if on is False:
+        return ""
+    if r.get("src_limiting_type") == "firewall_group" or gid and src == "any":
+        g = next((g for g in groups if g.get("_id") == gid), None)
+        if not g:
+            return "?"
+        m = [str(x) for x in g.get("group_members") or []]
+        return f"{g.get('name') or 'groupe'} ({', '.join(m) if len(m) <= 3 else len(m)})"
+    return src if src != "any" else "?" if on else ""
+
+
+def _rule(r, groups=()):
     return {"name": r.get("name") or "", "on": bool(r.get("enabled")), "proto": r.get("proto") or "", "port": str(r.get("dst_port") or ""), "to": r.get("fwd") or "", "to_port": str(r.get("fwd_port") or ""),
-            "source": "" if src == "any" or r.get("src_limiting_enabled") is False else src, "wan": r.get("pfwd_interface") or "wan"}
+            "source": _source(r, groups), "idle": r["src"] if r.get("src_limiting_enabled") is False and r.get("src") not in (None, "", "any") else "", "wan": r.get("pfwd_interface") or "wan"}
 
 
-def ports_view(rules, inbound, expires):
+def ports_view(rules, inbound, expires, groups=()):
     """Ouvertures, avec le trafic réellement vu par le pare-feu sur chacune (24 h)."""
     ends, out = {e["id"]: e for e in expires}, []
     for r in rules:
-        d = _rule(r)
+        d = _rule(r, groups)
         out_, in_ = (ports(r.get(k)) or [] for k in ("dst_port", "fwd_port"))
         mine = [x for x in inbound if not x["b"] and str(x["pr"]).lower() in d["proto"]]
         on = lambda x, span: any(a <= (x["p"] or 0) <= b for a, b in span)

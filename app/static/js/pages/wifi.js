@@ -1,6 +1,6 @@
 import { h, icon, fill } from "../dom.js";
 import { S, on, api } from "../state.js";
-import { L, num } from "../i18n.js";
+import { L, num, speed } from "../i18n.js";
 import { lines, key, tip } from "../charts.js";
 import { seg, RANGES } from "../panels.js";
 import { WIDGETS } from "../widgets.js";
@@ -19,7 +19,7 @@ const SAY = {
   busy: f => [L(`Canal occupé à ${num(f.v)} % sur ${f.ap} (${f.band} GHz)`, `Channel ${num(f.v)}% busy on ${f.ap} (${f.band} GHz)`), L("Déplacez les appareils compatibles vers une bande plus haute, ou changez de canal.", "Move compatible devices to a higher band, or change channel.")],
   interf: f => [L(`${num(f.v)} % d'interférences sur ${f.ap} (${f.band} GHz)`, `${num(f.v)}% interference on ${f.ap} (${f.band} GHz)`), L("Des émetteurs voisins utilisent ce canal. Un autre canal devrait être plus calme.", "Neighbouring transmitters use this channel. Another one should be quieter.")],
   retry: f => [L(`${num(f.v)} % de réémissions sur ${f.ap} (${f.band} GHz)`, `${num(f.v)}% retries on ${f.ap} (${f.band} GHz)`), L("Le signal passe mal : obstacles, distance ou canal encombré.", "The signal gets through poorly: obstacles, distance or a crowded channel.")],
-  cable: f => [L(`${f.ap} est reliée à ${num(f.v)} Mbit/s seulement`, `${f.ap} is linked at only ${num(f.v)} Mbit/s`), L("Le câble ou la prise limite tout son Wi-Fi. Essayez un autre câble, puis un autre port.", "The cable or socket limits all its Wi-Fi. Try another cable, then another port.")],
+  cable: f => [L(`${f.ap} est reliée à ${speed(f.v)} seulement`, `${f.ap} is linked at only ${speed(f.v)}`), L("Le câble ou la prise limite tout son Wi-Fi. Essayez un autre câble, puis un autre port.", "The cable or socket limits all its Wi-Fi. Try another cable, then another port.")],
   update: f => [L(`Mise à jour disponible pour ${f.ap}`, `Update available for ${f.ap}`), L("Installez-la depuis UniFi à un moment calme : la borne redémarre.", "Install it from UniFi at a quiet time: the access point restarts.")],
   same: f => [L(`${many(f.with)} partagent le canal ${f.ch} en ${f.band} GHz`, `${many(f.with)} share channel ${f.ch} on ${f.band} GHz`), L("Elles parlent chacune leur tour. Donnez-leur des canaux différents si elles s'entendent.", "They take turns to speak. Give them different channels if they can hear each other.")],
   weak: f => [L(`${f.dev} capte mal ${f.ap} (${f.v} dBm)`, `${f.dev} has a poor signal from ${f.ap} (${f.v} dBm)`), L("Rapprochez l'appareil ou la borne. Un appareil faible ralentit aussi les autres.", "Bring the device or the access point closer. A weak device also slows down the others.")],

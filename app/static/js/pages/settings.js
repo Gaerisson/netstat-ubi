@@ -244,7 +244,7 @@ export const themes = (val, fn) => {
   draw(val); return box;
 };
 const shapes = () => seg([["", L("Automatique", "Automatic")], ["smooth", L("Lissée", "Smooth")], ["line", L("Droite", "Straight")], ["steps", L("Escalier", "Steps")], ["bars", L("Barres", "Bars")]], localStorage.shape || "", v => { v ? localStorage.shape = v : delete localStorage.shape; dispatchEvent(new Event("theme")); });
-const row = (t, ...k) => h("div.row", h("div.rt", t), k);
+const row = (t, ...k) => h("div.row", h("div.rtx", t), k);
 
 const SECTIONS = {
   look: [() => L("Apparence", "Appearance"), "star", () => ({ el: h("div.set", h("h3", L("Sur cet appareil", "On this device")), h("div.fld", h("span", L("Langue", "Language")), langs()), h("div.fld", h("span", L("Thème", "Theme")), themes(theme.own, t => theme.set(t))), h("div.fld", h("span", L("Forme des courbes", "Chart shape")), shapes(), h("p.hint", L("En automatique, chaque thème a la sienne. Les barres servent aux débits ; les courbes superposées restent des lignes.", "On automatic, each theme has its own. Bars are used for traffic; overlapping series stay as lines."))),

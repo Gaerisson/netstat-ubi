@@ -1,6 +1,6 @@
 import { h, icon, fill, sync, text } from "../dom.js";
 import { S, on } from "../state.js";
-import { L, num, rate, bytes, ago } from "../i18n.js";
+import { L, num, rate, speed, bytes, ago } from "../i18n.js";
 import { device, sig } from "../table.js";
 import { spark } from "../charts.js";
 import { devIcon, typeName } from "../marks.js";
@@ -23,7 +23,7 @@ export default function (root) {
     if (e._ty !== c.type + c.on + c.dev + S.conf?.unifi?.images) { e._ty = c.type + c.on + c.dev + S.conf?.unifi?.images; fill(e.i, devIcon(c)); }
     text(e.n, c.name || c.ip || c.id); text(e.o, c.oui || ""); text(e.ip, c.ip || "–"); e.classList.toggle("off", c.on === false);
     const f = `${c.hidden}${c.lan}${c.guest}${c.blocked}`; if (e._f !== f) { e._f = f; fill(e.f, c.lan && h("span.tag", icon("lock"), L("local", "local")), c.hidden && h("span.tag", icon("hide"), L("masqué", "hidden")), c.guest && h("span.tag", L("invité", "guest")), c.blocked && h("span.tag.bad", icon("stop"), L("bloqué", "blocked"))); }
-    const l = c.wired ? `${c.sw || L("câble", "wired")}|${c.port ? "port " + c.port : ""}${c.link ? ", " + num(c.link) + " Mbit/s" : ""}` : `${c.ssid || "Wi-Fi"}|${[c.ap, c.band && c.band + " GHz", c.ch && L("canal ", "ch. ") + c.ch].filter(Boolean).join(", ")}`; if (e._l !== l) { e._l = l; const [a, b] = l.split("|"); fill(e.l, icon(c.wired ? "cable" : "wifi"), h("span.who", h("span.n1", a), h("span.n2", b))); }
+    const l = c.wired ? `${c.sw || L("câble", "wired")}|${c.port ? "port " + c.port : ""}${c.link ? ", " + speed(c.link) : ""}` : `${c.ssid || "Wi-Fi"}|${[c.ap, c.band && c.band + " GHz", c.ch && L("canal ", "ch. ") + c.ch].filter(Boolean).join(", ")}`; if (e._l !== l) { e._l = l; const [a, b] = l.split("|"); fill(e.l, icon(c.wired ? "cable" : "wifi"), h("span.who", h("span.n1", a), h("span.n2", b))); }
     if (e._s !== c.sig) { e._s = c.sig; fill(e.s, !c.wired && [sig(c.sig), h("span.n2", (c.sig ?? "–") + " dBm")]); }
     spark(e.sp, S.hist.get(c.id) || []); text(e.r, rate(c.down)); text(e.x, `${bytes(c.rx)}, ${bytes(c.tx)}`); text(e.u, c.on === false ? L("absent", "away") : ago(c.uptime));
   };

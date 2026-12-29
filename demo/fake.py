@@ -61,7 +61,7 @@ class Net:
         rule = lambda name, port, to, to_port, proto="tcp", src="any", on=True: {"name": name, "enabled": on, "pfwd_interface": "wan", "src": src, "dst_port": port, "fwd": to, "fwd_port": to_port, "proto": proto, "log": True}
         self.gw = Gateway(users=[{"mac": MAC(1, i), "name": d[0], **({"note": "Dans la baie, étagère du haut"} if i == 0 else {}), **(fix(f"192.0.2.{10 + i}") if i % 3 == 0 else {})} for i, d in enumerate(DEVICES)] +
                                 [{"mac": MAC(2, i), "name": n, **fix(f"192.0.2.{141 + i}")} for i, n in enumerate(("Arrosage", "Station météo"))],
-                          rules=[rule("Site web maison", "443", "192.0.2.18", "443"), rule("Serveur de jeu", "27100-27110", "192.0.2.10", "27100-27110", "tcp_udp", on=False),
+                          rules=[{**rule("Sauvegarde d'un ami", "2022", "192.0.2.18", "22"), "src_limiting_enabled": True, "src_limiting_type": "firewall_group", "src_firewall_group_id": "g1"}, rule("Site web maison", "443", "192.0.2.18", "443"), rule("Serveur de jeu", "27100-27110", "192.0.2.10", "27100-27110", "tcp_udp", on=False),
                                  rule("Sauvegarde distante", "2222", "192.0.2.18", "22", src="198.51.100.24")])
         self.gw.devices = list(self.devices(self.t0))
         self.gw.rest["networkconf"].append({"_id": "v1", "name": "Tunnel Pays-Bas", "purpose": "vpn-client", "enabled": True})

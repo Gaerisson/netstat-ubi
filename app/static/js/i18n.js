@@ -12,6 +12,8 @@ export const L = (fr, en) => lang === "fr" ? fr : en;
 const nf = (n, d) => n.toLocaleString(lang, { maximumFractionDigits: d });
 export const num = (n, d = 0) => n == null || !isFinite(n) ? "–" : nf(n, d);
 export const rate = m => m == null ? "–" : m >= 1000 ? nf(m / 1000, 1) + " Gbit/s" : m >= 1 ? nf(m, m < 10 ? 1 : 0) + " Mbit/s" : nf(m * 1000, 0) + " kbit/s";
+/** Vitesse d'un lien : 10 Gb/s plutôt que 10 000 Mbit/s. Vide si inconnue. */
+export const speed = v => !v ? "" : v >= 1000 ? nf(v / 1000, 1) + " Gb/s" : nf(v, 0) + " Mb/s";
 export const bytes = b => { if (b == null) return "–"; const u = lang === "fr" ? ["o", "ko", "Mo", "Go", "To"] : ["B", "kB", "MB", "GB", "TB"]; let i = 0; while (b >= 999.5 && i < 4) { b /= 1000; i++; } return nf(b, b < 10 && i ? 1 : 0) + " " + u[i]; };
 export const time = t => new Date(t).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 export const hm = t => new Date(t).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });

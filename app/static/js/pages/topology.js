@@ -1,6 +1,6 @@
 import { h, s, icon, fill, text, toast, dialog, sync } from "../dom.js";
 import { S, on, save } from "../state.js";
-import { L, num, rate, ago, fault } from "../i18n.js";
+import { L, num, rate, speed, ago, fault } from "../i18n.js";
 import { TYPES, typeName } from "../marks.js";
 import { layout, path } from "../tree.js";
 import { thick, band, record, file } from "../cable.js";
@@ -13,7 +13,6 @@ const GLYPH = { net: "globe", wan: "globe", gw: "wall", sw: "d-network", ap: "wi
 const client = id => S.net?.clients.find(c => c.id === id);
 const glyph = n => n.icon ? "d-" + n.icon : GLYPH[n.k] || "d-" + (client(n.id)?.type || "");
 const title = n => n.name || (n.k === "guess" ? L("Boîtier non identifié", "Unidentified box") : n.id);
-const speed = v => !v ? "" : v >= 1000 ? num(v / 1000, v % 1000 ? 1 : 0) + " Gb/s" : num(v) + " Mb/s";
 const cut = (t, n) => t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t;
 const slug = () => Math.random().toString(36).slice(2, 10);
 const memory = () => { try { const v = JSON.parse(localStorage.getItem(KEY)); return Array.isArray(v) ? new Set(v) : null; } catch { return null; } };

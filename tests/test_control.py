@@ -1,6 +1,7 @@
 """Actions UniFi vues du navigateur : verrou, réglages protégés, aperçu puis écriture, sur une passerelle inventée servie en HTTP."""
 import json, os, time, unittest
 from app.config import Config
+from app.net import HttpError
 from demo.fake import serve
 from demo.gateway import Gateway
 from tests.test_server import Web
@@ -195,6 +196,45 @@ class Control(Web):
         ck = self.cookie(); self.app.conf.update({"unifi": {"url": "http://127.0.0.1:9", "key": "lecture"}, "actions": {"key": KEY, "enabled": True}}); self.app.reload()
         s, d = self.js("GET", "/api/control"); self.assertEqual((s, d["dhcp"], d["ports"]), (200, None, None)); self.assertTrue(d["error"])
         s, d = self.plan("block", {"mac": A}, Cookie=ck); self.assertEqual((s, d["error"]), (502, "unreachable"), d)
+
+    def fail(self, *paths, times=99):
+        """La passerelle répond 500 sur ces chemins, `times` fois chacun."""
+        left, ok = {p: times for p in paths}, self.gw.handle
+        def handle(method, path, body=None):
+            p = next((p for p in left if path.endswith(p)), None)
+            if p and left[p]:
+                left[p] -= 1
+                return 500, {}
+            return ok(method, path, body)
+        self.url = serve(handle); self.app.pause = 0
+        self.app.conf.update({"unifi": {"url": self.url, "key": KEY}}); self.app.reload()
+
+    def test_a_passing_500_is_not_shown(self):
+        self.fail("rest/portforward", "stat/sta", times=1)
+        d = self.js("GET", "/api/control")[1]
+        self.assertEqual((d["error"], len(d["ports"]), bool(d["dhcp"])), ("", 1, True))
+
+    def test_one_table_down_leaves_the_other(self):
+        self.fail("rest/portforward")
+        d = self.js("GET", "/api/control")[1]
+        self.assertEqual((d["ports"], bool(d["dhcp"])), (None, True)); self.assertEqual(d["error"], "http:500")
+
+    def test_unreadable_address_groups_do_not_hide_the_ports(self):
+        self.gw.rest["portforward"][0].update({"src_limiting_enabled": True, "src_limiting_type": "firewall_group", "src_firewall_group_id": "g1"})
+        self.fail("rest/firewallgroup")
+        d = self.js("GET", "/api/control")[1]
+        self.assertEqual((d["error"], [r["source"] for r in d["ports"]]), ("", ["?"]))
+
+    def test_a_failure_keeps_the_last_good_tables_for_a_while(self):
+        self.js("GET", "/api/control"); self.app.pause = 0
+        src = self.app.source("unifi")
+        def down(*a): raise HttpError(500)
+        src._get = down; self.app.tables = (*self.app.tables[:1], self.app.tables[1] - 60, *self.app.tables[2:])
+        d = self.js("GET", "/api/control")[1]
+        self.assertEqual((d["error"], len(d["ports"]), bool(d["dhcp"])), ("", 1, True))
+        self.app.tables = (*self.app.tables[:1], self.app.tables[1] - 60, *self.app.tables[2:-1], {k: (t - 600, v) for k, (t, v) in self.app.tables[-1].items()})
+        d = self.js("GET", "/api/control")[1]
+        self.assertEqual((d["error"], d["ports"], d["dhcp"]), ("http:500", None, None))
 
     def test_one_key_is_enough(self):
         """La clé de lecture sert aussi à écrire ; une clé à part, si elle existe, passe avant."""

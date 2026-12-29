@@ -1,4 +1,5 @@
 import { cur } from "./i18n.js";
+import { keeper } from "./keeper.js";
 /** État partagé, alimenté par le flux du serveur. */
 export const S = { boot: null, conf: null, rules: {}, sysport: 5514, net: null, panels: null, status: null, slow: null, bins: {}, rows: new Map(), fresh: [], omitted: 0, skew: 0, hist: new Map(), isp: null, isph: new Map(), link: "wait", frozen: false };
 const subs = new Set();
@@ -28,17 +29,22 @@ export async function save(patch) {
 }
 
 let es, retry = 0, timer;
+const link = keeper({ dial: () => { retry = 0; connect(); }, say: s => { S.link = s; emit("link"); }, hidden: () => document.hidden, later: (f, d) => setTimeout(f, d), drop: clearTimeout, clock: Date.now });
+document.addEventListener("visibilitychange", link.back);
+addEventListener("online", link.back);
+addEventListener("pageshow", e => { if (e.persisted) link.back(); });
 export function connect() {
   clearTimeout(timer);
   es?.close();
+  link.start();
   es = new EventSource("/api/stream?every=" + (S.conf?.refresh.ui || 1));
-  es.onmessage = e => { retry = 0; take(JSON.parse(e.data)); };
+  es.onmessage = e => { retry = 0; link.up(); take(JSON.parse(e.data)); };
   es.onerror = () => {
-    if (S.link !== "off") { S.link = "off"; emit("link"); }
+    link.down();
     if (es.readyState === 2) { timer = setTimeout(() => api("boot").then(b => b.need ? location.reload() : connect(), connect), Math.min(30, 2 ** retry++) * 1000); }
   };
 }
-export const stop = () => { clearTimeout(timer); es?.close(); };
+export const stop = () => { link.stop(); clearTimeout(timer); es?.close(); };
 const past = (id, t, v) => {
   let l = S.isph.get(id);
   if (!l) S.isph.set(id, l = []);

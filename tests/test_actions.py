@@ -533,6 +533,20 @@ class Vues(Pass):
         r = ports_view(self.gw.rest["portforward"], inbound, [])[0]
         self.assertEqual((r["port"], r["to"], r["hits"], r["ips"], r["last"], r["cc"], r["on"], r["until"]), ("443", "192.0.2.20", 7, 2, 12, ["FR", "DE"], True, 0))
 
+    def test_une_ouverture_limitee_n_est_jamais_dite_ouverte_a_tous(self):
+        g = [{"_id": "g1", "name": "Amis", "group_members": ["203.0.113.7", "203.0.113.8"]}, {"_id": "g2", "name": "Liste", "group_members": [f"203.0.113.{i}" for i in range(9)]}]
+        see = lambda **k: ports_view([{**RULE, "_id": "a", **k}], [], [], g)[0]["source"]
+        self.assertEqual(see(), "")
+        self.assertEqual(see(src="203.0.113.7", src_limiting_enabled=False), "")
+        self.assertEqual(ports_view([{**RULE, "src": "203.0.113.7", "src_limiting_enabled": False}], [], [])[0]["idle"], "203.0.113.7")
+        self.assertEqual(see(src="203.0.113.7"), "203.0.113.7")
+        self.assertEqual(see(src="203.0.113.7", src_limiting_enabled=True, src_limiting_type="ip", src_firewall_group_id="g1"), "203.0.113.7")
+        for key in ("src_firewall_group_id", "src_firewallgroup_id"):
+            self.assertEqual(see(src_limiting_enabled=True, src_limiting_type="firewall_group", **{key: "g1"}), "Amis (203.0.113.7, 203.0.113.8)")
+        self.assertEqual(see(src_limiting_enabled=True, src_limiting_type="firewall_group", src_firewall_group_id="g2"), "Liste (9)")
+        self.assertEqual(see(src_limiting_enabled=True, src_limiting_type="firewall_group", src_firewall_group_id="inconnu"), "?")
+        self.assertEqual(see(src_limiting_enabled=True), "?")
+
     def test_ports_vus_avant_redirection(self):
         """La passerelle note la connexion avant redirection : destination publique et port extérieur."""
         rules = [{"_id": "a", "name": "Bureau", "enabled": True, "log": True, "proto": "tcp", "dst_port": "16375", "fwd": "192.0.2.20", "fwd_port": "22"}, {"_id": "b", "name": "Jeu", "enabled": True, "proto": "udp", "dst_port": "27015", "fwd": "192.0.2.20", "fwd_port": "27015"}]
