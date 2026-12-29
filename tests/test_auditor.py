@@ -1,7 +1,9 @@
 import os
 import time
 import unittest
+from unittest import mock
 
+from app import alerts
 from app.auditor import due
 from app.config import Bad, Config
 from tests.test_server import Web
@@ -116,6 +118,38 @@ class Nightly(Web):
         self.nets(); self.run_(); self.app.auditor.track(); self.assertEqual(self.app.store.findings(), {})
         self.app.t0 -= 601; self.app.auditor.track(); got = self.app.store.findings()
         self.assertIn(f"web:{self.A}:80", got); self.assertFalse([k for k in got if k.startswith(("nolog", "wait", "threat", "mix"))])
+
+    def test_only_new_findings_are_told(self):
+        said = []; self.app.alerts.notify = lambda *x: said.append(x); self.app.t0 -= 601; a, st = self.app.auditor, self.app.store
+        find = [{"k": "telnet", "sev": "bad", "key": "telnet:1", "name": "A"}]; self.app.audit = lambda: {"find": find, "score": 50}
+        a.track(); self.assertEqual(said, [])                     # premier passage : tout est déjà à l'écran
+        find += [{"k": "web", "sev": "warn", "key": "web:2", "name": "B"}, {"k": "tls", "sev": "warn", "key": "tls:3", "name": "C", "ok": 1},
+                 {"k": "cert", "sev": "bad", "key": "cert:4", "name": "D"}, {"k": "newport", "sev": "info", "key": "newport:5", "name": "E"}]
+        a.track(); a.track(); self.assertEqual([(x[0], x[1], x[2]["name"]) for x in said], [("audit", "warn", "B")])
+        gone = find.pop(1); a.track(); find.append(gone); a.track(); self.assertEqual(len(said), 1)            # disparu puis revenu dans la journée
+        real, st.clock = st.clock, lambda: real() - 3 * 86400; find.remove(gone); a.track(); st.clock = real; self.app.alerts.last.clear(); find.append(gone); a.track(); self.assertEqual(len(said), 2)
+
+    def test_a_first_pass_without_finding_still_counts(self):
+        said = []; self.app.alerts.notify = lambda *x: said.append(x); self.app.t0 -= 601; find = []; self.app.audit = lambda: {"find": find, "score": 100}
+        self.app.auditor.track(); find.append({"k": "telnet", "sev": "bad", "key": "telnet:1", "name": "A"}); self.app.auditor.track(); self.assertEqual(len(said), 1)
+
+    def test_the_weekly_summary_leaves_once(self):
+        said = []; self.app.notifier = lambda *x: said.append(x); st = self.app.store; now = time.time(); d = time.localtime(now - 1800)
+        for sev in ("bad", "warn", "warn"): st.alert_open("ap_down", sev, sev, {})
+        self.app.auditor.weekly(now); self.assertEqual(said, [])
+        self.assertEqual(self.js("POST", "/api/settings", {"alerts": {"channels": {"webhook": {"on": True, "url": "http://127.0.0.1:1/x"}}, "weekly": {"on": True, "day": d.tm_wday, "hour": d.tm_hour}}})[0], 200)
+        self.app.auditor.weekly(now); self.assertEqual(said, []); self.app.t0 -= 601; self.app.auditor.weekly(now); self.app.auditor.weekly(now + 5); self.assertEqual(len(said), 1)
+        kind, sev, x, over = said[0]; self.assertEqual((kind, sev, over, x["bad"], x["warn"], x["info"]), ("weekly", "info", False, 1, 2, 0)); self.assertEqual(set(x), {"bad", "warn", "info", "score", "open", "threats"})
+        self.app.auditor.sent = None; self.app.auditor.weekly(now + 10); self.assertEqual(len(said), 1)            # un redémarrage ne le renvoie pas
+
+    def test_telegram_is_found_and_tried_from_the_page(self):
+        t = lambda src: self.js("POST", "/api/test", {"src": src})[1]; tok = "123456789:" + "Zq_-" * 9
+        self.assertEqual(self.js("POST", "/api/chats", {})[1], {"ok": False, "error": "missing"}); self.assertEqual(t("telegram"), {"ok": False, "error": "missing"})
+        self.assertEqual(self.js("POST", "/api/settings", {"alerts": {"channels": {"telegram": {"token": tok}}}})[0], 200); self.assertEqual(t("telegram")["error"], "missing")
+        with mock.patch.object(alerts, "TELEGRAM", "http://127.0.0.1:1"):
+            self.assertEqual(self.js("POST", "/api/chats", {})[1], {"ok": False, "error": "unreachable"})
+            self.js("POST", "/api/settings", {"alerts": {"channels": {"telegram": {"chat": "42"}}}}); self.assertEqual(t("telegram"), {"ok": False, "error": "unreachable"})
+        for p in ("/api/settings", "/api/boot", "/api/state"): self.assertNotIn(tok, self.req("GET", p)[1] if isinstance(self.req("GET", p)[1], str) else self.req("GET", p)[1].decode())
 
     def test_the_night_run_starts_alone_and_once(self):
         self.nets(hour=time.localtime().tm_hour); self.app.auditor.step()

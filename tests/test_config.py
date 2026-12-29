@@ -37,6 +37,20 @@ class Conf(Base):
         for s in ("sesame", "hush", c["auth"]["hash"]): self.assertNotIn(s, t)
         self.assertEqual(c.public()["unifi"]["key"], True); self.assertEqual(c.public()["adguard"]["password"], False)
 
+    def test_every_alert_rule_can_be_saved(self):
+        from app.alerts import RULES
+        c = self.new(); c.update({"alerts": {"rules": {k: {"on": False} for k in RULES}}})     # la page les envoie toutes à chaque fois
+        self.assertEqual(set(self.new()["alerts"]["rules"]), set(RULES))
+
+    def test_alert_channels_are_checked_and_completed(self):
+        c = self.new(); ch = c["alerts"]["channels"]; self.assertEqual(ch["telegram"], {"on": False, "token": "", "chat": "", "min": "info"}); self.assertEqual(ch["ntfy"]["min"], "info")
+        ok = "12345:" + "a" * 35; f = lambda **t: c.update({"alerts": {"channels": {"telegram": t}}}); f(token=ok, chat="-1001234"); f(chat="@maison_1")
+        for bad in ({"token": "x"}, {"token": ok + "/../x"}, {"token": ok + "\n"}, {"chat": "a b"}, {"chat": "42?x=1"}, {"min": "all"}):
+            with self.subTest(bad), self.assertRaises(Bad): f(**bad)
+        for bad in ({"quiet": {"from": 24}}, {"group": 301}, {"weekly": {"day": 7}}):
+            with self.subTest(bad), self.assertRaises(Bad): c.update({"alerts": bad})
+        self.assertNotIn(ok, json.dumps(c.public()))
+
     def test_blank_secret_keeps_the_saved_one_and_null_clears_it(self):
         c = self.new(); c.update({"unifi": {"url": "https://192.168.1.1", "key": "k1"}})
         c.update({"unifi": {"key": "", "site": "maison"}}); self.assertEqual(self.new()["unifi"]["key"], "k1")

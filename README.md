@@ -42,7 +42,7 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 - Modules facultatifs, éteints au départ et en lecture seule : Uptime Kuma, Proxmox, Nginx Proxy Manager et NPMplus (domaines, flux, certificats, listes d'accès, service et machine derrière chaque domaine), pannes des services en ligne. Leurs informations apparaissent aussi dans la fiche des appareils concernés.
 - Portainer (conteneurs, état, ports publiés) et FRP (tunnels, trafic) : facultatifs, en lecture seule. Le réveil par le réseau envoie une diffusion qui peut ne pas sortir d'un conteneur Docker en réseau pont : NetStat Ubi le vérifie par un ping et le dit.
 - Module Paquets, éteint au départ : ouverture d'un fichier Wireshark ou capture en direct, détail de chaque paquet, conversations et anomalies. Voir [la configuration](docs/CONFIGURATION.md#paquets).
-- Alertes dans la page, et vers ntfy, Discord ou l'adresse de votre choix.
+- Alertes dans la page, et vers Telegram, ntfy, Discord ou l'adresse de votre choix : gravité minimale, heures calmes et résumé de la semaine.
 - Python seul, sans aucune bibliothèque à installer. Aucune donnée ne sort de chez vous, sauf les alertes que vous configurez.
 
 ![Consommation](docs/images/usage.jpg)

@@ -5,12 +5,13 @@ Rien ne part tant qu'aucun sous-réseau n'est choisi. Les adresses pièges et le
 import ipaddress
 import time
 
+from .alerts import FOUND, Notifier, slot
 from .audit import DAY, STATE, WEEK, fresh, merge
 from .modules import checks
 
 LATE = 6 * 3600     # une nuit manquée se rattrape le matin, pas en pleine journée
 WARM = 600          # après un démarrage, délai avant de conclure de l'absence de quelque chose
-RUN, GATE = "-run", "-gate"     # fiches réservées, à côté de celles des appareils
+RUN, GATE, SEEN, SENT = "-run", "-gate", "-seen", "-week"     # fiches réservées, à côté de celles des appareils
 
 
 class Skip(Exception):
@@ -27,7 +28,7 @@ def due(now, last, hour):
 
 class Auditor:
     def __init__(self, app):
-        self.app, self.checks, self.upnp, self.tried, self.tracked = app, checks.Checks(), checks.upnp, 0, 0
+        self.app, self.checks, self.upnp, self.tried, self.tracked, self.sent = app, checks.Checks(), checks.upnp, 0, 0, None
 
     # --- lancement ---
     def _nets(self):
@@ -95,15 +96,42 @@ class Auditor:
         if now - self.tracked >= 3600 and not self.checks.on:
             self.track()
 
+    def whole(self):
+        """Assez de recul et une image complète du réseau ? Sinon tout paraîtrait corrigé."""
+        a = self.app
+        return time.time() - a.t0 >= WARM and (not a.conf["unifi"]["enabled"] or a.net()["fresh"])
+
     def track(self):
         """Retient quels constats sont là, pour savoir combien de temps chacun met à disparaître, et la note du moment."""
         a = self.app
-        if time.time() - a.t0 < WARM or a.conf["unifi"]["enabled"] and not a.net()["fresh"]:
-            return              # image incomplète : tout paraîtrait corrigé
-        r = a.audit()
+        if not self.whole():
+            return
+        r, old, now = a.audit(), a.store.findings(), time.time()
+        first = not old and SEEN not in a.store.checks()        # tout premier bilan : rien n'est nouveau
         a.store.finding_sync([(x["key"], x["sev"]) for x in r["find"] if x["k"] not in STATE | {"mix"}])
         a.store.measure({"score": r["score"]})
-        self.tracked = time.time()
+        a.store.check_put(SEEN, {})
+        self.tracked = now
+        back = lambda k: k in old and (not old[k]["closed"] or now - old[k]["closed"] < DAY)      # déjà connu, ou à peine disparu
+        if not first:
+            a.alerts.found([x for x in r["find"] if x["k"] in FOUND and x["sev"] != "info" and "ok" not in x and not back(x["key"])])
+
+    def weekly(self, now=None):
+        """Résumé de la semaine, une seule fois, même après un redémarrage."""
+        a, now = self.app, now or time.time()
+        c, st = a.conf["alerts"], a.store
+        if not c["weekly"]["on"] or not any(x["on"] and Notifier.ready(x) for x in c["channels"].values()):
+            return
+        if self.sent is None:
+            self.sent = (st.checks().get(SENT) or {}).get("at", 0)
+        t = slot(c["weekly"], self.sent, now)
+        if not t or not self.whole():
+            return
+        r, n = a.audit(), st.alert_tally(now - WEEK)
+        self.sent = t
+        st.check_put(SENT, {"at": int(t)})
+        a.notifier("weekly", "info", {**{s: n.get(s, 0) for s in ("bad", "warn", "info")}, "score": "–" if r["score"] is None else r["score"], "threats": st.threat_count(),
+                                      "open": sum(x["sev"] != "info" and "ok" not in x and x["k"] != "wait" for x in r["find"])}, False)
 
     # --- lecture ---
     def kpi(self, find, checks, clients, threats):

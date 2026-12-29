@@ -26,7 +26,7 @@ NetStat Ubi queries your UniFi gateway **directly** and receives its firewall lo
 - Saved views opened by a `/v/name` link, with a full-screen mode for a wall display.
 - Optional UniFi actions, off by default: separate write key, code required, preview before each change, check on the gateway, undo.
 - Switches of any brand read over SNMP v2c or v3, read-only, if they follow the standard tables.
-- Alerts in the page, and to ntfy, Discord or any address you choose.
+- Alerts in the page, and to Telegram, ntfy, Discord or any address you choose: minimum severity, quiet hours and a weekly summary.
 - Plain Python, no library to install. No data leaves your home except the alerts you configure.
 
 ## Try it without hardware

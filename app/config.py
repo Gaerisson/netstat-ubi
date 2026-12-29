@@ -168,7 +168,11 @@ def _maybe(f):
 
 _node = _match(r"[0-9A-Za-z:._-]{1,60}")
 RULE = {"on": _bool, "value": _num(0, 1e6, float), "hold": _num(0, 86400), "wall": _one("", "yes", "no")}
-CHANNEL = {"on": _bool, "url": _hook}
+_sev = _one("info", "warn", "bad")
+CHANNEL = {"on": _bool, "url": _hook, "min": _sev}
+TELEGRAM = {"on": _bool, "token": _match(r"(\d{3,20}:[A-Za-z0-9_-]{20,100})?"), "chat": _match(r"(-?\d{1,20}|@[A-Za-z0-9_]{4,32})?"), "min": _sev}
+
+
 def _net(v):
     from .modules.scan import subnet
     return str(subnet(v))
@@ -200,9 +204,11 @@ SCHEMA = {
     "wans": Map(_match(r"WAN[2-8]?"), {"name": _text(40), "iface": _match(r"[A-Za-z0-9_.-]{0,15}"), "down": _num(0, 100000), "up": _num(0, 100000)}),
     "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "note": _note, "hidden": _bool, "quiet": _bool, "lan": _bool, "nocheck": _bool, "type": _one("", *TYPES)}),
     "audit": {"on": _bool, "hour": _num(0, 23), "nets": _list(_net, 20)},
-    "alerts": {"rules": Map(_match(r"[a-z_]{2,20}"), RULE), "cooldown": _num(1, 1440), "sound": _bool, "normal": _list(_ip, 200),
-               "wall": {"on": _bool, "min": _one("info", "warn", "bad"), "secs": _num(0, 3600)},
-               "channels": {"ntfy": CHANNEL, "discord": CHANNEL, "webhook": CHANNEL}},
+    "alerts": {"rules": Map(_match(r"[a-z0-9_]{2,20}"), RULE), "cooldown": _num(1, 1440), "sound": _bool, "normal": _list(_ip, 200),
+               "wall": {"on": _bool, "min": _sev, "secs": _num(0, 3600)},
+               "quiet": {"on": _bool, "from": _num(0, 23), "to": _num(0, 23)}, "group": _num(0, 300),
+               "weekly": {"on": _bool, "day": _num(0, 6), "hour": _num(0, 23)},
+               "channels": {"ntfy": CHANNEL, "discord": CHANNEL, "telegram": TELEGRAM, "webhook": CHANNEL}},
     "plan": {"ranges": Map(_slug, {"name": _text(40), "from": _ip4, "to": _ip4, "types": _list(_one(*TYPES), len(TYPES))}, 60, {"name": "", "from": "", "to": "", "types": []}),
              "ok": Map(_match(r"[0-9a-f:]{17}"), {"in": _match(r"-|[a-z0-9][a-z0-9-]{0,39}")})},
     "topo": {"nodes": Map(_node, {"name": _text(60), "icon": _one("", *TYPES), "group": _text(40), "parent": _match(r"[0-9A-Za-z:._-]{0,60}"), "port": _maybe(_num(0, 9999)),
@@ -216,6 +222,7 @@ SCHEMA = {
 SECRETS = (("events", "key"), ("unifi", "key"), ("actions", "key"), ("actions", "code"), ("adguard", "password"), ("ha", "token"),
            ("kuma", "key"), ("proxmox", "*", "token"), ("npm", "password"), ("frp", "password"), ("portainer", "key"), ("intel", "key"),
            ("alerts", "channels", "ntfy", "url"), ("alerts", "channels", "discord", "url"), ("alerts", "channels", "webhook", "url"),
+           ("alerts", "channels", "telegram", "token"),
            ("switches", "*", "community"), ("switches", "*", "password"))
 
 
@@ -247,7 +254,9 @@ DEFAULT = {
     "wans": {}, "devices": {}, "plan": {"ranges": {}, "ok": {}}, "topo": {"nodes": {}, "links": {}}, "switches": {}, "overview": [], "views": [], "hosts": [],
     "audit": {"on": True, "hour": 3, "nets": []},     # contrôles de sécurité de la nuit : rien tant qu'aucun réseau n'est choisi
     "alerts": {"rules": {}, "cooldown": 30, "sound": False, "normal": [], "wall": {"on": True, "min": "bad", "secs": 120},
-               "channels": {c: {"on": False, "url": ""} for c in ("ntfy", "discord", "webhook")}},
+               "quiet": {"on": False, "from": 22, "to": 7}, "group": 20, "weekly": {"on": False, "day": 0, "hour": 9},     # heures locales, lundi = 0
+               "channels": {**{c: {"on": False, "url": "", "min": "info"} for c in ("ntfy", "discord", "webhook")},
+                            "telegram": {"on": False, "token": "", "chat": "", "min": "info"}}},
 }
 
 

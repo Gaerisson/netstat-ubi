@@ -69,7 +69,7 @@ class WithPassword(Web):
         for p in ("/api/stream", "/api/search?q=a", "/api/settings", "/api/export.csv", "/api/series?k=cpu", "/api/alerts", "/api/hours", "/api/device?ip=192.168.1.2"):
             self.assertEqual(self.req("GET", p)[0].status, 401, p)
             self.assertEqual(self.req("GET", p, Cookie="netstat=9999999999.a.b")[0].status, 401)
-        for p in ("/api/settings", "/api/test", "/api/access", "/api/trust", "/api/seen"): self.assertEqual(self.req("POST", p, {})[0].status, 401, p)
+        for p in ("/api/settings", "/api/test", "/api/access", "/api/trust", "/api/seen", "/api/chats"): self.assertEqual(self.req("POST", p, {})[0].status, 401, p)
         self.assertEqual(self.js("GET", "/api/boot")[1]["need"], "login")
         self.assertEqual(self.req("POST", "/api/setup", {"mode": "open"})[0].status, 409)
         self.assertEqual(self.js("GET", "/healthz"), (200, {"ok": True}))

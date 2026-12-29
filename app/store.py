@@ -550,6 +550,10 @@ class Store:
         with self.dblock, self.db:
             self.db.execute("update alert set end=? where i=? and end is null", (int(self.clock() * 1000), i))
 
+    def alert_tally(self, since):
+        """Nombre d'alertes ouvertes depuis `since` (secondes), par gravité."""
+        return {r["sev"]: r["n"] for r in self._read("select sev,count(*) n from alert where t>=? group by sev", (int(since * 1000),))}
+
     def alerts(self, limit=200):
         rows = self._read("select * from alert order by i desc limit ?", (limit,))
         return [{**r, "data": json.loads(r["data"])} for r in rows]

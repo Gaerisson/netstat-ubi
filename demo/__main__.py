@@ -75,9 +75,10 @@ def main():
     net, dns, stop = fake.Net(), fake.Dns(), threading.Event()
     unifi, adguard = fake.serve(net.handle), fake.serve(dns.reply)
     env = {"WEB_PORT": os.environ.get("WEB_PORT", "8095"), "SYSLOG_PORT": os.environ.get("SYSLOG_PORT", "5514")}
-    from app import sources
+    from app import alerts, sources
     from app.server import App, make
     sources.is_lan = lambda ip: ip.startswith("192.0.2.")     # Python range ces adresses d'exemple parmi les privées
+    alerts.TELEGRAM = fake.serve(fake.telegram)      # aucun message ne quitte la démonstration
     app = App(env, data)
     app.images.fetch = fake.picture     # dessinées ici : la démonstration n'interroge aucun site
     app.conf.update({"syslog": {"senders": ["127.0.0.1"]}})

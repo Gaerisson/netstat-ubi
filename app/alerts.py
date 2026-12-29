@@ -1,10 +1,11 @@
-"""Alertes : règles à seuil, historique, envoi vers ntfy, Discord ou une adresse au choix."""
+"""Alertes : règles à seuil, historique, envoi vers ntfy, Discord, Telegram ou une adresse au choix."""
 import json
-import queue
 import threading
 import time
 
-from .net import Client, code
+from .net import Client, HttpError, code
+
+TELEGRAM = "https://api.telegram.org"
 
 # réglages d'origine : gravité, seuil (None = sans objet), durée avant déclenchement en secondes
 RULES = {
@@ -13,8 +14,22 @@ RULES = {
     "source": ("warn", None, 120), "disk": ("bad", None, 0), "mon_down": ("bad", None, 0), "cert_exp": ("warn", 14, 0), "outage": ("warn", 2, 0),
     "scan": ("warn", 15, 0), "sweep": ("warn", 20, 0), "inner": ("bad", 20, 0), "flood": ("bad", 3000, 0), "risky": ("warn", None, 0), "ips": ("warn", None, 0),
     "c2": ("bad", None, 0), "malware": ("bad", None, 0), "beacon": ("warn", None, 0), "spam": ("warn", None, 0), "dga": ("warn", 30, 0), "exfil": ("warn", 5, 0), "intel_old": ("warn", None, 0),
+    "audit": ("warn", None, 0),
 }
 NAMES = {"feodo": "Feodo Tracker", "drop4": "Spamhaus DROP (IPv4)", "drop6": "Spamhaus DROP (IPv6)", "urlhaus": "URLhaus", "threatfox": "ThreatFox"}
+# constats de l'audit qui méritent un message : les autres sont déjà couverts par une règle, ou ne pressent pas
+FOUND = {
+    "telnet": ("{name} accepte Telnet, qui transmet les mots de passe en clair", "{name} accepts Telnet, which sends passwords in clear text"),
+    "web": ("{name} demande un mot de passe sans chiffrement", "{name} asks for a password without encryption"),
+    "tls": ("{name} accepte un chiffrement dépassé", "{name} accepts outdated encryption"),
+    "late": ("{name} présente un certificat expiré", "{name} shows an expired certificate"),
+    "desk": ("{name} accepte la prise en main à distance", "{name} accepts remote control"),
+    "base": ("{name} expose {what} au réseau", "{name} exposes {what} to the network"),
+    "newport": ("{name} a ouvert un nouveau port", "{name} opened a new port"),
+    "factory": ("{name} : avez-vous changé son mot de passe d'usine ?", "{name}: did you change its factory password?"),
+    "admin": ("{name} reçoit une prise en main depuis Internet", "{name} is reachable for remote control from the Internet"),
+    "upnp": ("La passerelle ouvre des ports à la demande (UPnP)", "The gateway opens ports on request (UPnP)"),
+}
 TEXT = {
     "fr": {"wan_down": "Connexion Internet coupée : {name}", "wan_switch": "Internet passe maintenant par {name}", "wan_lat": "Latence élevée sur {name} : {value} ms",
            "gw_cpu": "Processeur de la passerelle à {value} %", "gw_temp": "Passerelle à {value} °C", "ap_down": "Équipement hors ligne : {name}",
@@ -28,7 +43,8 @@ TEXT = {
            "beacon": "{name} contacte {dst} à intervalles réguliers", "spam": "{name} contacte de nombreux serveurs de courrier (port 25)",
            "dga": "{name} demande des domaines inexistants : {count} en peu de temps", "exfil": "Envoi inhabituel par {name} : {value} Go",
            "intel_old": "Liste de réputation trop ancienne : {name}",
-           "test": "Message d'essai : les alertes arrivent bien", "over": "Terminé : "},
+           "weekly": "Résumé de la semaine. Alertes graves : {bad}, à surveiller : {warn}, pour information : {info}. Note de sécurité : {score}/100. Problèmes à traiter : {open}. Menaces à regarder : {threats}.",
+           "audit": "Point de sécurité à corriger : {name}", "more": "et {n} autres", "test": "Message d'essai : les alertes arrivent bien", "over": "Terminé : "},
     "en": {"wan_down": "Internet connection down: {name}", "wan_switch": "Internet now goes through {name}", "wan_lat": "High latency on {name}: {value} ms",
            "gw_cpu": "Gateway processor at {value}%", "gw_temp": "Gateway at {value} °C", "ap_down": "Equipment offline: {name}",
            "new_dev": "New device on the network: {name} {ip}", "lan_out": "{name} reached the Internet although it must stay local",
@@ -41,11 +57,14 @@ TEXT = {
            "beacon": "{name} contacts {dst} at regular intervals", "spam": "{name} contacts many mail servers (port 25)",
            "dga": "{name} is asking for domains that do not exist: {count} in a short time", "exfil": "Unusual upload by {name}: {value} GB",
            "intel_old": "Reputation list too old: {name}",
-           "test": "Test message: alerts are getting through", "over": "Over: "},
+           "weekly": "Weekly summary. Serious alerts: {bad}, to watch: {warn}, for information: {info}. Security score: {score}/100. Issues to fix: {open}. Threats to review: {threats}.",
+           "audit": "Security issue to fix: {name}", "more": "and {n} more", "test": "Test message: alerts are getting through", "over": "Over: "},
 }
 
 
 SEV, BRIEF = ("info", "warn", "bad"), 3600
+LINES, ROOM, HELD = 20, 1800, 200       # lignes et caractères d'un message groupé, alertes gardées par canal
+SAID = {400: "tg_chat", 401: "tg_token", 404: "tg_token", 403: "tg_blocked", 409: "tg_hook"}     # refus de Telegram
 
 
 class _Blank(dict):
@@ -57,19 +76,61 @@ def text(kind, data, lang, resolved=False):
     t = TEXT.get(lang, TEXT["en"])
     if kind == "cert_exp" and data.get("value", 0) < 0:
         kind = "cert_out"
-    return ((t["over"] if resolved else "") + t[kind].format_map(_Blank(data))).strip()
+    words = FOUND[data["k"]][lang != "fr"] if kind == "audit" and data.get("k") in FOUND else t[kind]
+    return ((t["over"] if resolved else "") + words.format_map(_Blank(data))).strip()
 
 
-def payload(channel, url, kind, sev, data, resolved, lang):
-    t = text(kind, data, lang, resolved)
+def _wrap(channel, to, t, sev, resolved):
+    """Un texte tel que le canal l'attend. to : l'adresse, ou {"token", "chat"} pour Telegram."""
     if channel == "ntfy":
-        return url, {"Title": "NetStat Ubi", "Priority": "3" if resolved else {"bad": "5", "warn": "4"}.get(sev, "3"),
-                     "Tags": "white_check_mark" if resolved else {"bad": "rotating_light", "warn": "warning"}.get(sev, "information_source")}, t.encode()
-    if channel == "discord":
-        d = {"username": "NetStat Ubi", "content": ("✅ " if resolved else {"bad": "🔴 ", "warn": "🟠 "}.get(sev, "🔵 ")) + t, "allowed_mentions": {"parse": []}}
+        return to, {"Title": "NetStat Ubi", "Priority": "3" if resolved else {"bad": "5", "warn": "4"}.get(sev, "3"),
+                    "Tags": "white_check_mark" if resolved else {"bad": "rotating_light", "warn": "warning"}.get(sev, "information_source")}, t.encode()
+    if channel == "telegram":
+        chat = to["chat"]
+        to, d = f"{TELEGRAM}/bot{to['token']}/sendMessage", {"chat_id": chat if chat[:1] == "@" else int(chat), "text": t, "link_preview_options": {"is_disabled": True}}
     else:
+        d = {"username": "NetStat Ubi", "content": t, "allowed_mentions": {"parse": []}}
+    return to, {"Content-Type": "application/json"}, json.dumps(d, ensure_ascii=False).encode()
+
+
+def _icon(sev, resolved):
+    return "✅ " if resolved else {"bad": "🔴 ", "warn": "🟠 "}.get(sev, "🔵 ")
+
+
+def payload(channel, to, kind, sev, data, resolved, lang):
+    t = text(kind, data, lang, resolved)
+    if channel == "webhook":
         d = {"app": "netstat-ubi", "kind": kind, "severity": sev, "resolved": resolved, "text": t, "data": data}
-    return url, {"Content-Type": "application/json"}, json.dumps(d, ensure_ascii=False).encode()
+        return to, {"Content-Type": "application/json"}, json.dumps(d, ensure_ascii=False).encode()
+    return _wrap(channel, to, t if channel == "ntfy" else _icon(sev, resolved) + t, sev, resolved)
+
+
+def digest(channel, to, items, more, lang):
+    """Plusieurs alertes, ou une alerte retardée, en un seul message daté."""
+    l, size = [], 0
+    for x in items[:LINES]:
+        line = time.strftime("%H:%M ", time.localtime(x["t"])) + _icon(x["sev"], x["over"]) + text(x["kind"], x["data"], lang, x["over"])[:300]
+        if size + len(line) > ROOM:
+            break
+        l.append(line)
+        size += len(line) + 1
+    more += len(items) - len(l)
+    if more:
+        l.append(TEXT[lang]["more"].format(n=more))
+    live = [x["sev"] for x in items if not x["over"]]
+    return _wrap(channel, to, "\n".join(l), max(live, key=SEV.index, default="info"), not live)
+
+
+def slot(c, last, now):
+    """Moment du résumé hebdomadaire s'il est dû : passé depuis moins de douze heures et pas encore envoyé."""
+    if not c["on"]:
+        return None
+    d = time.localtime(now)
+    for back in (0, 1):
+        t = time.mktime((d.tm_year, d.tm_mon, d.tm_mday - back, c["hour"], 0, 0, 0, 0, -1))
+        if time.localtime(t).tm_wday == c["day"] and 0 <= now - t < 12 * 3600 and last < t:
+            return t
+    return None
 
 
 class Alerts:
@@ -132,8 +193,16 @@ class Alerts:
         self.notify(kind, sev, data, False)
         return True
 
-    def _event(self, kind, dev, data, now):
+    def found(self, l):
+        """Constats de l'audit apparus à l'instant : un message chacun, avec leur propre gravité."""
+        now = self.clock()
+        with self.lock:
+            for x in l:
+                self._event("audit", x["key"], {"k": x["k"], "name": x.get("name") or x.get("ip") or "", "what": x.get("what") or ""}, now, x["sev"])
+
+    def _event(self, kind, dev, data, now, sev=None):
         r = self.rule(kind)
+        r["sev"] = sev or r["sev"]
         if r["on"] and self._send(kind, r["sev"], dev, data, now):
             self.store.alert_close(self.store.alert_open(kind, r["sev"], dev, data))
             self.brief = (self.brief + [{"kind": kind, "sev": r["sev"], "dev": dev, "data": data, "t": int(now * 1000)}])[-50:]
@@ -225,34 +294,125 @@ class Alerts:
 
 
 class Notifier:
-    """Envoi en arrière-plan : une adresse lente ne retarde jamais le reste."""
-    def __init__(self, conf):
-        self.conf, self.q, self.errors = conf, queue.Queue(200), {}
+    """Envoi en arrière-plan : une adresse lente ne retarde jamais le reste. Une alerte grave part tout de suite ; les
+    autres attendent un instant pour ne faire qu'un message, ou la fin des heures calmes."""
+    def __init__(self, conf, clock=time.time):
+        self.conf, self.clock, self.errors = conf, clock, {}
+        self.box, self.lock = {}, threading.Lock()
+
+    @staticmethod
+    def ready(c):
+        return bool(c.get("url") or c.get("token") and c.get("chat"))
 
     def __call__(self, kind, sev, data, resolved):
         for name, c in self.conf["alerts"]["channels"].items():
-            if c["on"] and c["url"]:
-                try:
-                    self.q.put_nowait((name, kind, sev, data, resolved))
-                except queue.Full:
-                    self.errors[name] = "full"
+            if not c["on"] or not self.ready(c) or kind != "weekly" and SEV.index(sev) < SEV.index(c["min"]):
+                continue
+            x = {"kind": kind, "sev": sev, "data": data, "over": resolved, "hot": sev == "bad" and not resolved, "t": self.clock()}
+            with self.lock:
+                b = self.box.setdefault(name, {"l": [], "more": 0, "wait": 0, "fails": 0})
+                b["l"].append(x)
+                if len(b["l"]) > HELD:
+                    b["l"].remove(next((y for y in b["l"] if not y["hot"]), b["l"][0]))
+                    b["more"] += 1
+                if sev == "bad":
+                    b["wait"] = 0       # une alerte grave n'attend pas la prochaine reprise
 
-    def send(self, name, kind, sev, data, resolved):
-        url, head, body = payload(name, self.conf["alerts"]["channels"][name]["url"], kind, sev, data, resolved, "fr" if self.conf["lang"] == "fr" else "en")
+    def quiet(self, now):
+        q, h = self.conf["alerts"]["quiet"], time.localtime(now).tm_hour
+        a, b = q["from"], q["to"]
+        return q["on"] and (a <= h < b if a <= b else h >= a or h < b)
+
+    def flush(self):
+        """Envoie ce qui est mûr. Une panne passagère garde les messages et espace les essais."""
+        now, group = self.clock(), self.conf["alerts"]["group"]
+        for name, b in list(self.box.items()):
+            c = self.conf["alerts"]["channels"][name]
+            with self.lock:
+                if not c["on"] or not self.ready(c):
+                    del self.box[name]
+                    continue
+                if now < b["wait"]:
+                    continue
+                hot, cool = [x for x in b["l"] if x["hot"]], [x for x in b["l"] if not x["hot"]]
+                if self.quiet(now) or not cool or now - cool[0]["t"] < group:
+                    cool = []
+                more = b["more"] if cool else 0
+            for l, n in ((hot, 0), (cool, more)):
+                for part in ([x] for x in l) if name == "webhook" else [l] if l else ():
+                    if not self._deliver(name, b, part, n, now):
+                        break
+                if b["wait"] > now:
+                    break
+
+    def _deliver(self, name, b, l, more, now):
+        x, lang = l[0], self._lang()
+        if name == "webhook" or len(l) == 1 and not more and now - x["t"] < 120:
+            err, again = self._post(name, lambda to: payload(name, to, x["kind"], x["sev"], x["data"], x["over"], lang))
+        else:
+            err, again = self._post(name, lambda to: digest(name, to, l, more, lang))
+        with self.lock:
+            if again:
+                b["fails"] += 1
+                b["wait"] = now + min(600, 60 * 2 ** (b["fails"] - 1))
+                return False
+            b["l"] = [y for y in b["l"] if not any(y is z for z in l)]
+            b["more"] -= more
+            b["fails"] = b["wait"] = 0
+        return True
+
+    def _lang(self):
+        return "fr" if self.conf["lang"] == "fr" else "en"
+
+    def _post(self, name, build):
+        """(motif d'échec ou None, panne passagère). L'adresse porte parfois un secret : elle ne figure dans aucun motif."""
+        c = self.conf["alerts"]["channels"][name]
+        try:
+            self._call("POST", *build(c if name == "telegram" else c["url"]))
+        except Exception as x:
+            self.errors[name] = self._why(name, x)
+            st = x.status if isinstance(x, HttpError) else 0
+            return self.errors[name], st == 429 or st >= 500 or self.errors[name] == "unreachable"
+        self.errors.pop(name, None)
+        return None, False
+
+    @staticmethod
+    def _why(name, x):
+        return name == "telegram" and isinstance(x, HttpError) and SAID.get(x.status) or code(x)
+
+    @staticmethod
+    def _call(method, url, head, body):
         i = url.index("/", 8) if "/" in url[8:] else len(url)
         c = Client(url[:i], timeout=8, pin="ca")
         try:
-            c.send("POST", url[i:] or "/", body, {"User-Agent": "netstat-ubi", **head})
-            self.errors.pop(name, None)
-        except Exception as x:
-            self.errors[name] = code(x)
+            return c.send(method, url[i:] or "/", body, {"User-Agent": "netstat-ubi", **head})
         finally:
             c.close()
-        return self.errors.get(name)
+
+    def send(self, name, kind, sev, data, resolved):
+        return self._post(name, lambda to: payload(name, to, kind, sev, data, resolved, self._lang()))[0]
+
+    def chats(self):
+        """Discussions qui ont écrit au bot Telegram depuis un jour, la plus récente d'abord."""
+        c = self.conf["alerts"]["channels"]["telegram"]
+        if not c["token"]:
+            return {"ok": False, "error": "missing"}
+        try:
+            l, got = json.loads(self._call("GET", f"{TELEGRAM}/bot{c['token']}/getUpdates", {}, None))["result"], {}
+            for u in reversed(l):
+                for k in ("message", "edited_message", "channel_post", "my_chat_member"):
+                    d = u.get(k) if isinstance(u, dict) else None
+                    if d:
+                        d = d["chat"]
+                        name = d.get("title") or " ".join(filter(None, (d.get("first_name"), d.get("last_name")))) or d.get("username") or str(d["id"])
+                        got.setdefault(str(int(d["id"])), str(name)[:60])
+        except Exception as x:
+            return {"ok": False, "error": self._why("telegram", x)}
+        return {"ok": True, "chats": [{"id": i, "name": n} for i, n in got.items()][:20]}
 
     def loop(self, stop):
-        while not stop.is_set():
+        while not stop.wait(.5):
             try:
-                self.send(*self.q.get(timeout=.5))
-            except queue.Empty:
-                pass
+                self.flush()
+            except Exception as x:
+                print("alertes : envoi interrompu,", type(x).__name__, flush=True)

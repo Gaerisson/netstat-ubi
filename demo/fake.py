@@ -235,6 +235,16 @@ def serve(reply):
     return f"http://127.0.0.1:{s.server_port}"
 
 
+def telegram(method, path, body):
+    """Faux Telegram : accepte n'importe quel jeton, écrit les messages dans le journal de la démonstration."""
+    if path.endswith("/getUpdates"):
+        return 200, {"ok": True, "result": [{"update_id": 1, "message": {"chat": {"id": -1002, "title": "Famille"}}}, {"update_id": 2, "message": {"chat": {"id": 42, "first_name": "Camille"}}}]}
+    if str(body.get("chat_id")) not in ("42", "-1002"):
+        return 400, {"ok": False, "description": "Bad Request: chat not found"}
+    print("Telegram →", json.dumps(body, ensure_ascii=False), flush=True)
+    return 200, {"ok": True, "result": {}}
+
+
 def traffic(net, dns, port, stop, rate=5):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     while not stop.wait(R.expovariate(rate)):

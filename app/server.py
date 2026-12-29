@@ -223,6 +223,7 @@ class App:
     def _watcher(self):
         while not self.stop.wait(5):
             self._guard(self.watch)
+            self._guard(self.auditor.weekly)
 
     def _closer(self):
         while not self.stop.wait(self.every):
@@ -507,7 +508,7 @@ class App:
         if name == "monitor":
             return self._test_monitor(b)
         if name in self.conf["alerts"]["channels"]:
-            if not self.conf["alerts"]["channels"][name]["url"]:
+            if not self.notifier.ready(self.conf["alerts"]["channels"][name]):
                 return {"ok": False, "error": "missing"}
             err = self.notifier.send(name, "test", "info", {}, False)
             return {"ok": not err, "error": err}
@@ -1494,6 +1495,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise Bad("invalid", "items")
             app.alerts.ack(l)
             return self._send(200, {"wall": app.alerts.wall()})
+        if path == "/api/chats":
+            return self._send(200, app.notifier.chats())
         if path == "/api/test":
             return self._send(200, app.test(b))
         if path == "/api/trust":
