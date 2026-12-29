@@ -36,6 +36,7 @@ from .kinds import kind
 from .plan import review
 from .modules.detect import Detect, address
 from .modules.frp import Frp
+from .modules.intel import Intel
 from .modules.kuma import Kuma
 from .modules.monitor import Monitors, aimed, probe
 from .modules.npm import Npm
@@ -65,9 +66,9 @@ CSP = ("default-src 'none';script-src 'self';style-src 'self';img-src 'self' dat
 SAMPLE, MAX_STREAMS, SESSION, BODY, EVENTS = 40, 20, 7 * 86400, 65536, 1 << 20
 SPEED = 256 << 20        # plus gros envoi d'un essai de débit
 SOURCES = ("unifi", "adguard", "ha")
-MODULES = ("kuma", "npm", "frp", "portainer", "outages")            # facultatifs, éteints par défaut
+MODULES = ("kuma", "npm", "frp", "portainer", "outages", "intel")            # facultatifs, éteints par défaut
 SECRET = {"unifi": "key", "adguard": "password", "ha": "token", "kuma": "key", "proxmox": "token", "npm": "password", "frp": "password", "portainer": "key"}
-LABEL = {"unifi": "UniFi", "adguard": "AdGuard Home", "ha": "Home Assistant", "kuma": "Uptime Kuma", "proxmox": "Proxmox", "npm": "Nginx Proxy Manager", "frp": "FRP", "portainer": "Portainer", "outages": "Pages d'état / Status pages"}
+LABEL = {"unifi": "UniFi", "adguard": "AdGuard Home", "ha": "Home Assistant", "kuma": "Uptime Kuma", "proxmox": "Proxmox", "npm": "Nginx Proxy Manager", "frp": "FRP", "portainer": "Portainer", "outages": "Pages d'état / Status pages", "intel": "Listes de réputation / Reputation lists"}
 GEO, GEO_MAX = "dbip-country-lite.csv.gz", 30 << 20
 EMPTY = {"gateway": None, "wans": [], "aps": [], "switches": [], "clients": [], "wifi": {}, "vpn": None, "health": {}}
 CSV = (("t", "time"), ("k", "source"), ("s", "direction"), ("b", "blocked"), ("src", "from"), ("sp", "from_port"), ("dst", "to"), ("p", "to_port"),
@@ -237,12 +238,19 @@ class App:
         own = [urlsplit(self.conf[s]["url"]).hostname for s in ("adguard", "unifi") if self.conf[s]["enabled"]]
         self.dns.refresh([c["ip"] for c in self.raw_net()[0]["clients"] if c["ip"] and not c["name"]], [(h, 53) for h in dict.fromkeys(own) if h])
 
+    def habits_check(self):
+        self.threats.habits.check({c["id"]: c["ip"] for c in self.net()["clients"] if c["ip"]})
+
     def _slower(self):
+        habit = time.time()
         while not self.stop.is_set():
             self.wake.wait(30)
             self.wake.clear()
             if not self.stop.is_set():
                 self._guard(self.slow)
+                if time.time() - habit >= 600:
+                    habit = time.time()
+                    self._guard(self.habits_check)
                 self.stop.wait(1)
 
     # --- réglages à chaud ---
@@ -255,11 +263,13 @@ class App:
     def _make(self, name, c, on_pin=None, pin=None, period=None):
         if name == "outages":
             return Outages(c["apps"], c["pages"], self._apps_seen, fetch=self.fetch.get(name))
+        if name == "intel":
+            return Intel(c["key"], self.data, fetch=self.fetch.get(name), changed=self.threats.replay)
         k = {"fetch": self.fetch.get(name), "pin": c["pin"] if pin is None else pin, "on_pin": on_pin, "period": period}
         if name == "unifi":
             return Gateway(c["url"], c["key"], c["site"], **k)
         if name == "adguard":
-            return AdGuard(c["url"], c["user"], c["password"], self.store, self.domains, **k)
+            return AdGuard(c["url"], c["user"], c["password"], self.store, self.domains, threats=self.threats, **k)
         if name == "kuma":
             return Kuma(c["url"], c["key"], page=c["page"], **k)
         if name.startswith("proxmox"):
@@ -280,7 +290,7 @@ class App:
             for name in SOURCES + MODULES:
                 c, old = conf[name], self.run.get(name)
                 period = conf["refresh"].get(name)
-                sig = dumps([{k: v for k, v in c.items() if k != "pin"}, period]) if c["enabled"] and c.get("url", True) else None
+                sig = dumps([{k: v for k, v in c.items() if k not in ("pin", "ok")}, period]) if c["enabled"] and c.get("url", True) else None
                 if old and old[0] == sig and name not in force:
                     continue
                 if old:
@@ -289,10 +299,14 @@ class App:
                     if name == "unifi":
                         self.isp = {"t": 0, "w": []}
                         self.isp_log.clear()
+                    if name == "intel":
+                        self.threats.intel = None
                 if sig:
                     stop = threading.Event()
                     # une ancienne source qui finit son dernier appel ne doit plus rien écrire dans les réglages
                     self.run[name] = (sig, self._make(name, c, lambda v, n=name, s=stop: s.is_set() or conf.pin(n, v), period=period), stop)
+                    if name == "intel":
+                        self.threats.intel = self.run[name][1]
                     if self.started:
                         self._launch(name)
             pve = {"proxmox:" + k: c for k, c in conf["proxmox"].items() if c["enabled"] and c["url"]}
@@ -639,6 +653,11 @@ class App:
         r = self.source("outages")
         return [] if not r else r.net and [x for x in r.net["rows"]]
 
+    def _intel(self):
+        """Listes périmées ; None tant que le module allumé n'a rien lu."""
+        r = self.source("intel")
+        return [] if not r else None if r.net is None else r.stale()
+
     def modules(self):
         """Dernière lecture de chaque module allumé ; un module éteint n'apparaît pas."""
         return self._modules(lambda r: {"net": r.net})
@@ -740,7 +759,7 @@ class App:
             "lan_out": out, "burst": burst, "silent": now - max(self.syslog.last or 0, self.t0) if self.syslog.senders else 0,
             "sources": {self._label(k): s[1].retry.error for k, s in list(self.run.items())},
             "monitors": {"down": self.monitors.down(), "certs": self.monitors.certs() + self._certs()},
-            "outages": self._outages(),
+            "outages": self._outages(), "intel": self._intel(),
             "threats": [{**r, "name": names.get(r["src"])} for r in found], "disk": bool(self.store.error)})
 
     def _found(self):
@@ -748,7 +767,7 @@ class App:
         t = self.threats
         for k in t.limits:
             t.limits[k] = max(2, int(self.alerts.rule(k)["value"] or t.limits[k]))
-        t.trust = set(self.conf["alerts"]["normal"])
+        t.trust, t.normal = set(self.conf["alerts"]["normal"]), set(self.conf["intel"]["ok"])
         found = t.take()
         self.threat_n = self.store.threat_count()
         return found
@@ -778,7 +797,8 @@ class App:
     def threat_rows(self):
         names, rows = self.names(), self.store.threats()
         ips = {i for r in rows for i in (r["src"], r["data"].get("dst")) if i}
-        return {"rows": rows, "hosts": self.hosts(ips, names), "normal": [{"ip": i, "name": names.get(i, "")} for i in self.conf["alerts"]["normal"]]}
+        return {"rows": rows, "hosts": self.hosts(ips, names), "normal": [{"ip": i, "name": names.get(i, "")} for i in self.conf["alerts"]["normal"]],
+                "ok": self.conf["intel"]["ok"], "inbound": self.threats.inbound, "on": bool(self.source("intel"))}
 
     # --- lecture ---
     def message(self, v, seen, bins):

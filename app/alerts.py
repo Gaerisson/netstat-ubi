@@ -12,7 +12,9 @@ RULES = {
     "ap_down": ("warn", None, 60), "new_dev": ("info", None, 0), "lan_out": ("bad", None, 0), "burst": ("warn", 600, 0), "silent": ("warn", 15, 0),
     "source": ("warn", None, 120), "disk": ("bad", None, 0), "mon_down": ("bad", None, 0), "cert_exp": ("warn", 14, 0), "outage": ("warn", 2, 0),
     "scan": ("warn", 15, 0), "sweep": ("warn", 20, 0), "inner": ("bad", 20, 0), "flood": ("bad", 3000, 0), "risky": ("warn", None, 0), "ips": ("warn", None, 0),
+    "c2": ("bad", None, 0), "malware": ("bad", None, 0), "beacon": ("warn", None, 0), "spam": ("warn", None, 0), "dga": ("warn", 30, 0), "exfil": ("warn", 5, 0), "intel_old": ("warn", None, 0),
 }
+NAMES = {"feodo": "Feodo Tracker", "drop4": "Spamhaus DROP (IPv4)", "drop6": "Spamhaus DROP (IPv6)", "urlhaus": "URLhaus", "threatfox": "ThreatFox"}
 TEXT = {
     "fr": {"wan_down": "Connexion Internet coupée : {name}", "wan_switch": "Internet passe maintenant par {name}", "wan_lat": "Latence élevée sur {name} : {value} ms",
            "gw_cpu": "Processeur de la passerelle à {value} %", "gw_temp": "Passerelle à {value} °C", "ap_down": "Équipement hors ligne : {name}",
@@ -22,6 +24,10 @@ TEXT = {
            "scan": "Balayage de ports par {name} : {count} ports essayés, dont au moins un ouvert", "sweep": "Balayage d'adresses par {name} sur le port {port}",
            "inner": "{name} explore le réseau : {count} cibles en quelques minutes", "flood": "Rafale entrante : {value} connexions en une minute, {sources} sources",
            "risky": "{name} contacte pour la première fois {dst} sur le port {port}", "ips": "Menace vue par la passerelle, non bloquée : {name}",
+           "c2": "{name} cherche à joindre {dst}, adresse signalée malveillante", "malware": "{name} demande {dom}, domaine signalé malveillant",
+           "beacon": "{name} contacte {dst} à intervalles réguliers", "spam": "{name} contacte de nombreux serveurs de courrier (port 25)",
+           "dga": "{name} demande des domaines inexistants : {count} en peu de temps", "exfil": "Envoi inhabituel par {name} : {value} Go",
+           "intel_old": "Liste de réputation trop ancienne : {name}",
            "test": "Message d'essai : les alertes arrivent bien", "over": "Terminé : "},
     "en": {"wan_down": "Internet connection down: {name}", "wan_switch": "Internet now goes through {name}", "wan_lat": "High latency on {name}: {value} ms",
            "gw_cpu": "Gateway processor at {value}%", "gw_temp": "Gateway at {value} °C", "ap_down": "Equipment offline: {name}",
@@ -31,6 +37,10 @@ TEXT = {
            "scan": "Port scan by {name}: {count} ports tried, at least one open", "sweep": "Address sweep by {name} on port {port}",
            "inner": "{name} is probing the network: {count} targets within minutes", "flood": "Inbound burst: {value} connections within a minute, {sources} sources",
            "risky": "{name} contacts {dst} on port {port} for the first time", "ips": "Threat seen by the gateway, not blocked: {name}",
+           "c2": "{name} is trying to reach {dst}, an address reported as malicious", "malware": "{name} is asking for {dom}, a domain reported as malicious",
+           "beacon": "{name} contacts {dst} at regular intervals", "spam": "{name} contacts many mail servers (port 25)",
+           "dga": "{name} is asking for domains that do not exist: {count} in a short time", "exfil": "Unusual upload by {name}: {value} GB",
+           "intel_old": "Reputation list too old: {name}",
            "test": "Test message: alerts are getting through", "over": "Over: "},
 }
 
@@ -172,6 +182,11 @@ class Alerts:
         for x in o or ():
             if x["level"] >= max(1, v("outage")):
                 on["outage", x["id"]] = {"name": x["name"], "value": x["level"]}
+        o = f.get("intel", ())
+        if o is None:
+            blind.add("intel_old")
+        for x in o or ():
+            on["intel_old", x["id"]] = {"name": NAMES.get(x["id"], x["id"])}
         return on, blind
 
     def check(self, f):

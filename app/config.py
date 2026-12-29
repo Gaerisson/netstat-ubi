@@ -104,6 +104,12 @@ def _match(rx):
 
 
 _ip = lambda v: str(ipaddress.ip_address(v))
+def _place(v):
+    """Destination : une adresse ou un nom de domaine."""
+    try:
+        return _ip(_text(253)(v))
+    except ValueError:
+        return _match(r"(?=.{3,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}")(v.lower() if isinstance(v, str) else v)
 _ip4 = lambda v: str(ipaddress.IPv4Address(v)) if isinstance(v, str) else _bool(None)
 def _page(v):
     """Nom d'une page de statut Uptime Kuma, ou son adresse complète collée telle quelle."""
@@ -182,6 +188,7 @@ SCHEMA = {
     "frp": {"enabled": _bool, "url": _url, "user": _text(100), "password": _text(300)}, "portainer": {"enabled": _bool, "url": _url, "key": _text(300)},
     "outages": {"enabled": _bool, "apps": Map(_match(r"[a-z0-9_-]{1,40}"), {"show": _one("always", "never")}, 200),
                 "pages": Map(_slug, {"name": _text(60), "url": _url}, 20, {"name": "", "url": ""})},
+    "intel": {"enabled": _bool, "key": _text(300), "ok": _list(_place, 200)},
     "monitors": Map(_slug, {"name": _text(60), "kind": _one("ping", "tcp", "http", "dns", "cert"), "target": _target, "port": _num(0, 65535),
                             "every": _num(20, 3600), "timeout": _num(1, 30), "retries": _num(0, 10), "on": _bool, "pause": _bool,
                             "dev": _text(60), "expect": _text(100)}, 100,
@@ -207,7 +214,7 @@ SCHEMA = {
     "overview": _list(_panel, 40), "views": _list(_view, 50), "hosts": _list(_host, 20),
 }
 SECRETS = (("events", "key"), ("unifi", "key"), ("actions", "key"), ("actions", "code"), ("adguard", "password"), ("ha", "token"),
-           ("kuma", "key"), ("proxmox", "*", "token"), ("npm", "password"), ("frp", "password"), ("portainer", "key"),
+           ("kuma", "key"), ("proxmox", "*", "token"), ("npm", "password"), ("frp", "password"), ("portainer", "key"), ("intel", "key"),
            ("alerts", "channels", "ntfy", "url"), ("alerts", "channels", "discord", "url"), ("alerts", "channels", "webhook", "url"),
            ("switches", "*", "community"), ("switches", "*", "password"))
 
@@ -235,7 +242,7 @@ DEFAULT = {
     "proxmox": {},
     "npm": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""},
     "frp": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""}, "portainer": {"enabled": False, "url": "", "key": "", "pin": ""}, "monitors": {},
-    "outages": {"enabled": False, "apps": {}, "pages": {}},
+    "outages": {"enabled": False, "apps": {}, "pages": {}}, "intel": {"enabled": False, "key": "", "ok": []},
     "syslog": {"senders": []}, "refresh": {"ui": 1, "unifi": 10, "adguard": 3, "isp": 2}, "keep": {"hours": 24, "mb": 1024},
     "wans": {}, "devices": {}, "plan": {"ranges": {}, "ok": {}}, "topo": {"nodes": {}, "links": {}}, "switches": {}, "overview": [], "views": [], "hosts": [],
     "audit": {"on": True, "hour": 3, "nets": []},     # contrôles de sécurité de la nuit : rien tant qu'aucun réseau n'est choisi

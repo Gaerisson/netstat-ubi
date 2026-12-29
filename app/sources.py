@@ -102,13 +102,13 @@ class AdGuard(Poller):
     period = 3
     PAGES = 5
 
-    def __init__(self, url, user, password, store, domains, fetch=None, period=None, pin="", on_pin=None):
+    def __init__(self, url, user, password, store, domains, fetch=None, period=None, pin="", on_pin=None, threats=None):
         super().__init__(period)
         auth = base64.b64encode(f"{user}:{password}".encode()).decode()
         self.fetch = fetch or Client(url, {"Authorization": "Basic " + auth} if user else {}, pin=pin, on_pin=on_pin)
         self.store, self.domains, self.seen, self.missed = store, domains, OrderedDict(), 0
         self.start = max(store.last_dns() / 1000, time.time() - 900)
-        self.first = True
+        self.first, self.threats = True, threats
 
     def poll(self):
         new, older, joined = [], None, False
@@ -153,9 +153,14 @@ class AdGuard(Poller):
         rules = it.get("rules") or []
         if b and rules:
             z += " " + str(rules[0].get("text", ""))[:120]
+        nx = it.get("status") == "NXDOMAIN"
+        if nx:
+            z += " NXDOMAIN"
         self.store.add({"t": int(t * 1000), "r": int(time.time() * 1000), "k": "dns", "s": "dns", "b": b, "src": client, "sp": None, "dst": "",
                         "p": 53, "pr": "DNS", "rule": REASON.get(reason, "dns:list") if b else "dns:ok", "z": z, "redir": 0,
                         "dom": dom, "sure": 1, "ms": ms})
+        if self.threats:
+            self.threats.dns(client, dom, b, nx)
         if not b:
             for a in it.get("answer") or []:
                 if isinstance(a, dict) and a.get("type") in ("A", "AAAA") and isinstance(a.get("value"), str):

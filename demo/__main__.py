@@ -45,7 +45,10 @@ def history(app, net, hours=24):
     seen = [("scan", "198.51.100.9", "warn", 6, .4, 214, {"count": 46, "ports": [21, 22, 23, 80, 443, 445, 2222, 3389, 5060, 8080], "open": [443], "way": "in"}),
             ("sweep", "198.51.100.70", "info", 15, .2, 61, {"count": 22, "port": 23, "open": [], "way": "in"}),
             ("inner", "192.0.2.23", "bad", 2, .3, 38, {"count": 24, "port": 445, "open": [445], "way": "lan"}),
-            ("risky", "192.0.2.25", "warn", 4, .1, 3, {"dst": "198.51.100.44", "port": 23, "dom": "", "cc": app.geo.get("198.51.100.44"), "why": "3clear", "name": "198.51.100.44:23"})]
+            ("risky", "192.0.2.25", "warn", 4, .1, 3, {"dst": "198.51.100.44", "port": 23, "dom": "", "cc": app.geo.get("198.51.100.44"), "why": "3clear", "name": "198.51.100.44:23"}),
+            ("c2", "192.0.2.23", "bad", 1, .4, 6, {"name": "198.51.100.77", "dst": "198.51.100.77", "dom": "", "port": 443, "blocked": 0, "missing": 0, "list": "feodo", "why": "QakBot", "date": time.strftime("%Y-%m-%d")}),
+            ("malware", "192.0.2.25", "warn", 3, .1, 2, {"name": "telechargement.example", "dst": "", "dom": "telechargement.example", "port": 53, "blocked": 1, "missing": 0, "list": "urlhaus", "why": "malware_download", "date": time.strftime("%Y-%m-%d")}),
+            ("beacon", "192.0.2.25", "warn", 5, 3, 1, {"name": "relais.example", "dst": "relais.example", "port": 443, "every": 600, "count": 36})]
     for kind, src, sev, h, long, n, d in seen:
         app.store.threat_put({"i": None, "kind": kind, "src": src, "sev": sev, "first": int((now - h * 3600) * 1000), "last": int((now - (h - long) * 3600) * 1000), "n": n, "data": d, "done": 0})
     app.threat_n = app.store.threat_count()

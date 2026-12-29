@@ -84,6 +84,13 @@ class Conf(Base):
         c = self.new(); self.assertEqual(c.senders(), []); c.update({"unifi": {"url": "https://192.168.1.1:443", "key": "k"}})
         self.assertEqual(c.senders(), ["192.168.1.1"]); c.update({"syslog": {"senders": ["10.0.0.1"]}}); self.assertEqual(c.senders(), ["192.168.1.1", "10.0.0.1"])
 
+    def test_the_reputation_lists_are_off_and_their_key_stays_hidden(self):
+        c = self.new(); self.assertEqual(c["intel"], {"enabled": False, "key": "", "ok": []})
+        c.update({"intel": {"enabled": True, "key": "abc", "ok": ["45.66.77.88", "Evil.Example", "2001:DB8::1"]}})
+        self.assertEqual(c["intel"]["ok"], ["45.66.77.88", "evil.example", "2001:db8::1"]); self.assertIs(c.public()["intel"]["key"], True)
+        for bad in ("pas un nom", "http://a.example", "", "1.2.3.4/24", "a", 5):
+            with self.subTest(bad=bad), self.assertRaises(Bad): c.update({"intel": {"ok": [bad]}})
+
 
 if __name__ == "__main__": unittest.main()
 

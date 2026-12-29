@@ -619,6 +619,36 @@ class Store:
         return self._read("select src,dst,p,x,sum(n) n,max(t) t from ev where t>? and k='fw' and b=0 and x>='2' group by case s when 'in' then dst else src end,p,x order by t desc limit 100",
                           (int((self.clock() - DAY) * 1000),))
 
+    def contacts(self, seconds):
+        """Destinations sorties et noms demandés sur la période, une ligne chacun, du plus ancien au plus récent."""
+        t, q = int((self.clock() - seconds) * 1000), "select k,src,{0} name,p,b,{1} nx,max(t) t from ev where t>? and k='{2}' {3} group by src,{0},b,nx"
+        return sorted((dict(r) for a in (("dst", "0", "fw", "and s='out'"), ("dom", "z like '%NXDOMAIN'", "dns", ""))
+                       for r in self._read(q.format(*a), (t,), budget=20)), key=lambda r: r["t"])
+
+    def habit(self, dev, key):
+        """Habitude d'un appareil qui n'est pas une destination (envoi de courriel…), gardée comme les classements."""
+        with self.lock:
+            i = (int(self.clock() // 3600), dev, "m", key, 0)
+            self.roll[i] = self.roll.get(i, 0) + 1
+
+    def habits(self, k):
+        """{(appareil, clé): première heure vue, en secondes}, passages autorisés seulement."""
+        out = {(r["dev"], r["key"]): r["h"] for r in self._read("select dev,key,min(h) h from roll where k=? and b=0 and n>0 group by dev,key", (k,), budget=20)}
+        with self.lock:
+            for (h, dev, kind, key, b), n in self.roll.items():
+                if kind == k and not b and n > 0:
+                    out[dev, key] = min(h, out.get((dev, key), h))
+        return {x: h * 3600 for x, h in out.items()}
+
+    def sent_days(self, days):
+        """Octets envoyés par appareil et par journée glissante : {appareil: {0: dernières 24 h, 1: la veille…}}."""
+        out, now = {}, int(self.clock() // VOL)
+        for (m, i), _, tx in self._vols(days * DAY):
+            d = out.setdefault(i, {})
+            j = max(0, now - m) // (DAY // VOL)
+            d[j] = d.get(j, 0) + tx
+        return out
+
     def opened_at(self):
         h = self._read("select min(h) h from hour")[0]["h"]
         return h * 3600 if h else None

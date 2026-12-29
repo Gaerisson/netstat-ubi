@@ -69,3 +69,13 @@ class Target(unittest.TestCase):
         self.assertIsNone(f(kind="flood", src="", data={"value": 900}))
         self.assertIsNone(f(kind="inner", src="192.168.9.20", data={"dst": "192.168.9.5", "way": "lan", "ports": [1, 2]}))
         self.assertIsNone(f(kind="ips", src="198.51.100.9", data={"dst": "192.168.9.5", "port": 80, "blocked": 1}))
+
+    def test_suspect_devices(self):
+        f = lambda kind, **d: self.run_js(f"remedy({json.dumps({'kind': kind, 'src': '192.168.9.20', 'data': d})})")
+        x = f("c2", name="45.66.77.88", dst="45.66.77.88", dom="", port=443)
+        self.assertEqual((x["what"], x["values"]["ip"], x["device"], x["way"]), ("ip", "45.66.77.88", "192.168.9.20", "out"))
+        for kind, d in (("malware", {"name": "evil.example", "dst": "", "dom": "evil.example"}), ("beacon", {"name": "evil.example", "dst": "evil.example", "port": 443})):
+            with self.subTest(kind=kind): x = f(kind, **d); self.assertEqual((x["what"], x["values"]), ("domain", {"domain": "evil.example"}))
+        self.assertEqual(f("beacon", dst="45.66.77.88", port=443)["values"]["ip"], "45.66.77.88")
+        x = f("spam", dst="45.66.77.88", port=25); self.assertEqual((x["what"], x["values"]), ("port", {"port": "25"}))
+        self.assertIsNone(f("dga", count=80, doms=["a.example"])); self.assertIsNone(f("exfil", value=12, usual=1)); self.assertIsNone(f("malware", dom="evil.example", blocked=True))

@@ -42,6 +42,20 @@ class Check(Kit):
         self.assertEqual(text("outage", {"name": "Discord", "value": 2}, "fr"), "Panne signalée chez Discord")
         self.conf.update({"alerts": {"rules": {"outage": {"value": 1}}}}); self.assertEqual(self.tick(outages=f(1)), ["outage"])
 
+    def test_malware_findings_have_words_in_both_languages(self):
+        cases = {"c2": ({"dst": "45.66.77.88"}, "45.66.77.88"), "malware": ({"dom": "evil.example"}, "evil.example"), "beacon": ({"dst": "45.1.1.1", "every": 60}, "45.1.1.1"),
+                 "spam": ({"dst": "1.2.3.4", "port": 25}, "25"), "dga": ({"count": 41}, "41"), "exfil": ({"value": 12, "usual": 0.5}, "12")}
+        for kind, (data, seen) in cases.items():
+            for lang in ("fr", "en"):
+                t = text(kind, {**data, "name": "Tablette"}, lang)
+                with self.subTest(kind=kind, lang=lang):
+                    self.assertIn(seen, t); self.assertIn("Tablette", t); self.assertNotIn("infect", t.lower())
+
+    def test_an_old_reputation_list_alerts_until_it_is_read_again(self):
+        f = [{"id": "feodo", "ok": 1}]
+        self.assertEqual(self.tick(intel=f), ["intel_old"]); self.assertIn("Feodo", text("intel_old", self.a.active()[0]["data"], "fr"))
+        self.assertEqual(self.tick(intel=None), ["intel_old"]); self.assertEqual(self.tick(intel=[]), [])
+
     def test_certificates_warn_under_the_threshold_only(self):
         f = lambda n: {"down": [], "certs": [{"id": "a", "name": "site.test", "days": n}]}
         self.assertEqual(self.tick(monitors=f(15)), []); self.assertEqual(self.tick(monitors=f(14)), ["cert_exp"])

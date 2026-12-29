@@ -6,6 +6,7 @@ import { editView } from "./live.js";
 import { describe } from "./view.js";
 import { switches } from "../switches.js";
 import { outages } from "../outages.js";
+import { intel } from "../intel.js";
 import { seg } from "../panels.js";
 import { sample } from "../wall.js";
 
@@ -251,6 +252,7 @@ const SECTIONS = {
   frp: [() => "FRP", "link", () => source("frp")],
   kuma: [() => "Uptime Kuma", "pulse", () => source("kuma")],
   outages: [() => L("Services en ligne", "Online services"), "globe", () => outages()],
+  intel: [() => L("Listes de réputation", "Reputation lists"), "lock", () => intel()],
   packets: [() => L("Paquets", "Packets"), "packets", () => packets()],
   internet: [() => L("Accès Internet", "Internet connections"), "cable", () => {
     const w = S.net?.wans?.length ? S.net.wans : Object.keys(S.conf.wans).map(id => ({ id }));

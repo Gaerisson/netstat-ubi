@@ -138,3 +138,76 @@ class Served(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Lists:
+    """Listes déjà lues : seules les réponses comptent ici."""
+    def __init__(self, ips=(), doms=()): self.i, self.d = set(ips), set(doms)
+    def ip(self, a): return {"list": "feodo", "why": "Emotet", "date": "2026-12-28"} if a in self.i else None
+    def dom(self, d): return {"list": "threatfox", "why": "Remcos", "date": "2026-12-28"} if d in self.d else None
+
+
+BADIP, BADDOM = "45.66.77.88", "bad.example"
+
+
+class Listed(Base):
+    def make(self):
+        t = super().make(); t.intel = Lists([BADIP], [BADDOM]); return t
+
+    def out(self, b=0, dst=BADIP): return ev(src=CAM, dst=dst, p=443, s="out", b=b, x="")
+    def dns(self, dom=BADDOM, b=0, nx=False): self.now += 1; self.t.dns(CAM, dom, b, nx); return self.t.take()
+
+    def test_a_connection_to_a_listed_address_is_serious_and_carries_the_proof(self):
+        r, = self.feed([self.out()])
+        self.assertEqual((r["kind"], r["src"], r["sev"]), ("c2", CAM, "bad"))
+        self.assertEqual({k: r["data"][k] for k in ("name", "dst", "port", "list", "why", "date", "blocked")},
+                         {"name": BADIP, "dst": BADIP, "port": 443, "list": "feodo", "why": "Emotet", "date": "2026-12-28", "blocked": 0})
+
+    def test_a_blocked_connection_is_only_to_check(self):
+        self.assertEqual([r["sev"] for r in self.feed([self.out(b=1)])], ["warn"])
+
+    def test_a_blocked_then_passed_connection_is_announced_again(self):
+        self.feed([self.out(b=1)]); r, = self.feed([self.out()])
+        self.assertEqual((r["sev"], r["data"]["blocked"]), ("bad", 0))
+        self.assertEqual(self.feed([self.out(b=1)]), []); self.assertEqual((r["sev"], r["data"]["blocked"]), ("bad", 0))
+        self.assertEqual(len(self.st.threats()), 1)
+
+    def test_a_listed_domain_is_serious_unless_blocked_or_missing(self):
+        self.assertEqual([r["sev"] for r in self.dns(nx=True)], ["warn"])
+        r, = self.dns(); self.assertEqual((r["kind"], r["sev"], r["data"]["dom"]), ("malware", "bad", BADDOM))
+
+    def test_clean_destinations_and_a_missing_module_say_nothing(self):
+        self.assertEqual(self.feed([self.out(dst="8.8.8.8")]) + self.dns("good.example"), [])
+        self.t.intel = None
+        self.assertEqual(self.feed([self.out()]) + self.dns(), [])
+
+    def test_a_device_said_normal_does_not_hide_a_listed_address_but_a_normal_destination_does(self):
+        self.t.trust = {CAM}; self.assertEqual(len(self.feed([self.out()])), 1)
+        self.t.normal = {BADIP, BADDOM}; self.now += 2 * 86400
+        self.assertEqual(self.feed([self.out()]) + self.dns(), [])
+
+    def test_an_incoming_listed_address_is_counted_without_a_finding(self):
+        self.assertEqual(self.feed([ev(src=BADIP), ev(src=BADIP), ev()]), [])
+        self.assertEqual(self.t.inbound, 2); self.assertEqual(self.st.threats(), [])
+
+
+class Replay(Listed):
+    def past(self, days=1, b=0, dom="", dst="45.1.1.1", z=""):
+        t = int((self.now - days * 86400) * 1000)
+        self.st.add({**ev(src=CAM, dst=dst, p=443, s="dns" if dom else "out", b=b, x=""), "k": "dns" if dom else "fw", "t": t, "r": t, "rule": "", "z": z, "redir": 0, "dom": dom, "sure": 1, "ms": None})
+        self.st.flush(True); return t
+
+    def test_history_is_compared_after_an_update_with_its_own_date(self):
+        t = self.past(3); self.t.replay(); self.assertEqual(self.t.take(), [])
+        self.t.intel = Lists(["45.1.1.1"]); self.t.replay(); r, = self.t.take()
+        self.assertEqual((r["kind"], r["sev"], r["first"], r["last"], r["n"]), ("c2", "bad", t, t, 1))
+
+    def test_reading_again_adds_nothing_even_after_a_restart(self):
+        self.past(3); self.t.intel = Lists(["45.1.1.1"]); self.t.replay(); self.t.take(); self.t.replay()
+        self.assertEqual(self.t.take(), [])
+        self.t = self.make(); self.t.intel = Lists(["45.1.1.1"]); self.t.replay()
+        self.assertEqual((self.t.take(), len(self.st.threats()), self.st.threats()[0]["n"]), ([], 1, 1))
+
+    def test_only_seven_days_are_read_and_missing_domains_stay_moderate(self):
+        self.past(8); self.past(1, dom=BADDOM, z="A NXDOMAIN"); self.t.intel = Lists(["45.1.1.1"], [BADDOM]); self.t.replay()
+        r, = self.t.take(); self.assertEqual((r["kind"], r["sev"]), ("malware", "warn"))

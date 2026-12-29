@@ -23,6 +23,10 @@ export function remedy(f, hosts = {}, known = () => false) {
   const mine = x => local(x) || (ip(x) && known(x) ? x : ""), d = f.data || {}, here = mine(f.src), out = (what, values) => ({ action: "block", way: "out", device: here, proto: "", what, values: keep(values) });
   if (f.kind === "flood" || !ip(f.src) || d.blocked) return null;
   if (!here) return { action: "block", way: "in", device: "", proto: "", what: "ip", values: keep({ ip: f.src, country: cc(hosts[f.src]?.cc) }) };
+  if (f.kind === "dga" || f.kind === "exfil") return null;                                             // aucune destination précise à viser
+  if (f.kind === "spam") return out("port", { port: "25" });
+  const dom = f.kind === "malware" ? domain(d.dom) : f.kind === "beacon" ? domain(d.dst) : "";
+  if (dom) return out("domain", { domain: dom });
   if (ip(d.dst) && !mine(d.dst)) return out("ip", { ip: d.dst, domain: domain(d.dom), country: cc(d.cc || hosts[d.dst]?.cc), port: port(d.port) });
   return !d.dst && d.way === "out" && port(d.port) ? out("port", { port: port(d.port) }) : null;       // entre deux appareils du même réseau, la passerelle ne voit rien passer
 }

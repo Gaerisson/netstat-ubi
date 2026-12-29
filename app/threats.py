@@ -1,16 +1,19 @@
-"""Détections locales, à partir du journal du pare-feu : balayages, rafale entrante, sortie à risque jamais vue.
+"""Détections locales, à partir du journal du pare-feu et du DNS : balayages, rafale entrante, sortie à risque jamais vue,
+destinations signalées par des listes publiques, comportements inhabituels.
 
 Rien n'est bloqué ici. Un constat par type et par source, prolongé tant qu'il dure ; la mémoire est bornée.
 """
 import threading
 import time
 from collections import OrderedDict, deque
+from .habits import Habits
 from .risk import ADMIN, SHARE
 
 SCAN, SWEEP, MINUTE = 600, 300, 60          # fenêtres, en secondes
-LIMITS = {"scan": 15, "sweep": 20, "inner": 20, "flood": 3000}
-GAP = {"flood": 600, "risky": 1e12, "ips": 86400}       # silence au-delà duquel un même sujet redevient un nouveau constat
+LIMITS = {"scan": 15, "sweep": 20, "inner": 20, "flood": 3000, "dga": 30, "exfil": 5}
+GAP = {"flood": 600, "risky": 1e12, "ips": 86400, "c2": 604800, "malware": 604800}       # silence au-delà duquel un même sujet redevient un nouveau constat
 DAY = 86400
+RANK = {"info": 0, "warn": 1, "bad": 2}
 SOURCES, TRIES, KNOWN, OPEN = 4000, 400, 20000, 2000
 ANSWER = {53, 80, 123, 443, 853}            # une réponse tardive de ces services arrive sur un port au hasard : ce n'est pas un balayage
 
@@ -23,6 +26,8 @@ class Threats:
         self.rate = deque()                 # entrées de la dernière minute : (t, source)
         self.open, self.dirty, self.new = OrderedDict(), {}, []
         self.known = OrderedDict()
+        self.intel, self.normal, self.inbound = None, set(), 0      # listes (module facultatif), destinations admises, entrées venant d'une adresse listée
+        self.habits = Habits(self)
         now = clock()
         try:
             pairs, since = store.risky(), store.opened_at() or now
@@ -46,13 +51,15 @@ class Threats:
         key, ms = self._key(kind, src, data), int(now * 1000)
         r = self.open.get(key)
         if r and now - r["last"] / 1000 <= GAP.get(kind, DAY):
-            worse, old = r["sev"] == "info" and sev != "info", r["data"]
+            worse, old = RANK[sev] > RANK[r["sev"]], r["data"]
             if "open" in data:
                 data["open"] = sorted({*old.get("open", ()), *data["open"]})[:20]
             for k in ("count", "sources", "value"):
                 if k in data:
                     data[k] = max(data[k], old.get(k, 0))
-            r.update(last=ms, n=r["n"] + 1, data=data)
+            if kind in ("c2", "malware"):       # une seule connexion passée suffit : un blocage ultérieur ne l'efface pas
+                data["blocked"] = min(data["blocked"], old.get("blocked", 1))
+            r.update(last=max(ms, r["last"]), n=r["n"] + 1, data=data)
             if worse:
                 r.update(sev=sev, done=0)
         else:
@@ -71,7 +78,16 @@ class Threats:
                 self._note("ips", e["src"], "info" if e["b"] else "warn", {"name": e["name"], "dst": e["dst"], "port": e["p"], "blocked": e["b"]}, now)
                 return
             src, dst, p, way = e["src"], e["dst"], e["p"], e["s"]
-            if e["k"] != "fw" or src in self.trust:
+            if e["k"] != "fw":
+                return
+            # un appareil déclaré normal peut être piraté : seule une destination déclarée normale fait taire ces constats
+            if self.intel and way == "in":
+                self.inbound += bool(self.intel.ip(src))
+            elif way == "out":
+                self._listed("c2", src, dst, p, e["b"], False, now)
+                if not e["b"] and src not in self.trust:
+                    self.habits.fw(e, now)
+            if src in self.trust:
                 return
             if way == "in":
                 self._flood(src, now)
@@ -84,6 +100,35 @@ class Threats:
             if way == "out" and p not in ADMIN and p not in SHARE:
                 return
             self._sweeps(src, dst, p, way, not e["b"], now)
+
+    def dns(self, src, dom, blocked, missing):
+        """Demande de nom lue chez AdGuard ; `missing` : le domaine n'existe pas."""
+        now = self.clock()
+        with self.lock:
+            self._listed("malware", src, dom, 53, blocked, missing, now)
+            if missing and not blocked and src not in self.trust:
+                self.habits.missed(src, dom, now)
+
+    def _listed(self, kind, src, name, port, blocked, missing, now, past=False):
+        hit = None if not self.intel or name in self.normal else self.intel.ip(name) if kind == "c2" else self.intel.dom(name)
+        if not hit:
+            return
+        sev = "warn" if blocked or missing else "bad"
+        if past:                                # déjà compté en direct ou lors d'une lecture précédente
+            r = self.open.get((kind, src, name))
+            if r and r["last"] >= int(now * 1000) and RANK[r["sev"]] >= RANK[sev]:
+                return
+        d = {"name": name, "dst": name if kind == "c2" else "", "dom": name if kind == "malware" else "", "port": port,
+             "blocked": int(bool(blocked)), "missing": int(bool(missing)), **hit}
+        self._note(kind, src, sev, d, now)
+
+    def replay(self):
+        """Compare l'historique conservé (sept jours au plus) aux listes qui viennent de changer."""
+        if not self.intel:
+            return
+        for r in self.store.contacts(7 * DAY):
+            with self.lock:
+                self._listed("c2" if r["k"] == "fw" else "malware", r["src"], r["name"], r["p"], r["b"], r["nx"], r["t"] / 1000, True)
 
     def _flood(self, src, now):
         self.rate.append((now, src))

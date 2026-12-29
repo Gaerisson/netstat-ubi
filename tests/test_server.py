@@ -555,6 +555,40 @@ class Modules(Topology):
         self.js("POST", "/api/settings", {"outages": {"enabled": False}})
         self.assertNotIn("outages", self.js("GET", "/api/modules")[1])
 
+    def test_reputation_lists_from_the_switch_to_the_finding(self):
+        from tests.test_intel import C2, BADNET, dro, feo, tf, uh
+        asked = []
+        def fetch(name, key):
+            asked.append((name, key))
+            return {"feodo": feo(C2), "drop4": dro(BADNET), "drop6": dro("2a0e:1234::/32"), "urlhaus": uh("evil.example"), "threatfox": tf(("bad.example", "domain", 100))}[name]
+        self.app.fetch["intel"] = fetch
+        self.assertEqual(self.js("GET", "/api/settings")[1]["conf"]["intel"], {"enabled": False, "key": False, "ok": []})
+        self.assertFalse(self.js("GET", "/api/threats")[1]["on"])
+        s, r = self.js("POST", "/api/settings", {"intel": {"enabled": True, "key": "secret-abuse"}})
+        self.assertEqual((s, r["conf"]["intel"]["key"]), (200, True))
+        self.assertTrue(self.until(lambda: self.js("GET", "/api/modules")[1].get("intel", {}).get("net")))
+        self.assertEqual(sorted({n for n, _ in asked}), ["drop4", "drop6", "feodo", "threatfox", "urlhaus"])
+        self.assertNotIn("secret-abuse", json.dumps(self.js("GET", "/api/modules")[1]))
+        ev = lambda dst: {"k": "fw", "src": "192.168.1.50", "dst": dst, "p": 443, "s": "out", "b": 0, "x": "", "sp": 50000, "dom": "", "cc": ""}
+        self.app.threats.add(ev(C2)); self.app.watch()
+        t = self.js("GET", "/api/threats")[1]
+        self.assertEqual([(x["kind"], x["data"]["dst"]) for x in t["rows"] if x["src"] == "192.168.1.50"], [("c2", C2)]); self.assertTrue(t["on"])
+        # destination admise : plus rien pour elle, et les listes ne sont pas redemandées
+        n, run = len(asked), self.app.run["intel"][1]
+        self.assertEqual(self.js("POST", "/api/settings", {"intel": {"ok": ["1.10.16.9"]}})[0], 200); self.app.watch()
+        self.app.threats.add({**ev("1.10.16.9"), "src": "192.168.1.51"}); self.app.watch()
+        t = self.js("GET", "/api/threats")[1]
+        self.assertEqual(([x for x in t["rows"] if x["src"] == "192.168.1.51"], t["ok"]), ([], ["1.10.16.9"])); self.assertIs(self.app.run["intel"][1], run); self.assertEqual(len(asked), n)
+        self.assertEqual(self.js("POST", "/api/settings", {"intel": {"ok": ["pas un nom"]}})[0], 400)
+        self.js("POST", "/api/settings", {"intel": {"enabled": False}})
+        self.assertIsNone(self.app.threats.intel); self.assertNotIn("intel", self.js("GET", "/api/modules")[1])
+
+    def test_habits_receive_the_addresses_of_known_devices(self):
+        got = []
+        self.app.threats.habits = type("H", (), {"check": lambda s, ids: got.append(ids)})()
+        self.app.net = lambda: {"clients": [{"id": "a", "ip": "192.168.1.5"}, {"id": "b", "ip": ""}]}
+        self.app.habits_check(); self.assertEqual(got, [{"a": "192.168.1.5"}])
+
     def pve(self, token):
         """Un serveur Proxmox factice ; tous utilisent les mêmes numéros de machines."""
         def f(m, p, h, b):

@@ -1,5 +1,5 @@
 """Modules de la démonstration : de faux Proxmox, Nginx Proxy Manager et Uptime Kuma, et des sondes avec un passé. Tout est inventé."""
-import datetime, ipaddress, math, random, socket, threading, time
+import datetime, ipaddress, json, math, random, socket, threading, time
 from app.modules import tools
 from . import fake
 
@@ -217,7 +217,12 @@ def start(app, stop):
     said = {"www.cloudflarestatus.com": status("minor", ("Latence élevée sur une partie de l'Europe", 3), parts=("Paris", "Marseille")),
             "discordstatus.com": status("major", ("Messages envoyés avec retard", 1.2), parts=("API", "Voix", "Notifications"))}
     app.fetch["outages"] = lambda url: said.get(url.split("//")[1], status())(url)
-    app.conf.update({"monitors": checks, "proxmox": {"pve": {"enabled": True, "name": "Salon", "url": fake.serve(proxmox), "token": "demo@pam!lecture=00000000-0000-0000-0000-000000000000"},
+    today = time.strftime("%Y-%m-%d")
+    listed = {"feodo": json.dumps([{"ip_address": "45.66.77.88", "malware": "QakBot", "last_online": today}]),
+              "drop4": "\n".join(json.dumps(x) for x in ({"cidr": "45.143.200.0/22", "sblid": "SBL000001", "rir": "ripencc"}, {"type": "metadata", "records": 1})),
+              "drop6": "\n".join(json.dumps(x) for x in ({"cidr": "2a0e:b107::/32", "sblid": "SBL000002", "rir": "ripencc"}, {"type": "metadata", "records": 1}))}
+    app.fetch["intel"] = lambda name, key: listed[name].encode()
+    app.conf.update({"intel": {"enabled": True}, "monitors": checks, "proxmox": {"pve": {"enabled": True, "name": "Salon", "url": fake.serve(proxmox), "token": "demo@pam!lecture=00000000-0000-0000-0000-000000000000"},
                                  "labo": {"enabled": True, "name": "Labo", "url": fake.serve(proxmox), "token": "labo@pam!lecture=00000000-0000-0000-0000-000000000000"}},
                      "npm": {"enabled": True, "url": fake.serve(npm), "user": "demo@example.org", "password": "mot-de-passe-de-demonstration"},
                      "frp": {"enabled": True, "url": fake.serve(frp), "user": "demo", "password": "mot-de-passe-de-demonstration"},
