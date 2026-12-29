@@ -41,6 +41,16 @@ def _addr(n):
     return {"type": "IP_ADDRESS", "ipAddressFilter": {"type": "IP_ADDRESSES", "matchOpposite": False, "items": [{"type": "IP_ADDRESS" if one else "SUBNET", "value": str(n.network_address if one else n)}]}}
 
 
+def _replies(p, a, b):
+    """Cette règle montre-t-elle que les réponses de b vers a passent : elle les autorise toutes, ou porte déjà a → b sans autoriser le retour ?"""
+    act, pair, seen = p.get("action") or {}, tuple((p.get(k) or {}).get("zoneId") for k in ("source", "destination")), p.get("connectionStateFilter")
+    ip = p.get("ipProtocolScope") or {}
+    if (not p.get("enabled") or act.get("type") != "ALLOW" or (p.get("schedule") or {}).get("mode", "ALWAYS") != "ALWAYS" or p.get("ipsecFilter") or any((p.get(k) or {}).get("trafficFilter") for k in ("source", "destination"))
+            or ip.get("protocolFilter") or ip.get("ipVersion", "IPV4_AND_IPV6") != "IPV4_AND_IPV6"):
+        return False
+    return pair == (b, a) and (not seen or "ESTABLISHED" in seen) or pair == (a, b) and act.get("allowReturnTraffic") is False and (not seen or "NEW" in seen)
+
+
 class Rules:
     """À mêler à Actions : `gate`, `vital`, `clock`, `geo`, `expires` et le journal viennent de là."""
     apps = 0., {}
@@ -196,6 +206,20 @@ class Rules:
             warn = ([["self", ""]] if ip and ip == who else []) + [["vital", vital[x]] for x in (ip, show["value"]) if x in vital] + ([] if ip else [["everyone", ""]])
         return warn, (ip or show["value"]) if warn else ""
 
+    @staticmethod
+    def _create(g, body):
+        """Là où les réponses passent déjà, la passerelle refuse « autoriser le retour » : la règle est alors créée sans, si ce passage se vérifie."""
+        try:
+            return g.official("POST", "firewall/policies", body)
+        except HttpError as x:
+            if x.status != 400 or "return traffic" not in x.text.lower() or not body["action"].get("allowReturnTraffic"):
+                raise
+            a, b = (body[k]["zoneId"] for k in ("source", "destination"))
+            if not any(_replies(p, a, b) for p in g.items("firewall/policies")):
+                raise
+        body["action"]["allowReturnTraffic"] = False
+        return g.official("POST", "firewall/policies", body)
+
     def _post(self, g, body, show, about, end):
         """Création, placement en premier, puis relecture : une règle incomplète ou mal placée est retirée."""
         find = lambda: self._policy(g, name=body["name"])
@@ -203,7 +227,7 @@ class Rules:
         read = lambda: g.official("GET", order).get("orderedFirewallPolicyIds") or {}
 
         def send():
-            i = g.official("POST", "firewall/policies", body).get("id")
+            i = self._create(g, body).get("id")
             if not isinstance(i, str):
                 raise Refus("unexpected")
             o = read()

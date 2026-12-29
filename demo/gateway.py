@@ -20,6 +20,8 @@ class Gateway:
         self.ids = (f"{n:024x}" for n in itertools.count(0xa0))
         self.rest = {"user": [{"_id": next(self.ids), **u} for u in users], "portforward": [{"_id": next(self.ids), **r} for r in rules], "networkconf": copy.deepcopy(list(nets)),
                      "firewallgroup": [{"_id": "g1", "name": "Amis", "group_type": "address-group", "group_members": ["203.0.113.7", "203.0.113.8"]}]}
+        self.replies = set()                # couples de zones dont le retour passe déjà : l'option « autoriser le retour » y est refusée
+        self.fixed = False                  # vrai : la passerelle refuse de toucher à ses règles intégrées
         self.zone_key = "zoneId"            # « firewallZoneId » sur les versions plus anciennes : l'autre nom est refusé
         self.me = {"name": "netstat", "is_super": False, "role": "admin"}       # compte de la clé ; None : la passerelle refuse de le dire
         self.settings = [{"_id": next(self.ids), "key": "rsyslogd", "enabled": False, "this_controller": True, "ip": "", "port": 514, "debug": False,
@@ -133,12 +135,16 @@ class Gateway:
             if any(self.zone_key not in body.get(k, {}) for k in ("source", "destination")):
                 return 400, {"statusCode": 400, "statusName": "BAD_REQUEST", "message": f"'source.{self.zone_key}' must not be null"}
             body = {k: {"zoneId" if i == self.zone_key else i: w for i, w in v.items()} if k in ("source", "destination") else v for k, v in body.items()}
+        if method in ("POST", "PUT") and body.get("action", {}).get("allowReturnTraffic") and (body["source"]["zoneId"], body["destination"]["zoneId"]) in self.replies:
+            return 400, {"statusCode": 400, "statusName": "BAD_REQUEST", "message": "Return traffic can't be allowed"}
         if p == ["policies"] and method == "POST":
             row = {**{k: v for k, v in body.items() if k not in self.ignore}, "id": str(uuid.uuid4()), "index": 1, "metadata": {"origin": "USER_DEFINED"}}
             self.policies.append(row)
             self.order.setdefault((body["source"]["zoneId"], body["destination"]["zoneId"]), []).append(row["id"])
             return 200, row
-        row = next((r for r in self.policies if p[0] == "policies" and len(p) == 2 and r["id"] == p[1]), None)
+        row = next((r for r in self.policies + (self.system if method == "PATCH" else []) if p[0] == "policies" and len(p) == 2 and r["id"] == p[1]), None)
+        if row in self.system and self.fixed:
+            return 400, {"statusCode": 400, "statusName": "BAD_REQUEST", "message": "System defined policy can't be updated"}
         if not row:
             return 404, {}
         if method == "PATCH" and "patch" not in self.ignore:

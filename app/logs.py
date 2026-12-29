@@ -1,8 +1,9 @@
 """Vérifier que la passerelle journalise tout, compléter ce qui manque, revenir en arrière.
 
-Rien ici ne change ce qui passe ou ce qui est bloqué : une règle n'est créée que là où la passerelle autorise déjà tout,
-après toutes les règles de l'utilisateur. Jamais de règle pour l'entrée : autoriser ouvrirait le réseau, et bloquer
-couperait les ouvertures de ports. L'entrée est couverte par la politique par défaut et par les ouvertures de ports.
+Rien ici ne change ce qui passe ou ce qui est bloqué : la case « Syslog Logging » des règles intégrées est cochée, entrée
+comprise. Si la passerelle refuse d'y toucher, une règle est créée, seulement là où elle autorise déjà tout, après toutes
+les règles de l'utilisateur. Jamais de règle créée pour l'entrée : autoriser ouvrirait le réseau, bloquer couperait les
+ouvertures de ports.
 """
 from .gate import Refus, _ip
 from .net import HttpError, code as motif
@@ -62,6 +63,7 @@ class Logs(Rules):
     """À mêler à Actions."""
 
     last = ""           # dernière phrase de refus de la passerelle, pour la montrer
+    locked = frozenset()        # règles intégrées que la passerelle a refusé de journaliser
 
     def _audit(self, g, soft=False):
         """`soft` : une lecture refusée au compte est signalée sans cacher les autres ; pour écrire, il faut tout lire."""
@@ -105,12 +107,14 @@ class Logs(Rules):
         for a in zones:
             for b in zones:
                 nets = lambda z: len(z.get("networkIds") or [])
-                if low(a) in ("external", "gateway") or low(b) == "gateway" or not (nets(a) or low(a) == "vpn") or not (nets(b) or low(b) in ("external", "vpn")) or a is b and nets(a) < 2:
+                # jamais ce que la passerelle envoie : le journal lui-même en fait partie, chaque ligne en ferait naître une autre
+                if low(a) == "gateway" or not (nets(a) or low(a) in ("external", "vpn")) or not (nets(b) or low(b) in ("external", "vpn", "gateway")) or a is b and nets(a) < 2:
                     continue
                 pair = a["id"], b["id"]
                 here = [p for p in on if _pair(p) == pair]
-                last = next((_act(p) for p in here if _origin(p) == "SYSTEM_DEFINED" and _whole(p)), "ALLOW" if (low(a), low(b)) == ("internal", "external") else "")
-                if last != "ALLOW":         # bloqué par défaut : c'est la politique par défaut qui le journalise
+                own = next((p for p in here if _origin(p) == "SYSTEM_DEFINED" and _whole(p)), None)
+                last = _act(own) if own else "ALLOW" if (low(a), low(b)) == ("internal", "external") else ""
+                if not last or last == "ALLOW" and "gateway" == low(b):
                     continue
                 name = f"{JOURNAL}{a['name']} vers {b['name']}"
                 x = {"k": "pair", "name": f"{a['name']} → {b['name']}", "state": "missing", "why": "", "pair": pair, "rule": name}
@@ -119,6 +123,10 @@ class Logs(Rules):
                     x["state"] = "ok"
                 elif any(_origin(p) == "USER_DEFINED" for p in full):
                     continue                # la règle elle-même est déjà dans la liste, à journaliser
+                elif own and own["id"] not in self.locked:
+                    x.update(state="off", id=own["id"])
+                elif last != "ALLOW" or low(a) == "external":
+                    x.update(state="manual", why="locked")
                 elif any(p.get("name") == name for p in rows):
                     x.update(state="manual", why="paused")
                 elif {p["id"] for p in here if _act(p) != "ALLOW" and _fresh(p)} - set(_order(g, pair)["beforeSystemDefined"]):
@@ -144,7 +152,7 @@ class Logs(Rules):
                 "destination": {"zoneId": x["pair"][1]}, "ipProtocolScope": {"ipVersion": "IPV4_AND_IPV6"}, "connectionStateFilter": ["NEW"]}
         i = ""
         try:
-            i = g.official("POST", "firewall/policies", body).get("id")
+            i = self._create(g, body).get("id")
             if not isinstance(i, str):
                 raise Refus("unexpected")
             o = {k: [y for y in v if y != i] for k, v in _order(g, x["pair"]).items()}
@@ -182,6 +190,7 @@ class Logs(Rules):
     def _logs_set(self, g, a, who, kind):
         s, l = self._audit(g)
         todo = {k: [x for x in l if x["k"] == k and x["state"] in ("off", "missing")] for k in ("syslog", "default", "forward", "rule", "pair")}
+        todo["rule"], todo["pair"] = todo["rule"] + [x for x in todo["pair"] if "id" in x], [x for x in todo["pair"] if "id" not in x]
         if not any(todo.values()):
             raise Refus("same")
         new = _new(s, *(_dest(a) if not s["server"] else ()))
@@ -193,7 +202,14 @@ class Logs(Rules):
             done["syslog"] = {k: s["row"].get(k) for k in new}
 
         def rule(x):
-            g.official("PATCH", "firewall/policies/" + x["id"], {"loggingEnabled": True})
+            try:
+                r = g.official("PATCH", "firewall/policies/" + x["id"], {"loggingEnabled": True})
+                if x["k"] == "pair" and (r or {}).get("loggingEnabled") is False:
+                    raise HttpError(400)
+            except HttpError as e:
+                if x["k"] == "pair" and 400 <= e.status < 500 and e.status not in (401, 403, 429):
+                    self.locked = self.locked | {x["id"]}
+                raise
             done["rules"].append(x["id"])
 
         def forward(x):
@@ -226,7 +242,7 @@ class Logs(Rules):
         fw = [r for r in g.read("rest/portforward") if r.get("_id") in a["forwards"] and r.get("log")]
         rows = [p for p in g.items("firewall/policies") if p.get("id") in (*a["rules"], *a["made"])] if a["rules"] or a["made"] else []
         rules, made = [p for p in rows if p["id"] in a["rules"] and p.get("loggingEnabled")], [p for p in rows if p["id"] in a["made"] and str(p.get("name")).startswith(MARK)]
-        names = lambda l: ", ".join(str(x.get("name") or "") for x in l)
+        names = lambda l: ", ".join(dict.fromkeys(str(x.get("name") or "") for x in l))
         show = {k: v for k, v in {"log_rules": names(rules), "log_forwards": names(fw), "log_new": names(made)}.items() if v}
         count = lambda x: {"events": len(x["events"])} if x["events"] is not None else {}
 

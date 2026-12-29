@@ -1,4 +1,5 @@
 """Actions sur la passerelle : tout se passe sur une passerelle inventée, à état, dans la mémoire."""
+import copy
 import json, os, tempfile, unittest
 from app.actions import Actions, Gate, Lock, Refus, dhcp_view, ports_view, syslog
 from app.config import Bad, Config
@@ -606,6 +607,13 @@ class Regles(Pass):
         self.assertEqual((p["source"]["zoneId"], p["source"]["trafficFilter"]["type"], p["destination"], p["connectionStateFilter"]),
                          ("z-out", "REGION", {"zoneId": "z-in"}, ["NEW", "INVALID"]))
 
+    def test_autoriser_la_ou_le_retour_passe_deja(self):
+        self.gw.replies = {("z-in", "z-out")}
+        self.gw.system.append({**self.gw.system[0], "id": "retour", "source": {"zoneId": "z-out"}, "destination": {"zoneId": "z-in"}, "connectionStateFilter": ["ESTABLISHED", "RELATED"]})
+        e = self.add(action="allow", minutes=60); self.assertEqual(e["state"], "ok", e)
+        self.assertEqual(self.gw.policies[0]["action"], {"type": "ALLOW", "allowReturnTraffic": False})
+        self.assertIs(self.act.d["expires"][0]["rule"]["body"]["action"]["allowReturnTraffic"], False)        # l'échéance reconnaît la règle telle qu'elle a été créée
+
     def test_autoriser_en_entree_reste_en_ipv4_et_se_confirme(self):
         a = {"action": "allow", "way": "in", "what": "country", "value": "DE", "device": "192.0.2.20"}
         self.refuse("device", **{**a, "device": ""})
@@ -758,16 +766,61 @@ class Journaux(Pass):
     def seen(self): return {(x["k"], x["name"]): x["state"] for x in self.act.logs()["list"]}
     def made(self): return [p for p in self.gw.policies if p["name"].startswith("NetStat Journal")]
 
+    def refuse(self):
+        """La passerelle a déjà refusé de journaliser ses règles intégrées : il reste à créer des règles."""
+        self.act.locked = {p["id"] for p in self.gw.system}
+
+    def ticked(self): return {(p["source"]["zoneId"], p["destination"]["zoneId"]) for p in self.gw.system if p["loggingEnabled"]}
+
+    def test_coche_les_regles_integrees_sans_rien_creer(self):
+        was = copy.deepcopy(self.gw.system); e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], self.act.logs()["n"], self.made()), ("ok", 0, []))
+        self.assertEqual(self.gw.system, [{**p, "loggingEnabled": True} for p in was])
+        self.assertEqual({tuple(b) for m, u, b in self.gw.writes if m == "PATCH"}, {("loggingEnabled",)}); self.assertNotIn("POST", {m for m, u, b in self.gw.writes})
+        p = self.act.undo(e["id"], "x"); self.assertEqual(self.act.do(p["token"], "", "x")["state"], "ok"); self.assertEqual(self.gw.system, was)
+
+    def test_rien_n_autorise_annonce_quand_rien_n_est_cree(self):
+        p = self.act.plan("logs.set", dict(self.TO), "x"); self.assertNotIn(["logs-allow", ""], p["warn"])
+
+    def test_passerelle_les_blocages_seulement(self):
+        """Ce que la passerelle envoie, dont le journal lui-même, ne doit jamais être journalisé : chaque ligne en ferait naître une autre."""
+        self.gw.zones.append({"id": "z-gw", "name": "Gateway", "networkIds": []}); base = self.gw.system[0]
+        for a, b, act in (("z-gw", "z-in", "ALLOW"), ("z-gw", "z-out", "ALLOW"), ("z-in", "z-gw", "ALLOW"), ("z-out", "z-gw", "BLOCK")):
+            self.gw.system.append({**base, "id": f"sys-{a}-{b}", "action": {"type": act}, "source": {"zoneId": a}, "destination": {"zoneId": b}})
+        self.assertEqual(self.do("logs.set", **self.TO)["state"], "ok"); self.assertEqual({p for p in self.ticked() if "z-gw" in p}, {("z-out", "z-gw")})
+
+    def test_ne_coche_pas_les_retours_ni_en_double(self):
+        self.back(); self.rule("LOG - Sortie LAN", action={"type": "ALLOW"}, loggingEnabled=True)
+        for p in self.gw.system: p.setdefault("loggingEnabled", False)
+        self.do("logs.set", **self.TO); self.assertFalse(any(p["loggingEnabled"] for p in self.gw.system if p["id"].startswith("retour-"))); self.assertNotIn(("z-in", "z-out"), self.ticked())
+
+    def test_regles_integrees_refusees_puis_regles_creees(self):
+        self.gw.fixed = True; e = self.do("logs.set", **self.TO)
+        self.assertEqual((e["state"], e["why"], self.made()), ("failed", "partial", [])); self.assertEqual(self.act.logs()["last"], "System defined policy can't be updated")
+        s = self.seen(); self.assertEqual((s["pair", "Internal → External"], s["pair", "External → Internal"]), ("missing", "manual"))
+        self.assertIn(["logs-allow", ""], self.act.plan("logs.set", {}, "x")["warn"])
+        self.assertEqual(self.do("logs.set")["state"], "ok"); self.assertEqual(len(self.made()), 3); self.assertEqual(self.act.logs()["n"], 0)
+
+    def test_un_acces_refuse_ou_une_panne_ne_fait_rien_creer(self):
+        real = self.gw.handle
+        for code in (403, 429, 500):
+            with self.subTest(code):
+                self.gw.handle = lambda m, p, b=None: (code, {}) if m == "PATCH" else real(m, p, b)
+                p = self.act.plan("logs.set", dict(self.TO), "x")
+                try: self.act.do(p["token"], "", "x")
+                except HttpError: pass
+                self.assertEqual(self.seen()["pair", "Internal → External"], "off")
+
     def test_dit_ce_qui_manque_sans_rien_ecrire(self):
         self.rule("Caméras", source={"zoneId": "z-in", "trafficFilter": {"type": "MAC_ADDRESS"}}); self.rule("Muette", enabled=False)
         self.assertEqual(self.seen(), {("syslog", ""): "off", ("default", ""): "off", ("forward", "Site"): "off", ("rule", "Caméras"): "off",
-                                       ("pair", "Internal → External"): "missing", ("pair", "Internal → Objets"): "missing", ("pair", "Objets → External"): "missing"})
-        d = self.act.logs(); self.assertEqual((d["n"], d["server"]), (7, "")); self.assertEqual(self.gw.writes, [])
+                                       **{("pair", f"{a} → {b}"): "off" for a in ("Internal", "External", "Objets") for b in ("Internal", "External", "Objets") if a != b}})
+        d = self.act.logs(); self.assertEqual((d["n"], d["server"]), (10, "")); self.assertEqual(self.gw.writes, [])
 
     def test_ancienne_passerelle(self):
-        self.gw.zone_key = "firewallZoneId"; e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], self.act.logs()["n"]), ("ok", 0)); self.assertEqual(len(self.made()), 3)
+        self.refuse(); self.gw.zone_key = "firewallZoneId"; e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], self.act.logs()["n"]), ("ok", 0)); self.assertEqual(len(self.made()), 3)
 
     def test_dit_pourquoi_la_passerelle_a_refuse(self):
+        self.refuse()
         real = self.gw.handle
         self.gw.handle = lambda m, p, b=None: (400, {"statusCode": 400, "message": "zone inconnue"}) if m == "POST" and "firewall/policies" in p else real(m, p, b)
         e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], e["why"]), ("failed", "partial")); self.assertEqual(self.act.logs()["last"], "zone inconnue")
@@ -779,7 +832,7 @@ class Journaux(Pass):
 
     def test_une_lecture_refusee_n_efface_pas_les_autres(self):
         self.deny("get/setting"); d = self.act.logs(); s = self.seen()
-        self.assertEqual((s["syslog", ""], s["default", ""], s["forward", "Site"], s["pair", "Internal → External"]), ("denied", "denied", "off", "missing"))
+        self.assertEqual((s["syslog", ""], s["default", ""], s["forward", "Site"], s["pair", "Internal → External"]), ("denied", "denied", "off", "off"))
         self.assertEqual((d["denied"], d["server"]), ("part", "")); self.assertEqual(self.gw.writes, [])
         with self.assertRaises(HttpError):              # compléter demande de tout lire : rien n'est fait à moitié
             self.act.plan("logs.set", dict(self.TO), "x")
@@ -814,7 +867,12 @@ class Journaux(Pass):
         self.assertEqual(self.act.do(p["token"], "", "x")["state"], "ok")
         self.assertEqual(self.gw.policies, [cam]); self.assertFalse(cam["loggingEnabled"]); self.assertFalse(self.gw.rest["portforward"][0]["log"]); self.assertEqual(self.sys, was)
 
+    def test_retire_aussi_les_regles_creees(self):
+        self.refuse(); e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], len(self.made())), ("ok", 3))
+        p = self.act.undo(e["id"], "x"); self.assertEqual(self.act.do(p["token"], "", "x")["state"], "ok"); self.assertEqual(self.gw.policies, [])
+
     def test_la_regle_creee_passe_apres_les_blocages(self):
+        self.refuse()
         self.rule("Caméras"  , source={"zoneId": "z-in", "trafficFilter": {"type": "MAC_ADDRESS"}})
         self.do("logs.set", **self.TO)
         p = next(p for p in self.made() if p["destination"]["zoneId"] == "z-out" and p["source"]["zoneId"] == "z-in")
@@ -823,20 +881,55 @@ class Journaux(Pass):
         posts = [b for m, u, b in self.gw.writes if m == "POST"]; self.assertTrue(posts and not any(b["enabled"] for b in posts))       # active seulement une fois rangée
 
     def test_n_autorise_jamais_ce_que_la_passerelle_bloque(self):
+        self.refuse()
         self.do("logs.set", **self.TO)
         self.assertEqual({(p["source"]["zoneId"], p["destination"]["zoneId"]) for p in self.made()}, {("z-in", "z-out"), ("z-in", "z-iot"), ("z-iot", "z-out")})
 
     def test_un_blocage_qui_passerait_apres_empeche_la_creation(self):
+        self.refuse()
         self.gw.system.insert(0, {**self.BODY, "id": "tri", "name": "Applications bloquées", "metadata": {"origin": "ORCHESTRATED"}})
         self.assertEqual(self.seen()["pair", "Internal → External"], "manual")
         self.do("logs.set", **self.TO); self.assertNotIn(("z-in", "z-out"), {(p["source"]["zoneId"], p["destination"]["zoneId"]) for p in self.made()})
 
     def test_reconnait_la_regle_de_l_utilisateur(self):
+        self.refuse()
         self.rule("LOG - Sortie LAN", action={"type": "ALLOW"}, loggingEnabled=True, connectionStateFilter=["NEW"])
         self.assertEqual(self.seen()["pair", "Internal → External"], "ok")
         self.gw.policies[0]["ipProtocolScope"] = {"ipVersion": "IPV4"}; self.assertEqual(self.seen()["pair", "Internal → External"], "missing")
 
+    def back(self, **k):
+        """La passerelle refuse « autoriser le retour » vers Internet : ses réponses y passent déjà."""
+        self.gw.replies = {("z-in", "z-out"), ("z-iot", "z-out")}
+        for z in ("z-in", "z-iot"):
+            self.gw.system.insert(0, {**self.BODY, "id": "retour-" + z, "name": "Allow Return Traffic", "action": {"type": "ALLOW", "allowReturnTraffic": False}, "source": {"zoneId": "z-out"}, "destination": {"zoneId": z},
+                                      "connectionStateFilter": ["ESTABLISHED", "RELATED"], "schedule": {"mode": "ALWAYS"}, "metadata": {"origin": "SYSTEM_DEFINED"}, **k})
+
+    def test_retour_deja_autorise_par_la_passerelle(self):
+        self.refuse()
+        self.back(); e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], e["why"], self.act.logs()["n"], self.act.last), ("ok", "", 0, ""))
+        self.assertEqual({p["destination"]["zoneId"]: p["action"]["allowReturnTraffic"] for p in self.made()}, {"z-out": False, "z-iot": True})
+        self.assertTrue(all(p["enabled"] for p in self.made()))
+
+    def test_retour_refuse_sans_regle_qui_le_laisse_passer(self):
+        self.refuse()
+        for k in ({"enabled": False}, {"action": {"type": "BLOCK"}}, {"connectionStateFilter": ["NEW"]}, {"source": {"zoneId": "z-out", "trafficFilter": {"type": "PORT"}}}):
+            with self.subTest(k):
+                self.gw.system = [p for p in self.gw.system if not p["id"].startswith("retour-")]; self.gw.policies.clear(); self.back(**k)
+                for p in self.gw.system:
+                    if p["destination"]["zoneId"] == "z-out" and p["action"]["type"] == "ALLOW":
+                        p["action"] = {"type": "ALLOW", "allowReturnTraffic": True}
+                e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], self.act.last), ("failed", "Return traffic can't be allowed"))
+                self.assertNotIn("z-out", {p["destination"]["zoneId"] for p in self.made()})
+
+    def test_retour_comme_la_regle_qui_porte_deja_le_trafic(self):
+        self.refuse()
+        self.gw.replies = {("z-in", "z-out"), ("z-iot", "z-out")}
+        for p in self.gw.system:
+            p["action"] = {**p["action"], "allowReturnTraffic": False}
+        self.assertEqual(self.do("logs.set", **self.TO)["state"], "ok")
+
     def test_regle_mal_rangee_est_retiree(self):
+        self.refuse()
         class Tete(list): append = lambda s, x: s.insert(0, x)         # la passerelle la range en premier et n'en démord pas
         self.gw.ignore, self.gw.order["z-in", "z-out"] = ("order",), Tete(["ancienne"])
         e = self.do("logs.set", **self.TO)

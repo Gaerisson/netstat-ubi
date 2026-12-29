@@ -220,7 +220,7 @@ function audit(to) {
     denied: ["warn", "warn", () => L("lecture refusée par la passerelle", "reading refused by the gateway")] };
   const DENIED = { part: () => L("La clé est acceptée, mais son compte UniFi n'a pas le droit de lire tout ce qui est marqué « refusée ». Créez la clé depuis un compte administrateur de la passerelle, puis relancez la vérification.", "The key is accepted, but its UniFi account may not read everything marked “refused”. Create the key from an administrator account on the gateway, then check again."),
     readonly: () => L("La clé vient d'un compte en lecture seule : NetStat peut vérifier, pas créer. Utilisez la clé d'un compte administrateur.", "The key belongs to a read-only account: NetStat can check, not create. Use an administrator account's key.") };
-  const WHY = { nozones: () => L("pare-feu par zones absent", "no zone-based firewall"), paused: () => L("la règle de NetStat est suspendue", "NetStat's rule is paused"), behind: () => L("la règle de NetStat est mal placée", "NetStat's rule is misplaced") };
+  const WHY = { nozones: () => L("pare-feu par zones absent", "no zone-based firewall"), paused: () => L("la règle de NetStat est suspendue", "NetStat's rule is paused"), locked: () => L("la passerelle refuse à NetStat de journaliser sa règle intégrée : cochez « Syslog Logging » dessus", "the gateway does not let NetStat log its built-in rule: tick “Syslog Logging” on it"), behind: () => L("des blocages y passent après toute règle ajoutée, NetStat n'en crée donc pas pour ne pas les contourner", "some blocks there come after any added rule, so NetStat adds none to avoid bypassing them") };
   const line = x => { const [cl, ic, t] = STATE[x.state]; return h("p." + cl, icon(ic), h("span", WHAT[x.k](x.name), L(" : ", ": "), WHY[x.why]?.() || t())); };
   const check = async () => {
     see.disabled = true; fill(out, h("p.wait", icon("info"), L("Lecture des règles de la passerelle…", "Reading the gateway's rules…")));
@@ -244,7 +244,7 @@ function audit(to) {
   };
   const see = h("button", { type: "button", onclick: check }, icon("check"), L("Vérifier les journaux", "Check the logging"));
   return h("section.set", h("h3", L("Tout est-il journalisé ?", "Is everything logged?")), h("p.about", L("NetStat lit vos règles et ouvertures de ports, sans rien changer, et signale celles dont le trafic n'arrive pas ici.", "NetStat reads your rules and port openings, without changing anything, and points out those whose traffic does not reach it.")),
-    h("div.acts", see), out, h("p.hint", L("En entrée, aucune règle n'est créée : une règle qui autorise ouvrirait votre réseau, une règle qui bloque couperait vos ouvertures. Le journal des refus par défaut et celui de vos ouvertures suffisent.", "No inbound rule is created: an allowing rule would open your network, a blocking one would cut your port openings. Logging default refusals and your openings is enough.")));
+    h("div.acts", see), out, h("p.hint", L("NetStat coche « Syslog Logging » sur vos règles et sur celles intégrées à UniFi, sans changer ce qui passe. Ce que la passerelle envoie elle-même est laissé de côté : son propre journal en fait partie, il se journaliserait sans fin.", "NetStat ticks “Syslog Logging” on your rules and on UniFi's built-in ones, without changing what gets through. What the gateway itself sends is left out: its own log is part of it and would log itself endlessly.")));
 }
 export function journal() {
   const live = h("div.result", { "aria-live": "polite" }), host = location.hostname;
