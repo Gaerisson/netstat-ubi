@@ -98,7 +98,10 @@ class Links(Base):
         end = time.time() + .7
         while time.time() < end: l.read(.02)
         self.assertGreaterEqual(b.pings, 3)
-        l.heard -= 10
+        # Plus de ping, puis lire les réponses encore en route : l'une d'elles rajeunirait la liaison.
+        l.keep = 60
+        for _ in range(5): l.read(.05)
+        l.heard -= 1000
         with self.assertRaises(OSError): l.read(.001)
 
     def test_the_probe_leaves_nothing_behind(self):
