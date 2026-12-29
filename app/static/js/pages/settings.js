@@ -211,6 +211,36 @@ function events() {
 }
 
 /** Journal du pare-feu : où l'envoyer dans UniFi, et ce qui arrive vraiment. */
+/** Ce que la passerelle journalise, vérifié à la demande ; `to` : destination du journal s'il n'est envoyé nulle part. */
+function audit(to) {
+  const out = h("div.result", { "aria-live": "polite" }), WHAT = {
+    syslog: () => L("Envoi du journal", "Log sending"), default: () => L("Connexions refusées par défaut, entrantes comprises", "Connections refused by default, inbound included"), forward: n => L(`Ouverture de port « ${n} »`, `Port opening “${n}”`),
+    rule: n => L(`Règle « ${n} »`, `Rule “${n}”`), pair: n => L(`Trafic autorisé ${n}`, `Allowed traffic ${n}`), zones: () => L("Règles du pare-feu", "Firewall rules") };
+  const STATE = { ok: ["good", "check", () => L("journalisé", "logged")], off: ["warn", "warn", () => L("non journalisé", "not logged")], missing: ["warn", "warn", () => L("aucune règle ne le journalise", "no rule logs it")], manual: ["hint", "info", () => L("à régler dans UniFi", "to be set in UniFi")] };
+  const WHY = { nozones: () => L("pare-feu par zones absent", "no zone-based firewall"), paused: () => L("la règle de NetStat est suspendue", "NetStat's rule is paused"), behind: () => L("la règle de NetStat est mal placée", "NetStat's rule is misplaced") };
+  const line = x => { const [cl, ic, t] = STATE[x.state]; return h("p." + cl, icon(ic), h("span", WHAT[x.k](x.name), L(" : ", ": "), WHY[x.why]?.() || t())); };
+  const check = async () => {
+    see.disabled = true; fill(out, h("p.wait", icon("info"), L("Lecture des règles de la passerelle…", "Reading the gateway's rules…")));
+    try {
+      const a = await api("logs");
+      if (a.error) return fill(out, h("p.warn", icon("warn"), fault(a.error)));
+      const bad = a.list.filter(x => x.state !== "ok"), good = a.list.filter(x => x.state === "ok");
+      const make = h("button.pri", { type: "button", onclick: async () => {
+        const args = a.server ? {} : to();
+        if (!args) return;
+        make.disabled = true;
+        try { await (await import("../actions.js")).run("logs.set", args); } catch (x) { toast(fault(x.code), "bad"); }
+        check();                                         // même refusée ou incomplète, l'action a pu en faire une partie
+      } }, icon("in"), L("Activer et créer ce qui manque", "Turn on and create what is missing"));
+      fill(out, a.server && h("p.hint", L(`Journal envoyé à ${a.server}`, `Log sent to ${a.server}`)), bad.length ? bad.map(line) : h("p.good", icon("check"), L("Tout est journalisé, en entrée comme en sortie.", "Everything is logged, inbound and outbound.")),
+        good.length > 0 && h("details", h("summary", L(`${num(good.length)} déjà journalisés`, `${num(good.length)} already logged`)), good.map(line)), a.n > 0 && h("div.acts", make));
+    } catch (x) { fill(out, h("p.warn", icon("warn"), fault(x.code))); }
+    finally { see.disabled = false; }
+  };
+  const see = h("button", { type: "button", onclick: check }, icon("check"), L("Vérifier les journaux", "Check the logging"));
+  return h("section.set", h("h3", L("Tout est-il journalisé ?", "Is everything logged?")), h("p.about", L("NetStat lit vos règles et ouvertures de ports, sans rien changer, et signale celles dont le trafic n'arrive pas ici.", "NetStat reads your rules and port openings, without changing anything, and points out those whose traffic does not reach it.")),
+    h("div.acts", see), out, h("p.hint", L("En entrée, aucune règle n'est créée : une règle qui autorise ouvrirait votre réseau, une règle qui bloque couperait vos ouvertures. Le journal des refus par défaut et celui de vos ouvertures suffisent.", "No inbound rule is created: an allowing rule would open your network, a blocking one would cut your port openings. Logging default refusals and your openings is enough.")));
+}
 export function journal() {
   const live = h("div.result", { "aria-live": "polite" }), host = location.hostname;
   const f = [field("syslog.senders", L("Adresses autorisées à envoyer leur journal", "Addresses allowed to send their log"), { type: "list", ph: L("Vide : celle de la passerelle UniFi", "Blank: the UniFi gateway's address") })];
@@ -230,8 +260,14 @@ export function journal() {
       y?.dropped > 0 && h("p.warn", icon("warn"), L(`${num(y.dropped)} messages perdus : le journal arrive trop vite.`, `${num(y.dropped)} messages lost: the log comes in too fast.`)));
   };
   draw();
+  const past = h("div");
+  import("../actions.js").then(m => {
+    const l = m.log(["syslog", "logs"]), un = m.watch(() => { if (!past.isConnected) { l.off(); un(); } });
+    fill(past, h("h3", L("Changements faits d'ici", "Changes made from here")), l.el);
+    return m.load();
+  }).catch(() => {});                                   // passerelle pas encore reliée : l'historique reste vide
   return { draw, el: h("div", h("p.about", L("UniFi envoie chaque connexion autorisée ou bloquée à cette adresse, au moment où elle a lieu.", "UniFi sends each allowed or blocked connection to this address, as it happens.")),
-    send, live, h("details", h("summary", L("Le régler à la main dans UniFi", "Set it by hand in UniFi")), h("dl.addr", h("dt", L("Serveur", "Server")), h("dd", host), h("dt", "Port"), h("dd", S.sysport + " UDP")),
+    send, live, audit(() => ip.reportValidity() && port.reportValidity() && { ip: ip.value.trim(), port: +port.value }), past, h("details", h("summary", L("Le régler à la main dans UniFi", "Set it by hand in UniFi")), h("dl.addr", h("dt", L("Serveur", "Server")), h("dd", host), h("dt", "Port"), h("dd", S.sysport + " UDP")),
     h("ol.steps", h("li", L("Dans UniFi Network : Settings, CyberSecure, Traffic Logging. Pour Activity Logging, choisissez SIEM Server.", "In UniFi Network: Settings, CyberSecure, Traffic Logging. For Activity Logging, choose SIEM Server.")), h("li", L("Indiquez l'adresse et le port ci-dessus. Dans Contents, gardez Gateway, Security Detections et Firewall Default Policy.", "Enter the address and port above. In Contents, keep Gateway, Security Detections and Firewall Default Policy.")),
       h("li", L("Pour voir aussi les connexions autorisées, créez dans Policy Engine une règle Internal vers External, Allow, état New seulement, avec Syslog Logging coché.", "To see allowed connections too, create in Policy Engine an Internal to External rule, Allow, New state only, with Syslog Logging ticked.")), h("li", L("Cochez Syslog Logging sur chaque règle de blocage à suivre.", "Tick Syslog Logging on each blocking rule you want to follow.")),
       h("li.n2", L("Les noms de menus changent selon la version d'UniFi.", "Menu names vary with the UniFi version.")))), form(f)) };

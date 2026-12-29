@@ -1,6 +1,6 @@
 // Tableau des connexions et des requêtes DNS, utilisé par le direct, les vues et la fiche d'un appareil.
 import { h, icon, fill, sync, text, dialog, toast } from "./dom.js";
-import { S, client, nameOf, wanOf, wanName, wanColor, save, api, match, alertData } from "./state.js";
+import { S, client, nameOf, wanOf, wanName, wanColor, save, api, match, veiled, alertData } from "./state.js";
 import { dir, appIcon, appName, appCat, talkIcon, talkName, devIcon, typeName, TYPES } from "./marks.js";
 import { flag } from "./flags.js";
 import { link } from "./link.js";
@@ -45,11 +45,11 @@ export const ownCols = { get: () => { try { return localStorage.evCols || ""; } 
 /** `cols` : { get, set } pour des colonnes modifiables. `onfilter(clé, valeur)` : filtres sous les titres. */
 export function events(box, { filter = () => ({}), limit = 250, wan = true, cols: keep, onfilter, menu } = {}) {
   let base = [], shown = [], paused = false;
-  const two = wan && S.net?.wans.length > 1, body = h("tbody"), foot = h("p.more"), cg = h("colgroup"), head = h("tr"), ask4 = h("tr.fr");
+  const two = wan && S.net?.wans.length > 1, body = h("tbody"), foot = h("p.more"), veil = h("p.warn.veil", { hidden: true }), cg = h("colgroup"), head = h("tr"), ask4 = h("tr.fr");
   let set = parse(keep ? keep.get() : "-x", KEYS);
   const names = Object.fromEntries(cols()), seen = () => set.filter(c => !c.off && (c.k !== "wan" || two));
   const tbl = h("table.ev" + (two ? "" : ".onewan"), cg, h("thead", head, onfilter && ask4), body);
-  fill(box, h("div.tw", tbl), foot, menu && h("button.colb", { type: "button", onclick: () => choose() }, icon("cols"), L("Colonnes", "Columns")));
+  fill(box, veil, h("div.tw", tbl), foot, menu && h("button.colb", { type: "button", onclick: () => choose() }, icon("cols"), L("Colonnes", "Columns")));
   const make = r => {
     const c = (k, ...x) => h("td.c-" + k, x), cc = r.cc && flag(r.cc);
     const w = wanOf(r), n = h("b.xn");
@@ -70,6 +70,12 @@ export function events(box, { filter = () => ({}), limit = 250, wan = true, cols
     for (const r of S.rows.values()) if (match(r, f)) all.set(r.i, r);
     shown = [...all.values()].sort((a, b) => b.t - a.t || b.i - a.i).slice(0, limit);
     sync(body, shown, r => r.i, make, (e, r) => text(e.n, r.n > 1 ? "×" + num(r.n) : ""));
+    const [n, b] = onfilter ? veiled(S.rows.values(), f) : [0, 0];
+    veil.hidden = !n;
+    if (n) {
+      if (!veil.firstChild) fill(veil, icon("info"), h("span"), h("button", { type: "button", onclick: () => onfilter("hidden", 1) }, L("Afficher", "Show")));
+      text(veil.children[1], b ? L(`${num(n)} connexions récentes d'appareils masqués ou muets ne sont pas listées, dont ${num(b)} bloquées.`, `${num(n)} recent connections from hidden or muted devices are not listed, ${num(b)} of them blocked.`) : L(`${num(n)} connexions récentes d'appareils masqués ou muets ne sont pas listées.`, `${num(n)} recent connections from hidden or muted devices are not listed.`));
+    }
     text(foot, shown.length ? S.omitted ? L(`${num(S.omitted)} connexions de plus à cet instant : elles sont comptées et enregistrées, seule leur ligne n'est pas affichée ici.`, `${num(S.omitted)} more connections right now: counted and stored, just not listed here.`) : "" : L("Aucune ligne ne correspond. Les nouvelles s'afficheront ici.", "Nothing matches. New lines will show up here."));
   };
   // ── colonnes : ordre, largeur, visibilité ──

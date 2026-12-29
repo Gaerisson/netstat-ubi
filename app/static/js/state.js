@@ -93,13 +93,21 @@ export const isp = id => {
 export const wanColor = id => id === "WAN" ? "var(--w1)" : "var(--w2)";
 export const alertData = a => { const d = { ...a.data }; if (typeof d.value === "number") d.value = d.value.toLocaleString(cur()); return d; };
 
+/** Connexion d'un appareil masqué ou muet : absente du tableau et des cartes, sauf si on regarde cet appareil. */
+export const muted = (r, dev) => [r.src, r.dst].some(ip => ip !== dev && (client(ip)?.hidden || client(ip)?.quiet));
+/** Ce que ce tri retient de `rows` et que seul le masquage cache : [connexions, dont bloquées]. */
+export const veiled = (rows, f) => {
+  let n = 0, b = 0;
+  if (!f.hidden) for (const r of rows) if (muted(r, f.dev) && match(r, { ...f, hidden: 1 })) { n++; if (r.b) b++; }
+  return [n, b];
+};
 /** Même tri que la recherche du serveur, pour les lignes qui arrivent en direct. */
 export function match(r, f) {
   if (f.b != null && f.b !== "" && +f.b !== r.b) return false;
   if (f.s && (f.s === "fw" ? r.s === "dns" : r.s !== f.s)) return false;
   if (f.wan && wanOf(r) !== f.wan) return false;
   if (f.dev && r.src !== f.dev && r.dst !== f.dev) return false;
-  if (!f.hidden && [r.src, r.dst].some(ip => ip !== f.dev && (client(ip)?.hidden || client(ip)?.quiet))) return false;
+  if (!f.hidden && muted(r, f.dev)) return false;
   if (f.app && r.a !== f.app) return false;
   if (f.type && r.y !== f.type) return false;
   if (f.cc && String(r.cc || "").toUpperCase() !== String(f.cc).toUpperCase()) return false;

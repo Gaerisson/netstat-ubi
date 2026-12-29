@@ -1,8 +1,8 @@
 // Mappemonde des connexions : continents en points, arcs entre la maison et les pays, une comète par connexion réelle.
 import { h, fill, icon } from "./dom.js";
 import { L, num, country } from "./i18n.js";
-import { S } from "./state.js";
-import { canvas, colors, calm } from "./canvas.js";
+import { S, muted } from "./state.js";
+import { canvas, colors, calm, wheelZoom } from "./canvas.js";
 import { tip } from "./charts.js";
 import { blaster, mix } from "./blast.js";
 import { look } from "./flowset.js";
@@ -129,6 +129,7 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
     hot = hot && marks.find(m => m.cc === hot.cc) || null;
   };
 
+  let dev;
   // ── Grossissement et déplacement
   const zin = h("button", { type: "button", onclick: () => zoom(1.6) }, icon("plus", L("Agrandir la carte", "Zoom in"))), zout = h("button", { type: "button", onclick: () => zoom(1 / 1.6) }, icon("minus", L("Réduire la carte", "Zoom out"))),
     zero = h("button", { type: "button", onclick: () => zoom(0) }, icon("home", L("Revoir le monde entier", "Show the whole world")));
@@ -149,7 +150,7 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
   }
   box.classList.add("wmap"); box.append(note, h("div.wzoom", zin, zout, zero)); shown();
   const near = e => { let best = null, d = 20; for (const m of marks) { const n = Math.hypot(m.p[0] - e.offsetX, m.p[1] - e.offsetY); if (n < d) { d = n; best = m; } } return best; };
-  cv.c.addEventListener("wheel", e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); zoom(Math.exp(-e.deltaY / 300), e.offsetX, e.offsetY); }, { passive: false });
+  wheelZoom(cv.c, () => z > 1, zoom);
   cv.c.addEventListener("dblclick", e => { if (!near(e)) zoom(2, e.offsetX, e.offsetY); });
   cv.c.addEventListener("pointerdown", e => { held = { x: e.clientX, y: e.clientY, mx: M.x, my: M.y, moved: false }; });
   cv.c.addEventListener("pointermove", e => {
@@ -168,11 +169,11 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
   return {
     /** `list` : [pays, entrantes autorisées, entrantes bloquées, sortantes autorisées, sortantes bloquées]. */
     draw(list = S.panels?.world || []) { rows = list; place(); note.hidden = !!S.status?.geo || !S.status; if (!note.hidden && !note.firstChild) fill(note, L("Le fichier des pays n'est pas installé : la carte ne peut pas placer les adresses. ", "The country file is not installed: the map cannot place addresses. "), h("a", { href: "#/settings/data" }, L("L'ajouter dans les réglages", "Add it in settings"))); cv.kick(); },
-    /** `s` : sens affiché ; `test` : connexions à animer. */
-    only(s, test) { way = s; want = test; shots.length = 0; fx.clear(); place(); cv.kick(); },
+    /** `s` : sens affiché ; `test` : connexions à animer ; `who` : appareil regardé, montré même masqué. */
+    only(s, test, who) { way = s; want = test; dev = who; shots.length = 0; fx.clear(); place(); cv.kick(); },
     rows() {
       if (calm.matches || document.hidden) return;
-      const all = S.fresh.filter(r => r.cc && AT[r.cc] && r.cc !== home && (!way || r.s === way) && (!want || want(r))), f = mix(all.filter(r => r.s !== "in"), all.filter(r => r.s === "in"), 14);
+      const all = S.fresh.filter(r => r.cc && AT[r.cc] && r.cc !== home && (!way || r.s === way) && !muted(r, dev) && (!want || want(r))), f = mix(all.filter(r => r.s !== "in"), all.filter(r => r.s === "in"), 14);
       f.forEach((r, i) => { if (shots.length < 60) shots.push({ cc: r.cc, b: r.b, inb: r.s === "in", t: -i / f.length * .7, d: 1500 }); });
     },
     stop() { clearTimeout(late); cv.stop(); },

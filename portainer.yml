@@ -2,7 +2,7 @@
 # Aucune variable à remplir : tout se règle dans la page. WEB_PORT, SYSLOG_PORT et TZ sont facultatives.
 services:
   netstat-ubi:
-    image: ghcr.io/gaerisson/netstat-ubi:1.22.0
+    image: ghcr.io/gaerisson/netstat-ubi:1.23.0
     container_name: netstat-ubi
     restart: unless-stopped
     ports:

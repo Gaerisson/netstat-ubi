@@ -527,6 +527,13 @@ class App:
         except Exception as x:
             return {"list": [], "on": {}, "error": x.motif if isinstance(x, Refus) else motif(x)}
 
+    def logs(self):
+        """Ce que la passerelle journalise, sans rien changer ; liste vide avec le motif si elle ne permet pas de le lire."""
+        try:
+            return {**self.actions.logs(), "error": ""}
+        except Exception as x:
+            return {"list": [], "server": "", "n": 0, "error": x.motif if isinstance(x, Refus) else motif(x)}
+
     def source(self, name):
         r = self.run.get(name)
         return r[1] if r else None
@@ -1158,6 +1165,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._down()
         if u.path == "/api/control":
             return self._send(200, app.control(self._read("netstat_act")))
+        if u.path == "/api/logs":
+            return self._send(200, app.logs())
         if u.path == "/api/vpn":
             return self._send(200, app.vpn())
         if u.path == "/api/settings":

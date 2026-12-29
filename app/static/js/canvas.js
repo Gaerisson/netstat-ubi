@@ -3,8 +3,18 @@ import { h } from "./dom.js";
 import { L, num } from "./i18n.js";
 import { now } from "./state.js";
 import { tip } from "./charts.js";
+import { wheel, factor } from "./view.js";
 
 export const calm = matchMedia("(prefers-reduced-motion: reduce)");
+let rolled = -1e9, taken = -1e9;    // dernier cran laissé à la page, dernier cran pris par une carte
+addEventListener("wheel", e => { if (!e.defaultPrevented) rolled = performance.now(); }, { passive: true });
+/** Molette sur une carte : `zoom(rapport, x, y)` autour du pointeur ; `zoomed()` dit si la carte est déjà grossie. */
+export const wheelZoom = (el, zoomed, zoom) => el.addEventListener("wheel", e => {
+  const t = performance.now(), w = wheel(e, zoomed(), t - rolled, t - taken);
+  if (!w) return;
+  e.preventDefault();
+  if (w === "zoom") { taken = t; const r = el.getBoundingClientRect(); zoom(factor(e), e.clientX - r.left, e.clientY - r.top); }
+}, { passive: false });
 let pal, palKey;
 /** Les couleurs du thème en cours, relues seulement quand il change. */
 export function colors() {

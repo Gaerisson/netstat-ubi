@@ -28,6 +28,10 @@ class Gateway:
         # Pare-feu par zones, tel que l'API officielle le présente
         self.zones = [{"id": "z-in", "name": "Internal", "networkIds": ["o1"]}, {"id": "z-out", "name": "External", "networkIds": []}, {"id": "z-iot", "name": "Objets", "networkIds": ["o2"]}]
         self.apps = [{"id": 1, "name": "YouTube"}, {"id": 2, "name": "Net-flix"}]
+        sys = lambda n, a, b, act: {"id": f"sys-{a}-{b}", "name": n, "enabled": True, "loggingEnabled": False, "action": {"type": act}, "source": {"firewallZoneId": a}, "destination": {"firewallZoneId": b},
+                                    "ipProtocolScope": {"ipVersion": "IPV4_AND_IPV6"}, "metadata": {"origin": "SYSTEM_DEFINED"}}
+        self.system = [sys("Allow All Traffic", "z-in", "z-out", "ALLOW"), sys("Allow All Traffic", "z-in", "z-iot", "ALLOW"), sys("Allow All Traffic", "z-iot", "z-out", "ALLOW"),       # politiques par défaut, dernières de chaque liste
+                       sys("Block All Traffic", "z-iot", "z-in", "BLOCK"), sys("Block All Traffic", "z-out", "z-in", "BLOCK"), sys("Block All Traffic", "z-out", "z-iot", "BLOCK")]
         self.policies, self.order, self.routes = [], {}, []             # order : (zone source, zone de destination) -> identifiants, dans l'ordre
         self.devices, self.blocked, self.writes, self.ignore = list(devices), set(), [], ()      # ignore : champs que cette passerelle oublie
 
@@ -122,7 +126,7 @@ class Gateway:
                 self.order[k] = list(body["orderedFirewallPolicyIds"]["beforeSystemDefined"])
             return 200, {"orderedFirewallPolicyIds": {"beforeSystemDefined": list(self.order.get(k, [])), "afterSystemDefined": []}}
         if p == ["policies"] and method == "GET":
-            return page(copy.deepcopy(self.policies))
+            return page(copy.deepcopy(self.policies + self.system))
         if p == ["policies"] and method == "POST":
             row = {**{k: v for k, v in body.items() if k not in self.ignore}, "id": str(uuid.uuid4()), "index": 1, "metadata": {"origin": "USER_DEFINED"}}
             self.policies.append(row)
@@ -131,6 +135,10 @@ class Gateway:
         row = next((r for r in self.policies if p[0] == "policies" and len(p) == 2 and r["id"] == p[1]), None)
         if not row:
             return 404, {}
+        if method == "PATCH" and "patch" not in self.ignore:
+            row["loggingEnabled"] = body["loggingEnabled"]
+        if method == "PUT":
+            row.update({k: v for k, v in body.items() if k not in self.ignore})
         if method == "DELETE":
             self.policies.remove(row)
             for l in self.order.values():

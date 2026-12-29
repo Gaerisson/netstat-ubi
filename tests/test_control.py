@@ -68,6 +68,11 @@ class Control(Web):
     def test_without_unifi_the_search_just_runs(self):
         self.app.update({"unifi": {"enabled": False}}); self.assertEqual(self.scan(net="192.168.9.0/29")[0], 200); self.assertEqual(len(self.seen), 6)
 
+    def test_logging_check_changes_nothing_and_says_when_it_cannot_run(self):
+        s, d = self.js("GET", "/api/logs"); self.assertEqual((s, d["error"]), (200, "")); self.assertTrue(d["list"]); self.assertIsInstance(d["n"], int)
+        self.app.update({"unifi": {"enabled": False}})
+        s, d = self.js("GET", "/api/logs"); self.assertEqual((s, d["list"], d["n"], bool(d["error"])), (200, [], 0, True))
+
     def test_vpn_clients_are_listed_without_their_secrets(self):
         self.assertEqual(self.js("GET", "/api/vpn"), (200, {"list": [], "on": {}, "error": ""}))
         self.gw.rest["networkconf"].append({"_id": "v1", "name": "Tunnel", "purpose": "vpn-client", "x_wireguard_private_key": "ne-doit-jamais-sortir"})

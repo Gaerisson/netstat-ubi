@@ -729,5 +729,91 @@ class Vpn(Pass):
         self.assertEqual(self.gw.routes[0], autre)
 
 
+class Journaux(Pass):
+    """Vérifier que tout est journalisé, compléter ce qui manque sans changer ce qui passe ou non, puis revenir en arrière."""
+    TO = {"ip": "192.0.2.61", "port": 5514}
+    BODY = {"enabled": True, "loggingEnabled": False, "action": {"type": "BLOCK"}, "source": {"firewallZoneId": "z-in"}, "destination": {"firewallZoneId": "z-out"}, "ipProtocolScope": {"ipVersion": "IPV4_AND_IPV6"}}
+
+    @property
+    def sys(self): return next(r for r in self.gw.settings if r["key"] == "rsyslogd")
+
+    def rule(self, name, **k):
+        p = {**self.BODY, "id": "p-" + name, "name": name, "metadata": {"origin": "USER_DEFINED"}, **k}
+        self.gw.policies.append(p)
+        self.gw.order.setdefault((p["source"]["firewallZoneId"], p["destination"]["firewallZoneId"]), []).append(p["id"])
+        return p
+
+    def seen(self): return {(x["k"], x["name"]): x["state"] for x in self.act.logs()["list"]}
+    def made(self): return [p for p in self.gw.policies if p["name"].startswith("NetStat Journal")]
+
+    def test_dit_ce_qui_manque_sans_rien_ecrire(self):
+        self.rule("Caméras", source={"firewallZoneId": "z-in", "trafficFilter": {"type": "MAC_ADDRESS"}}); self.rule("Muette", enabled=False)
+        self.assertEqual(self.seen(), {("syslog", ""): "off", ("default", ""): "off", ("forward", "Site"): "off", ("rule", "Caméras"): "off",
+                                       ("pair", "Internal → External"): "missing", ("pair", "Internal → Objets"): "missing", ("pair", "Objets → External"): "missing"})
+        d = self.act.logs(); self.assertEqual((d["n"], d["server"]), (7, "")); self.assertEqual(self.gw.writes, [])
+
+    def test_complete_tout_puis_revient_en_arriere(self):
+        cam, was = self.rule("Caméras", source={"firewallZoneId": "z-in", "trafficFilter": {"type": "MAC_ADDRESS"}}), dict(self.sys)
+        e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], e["why"]), ("ok", ""), e)
+        self.assertEqual(set(self.seen().values()), {"ok"}); self.assertEqual(self.act.logs()["n"], 0)
+        self.assertTrue(cam["loggingEnabled"]); self.assertEqual(cam["action"], {"type": "BLOCK"}); self.assertTrue(self.gw.rest["portforward"][0]["log"]); self.assertEqual(self.gw.rest["portforward"][0]["champ_inconnu"], "gardé")
+        self.assertIn("firewall_default_policy", self.sys["contents"]); self.assertEqual(self.sys["ip"], "192.0.2.61")
+        self.no("same", "logs.set", **self.TO)
+        p = self.act.undo(e["id"], "x"); self.assertIn(["syslog-stop", ""], p["warn"])
+        self.assertEqual(self.act.do(p["token"], "", "x")["state"], "ok")
+        self.assertEqual(self.gw.policies, [cam]); self.assertFalse(cam["loggingEnabled"]); self.assertFalse(self.gw.rest["portforward"][0]["log"]); self.assertEqual(self.sys, was)
+
+    def test_la_regle_creee_passe_apres_les_blocages(self):
+        self.rule("Caméras"  , source={"firewallZoneId": "z-in", "trafficFilter": {"type": "MAC_ADDRESS"}})
+        self.do("logs.set", **self.TO)
+        p = next(p for p in self.made() if p["destination"]["firewallZoneId"] == "z-out" and p["source"]["firewallZoneId"] == "z-in")
+        self.assertEqual(self.gw.order["z-in", "z-out"], ["p-Caméras", p["id"]])
+        self.assertEqual((p["enabled"], p["loggingEnabled"], p["action"]["type"], p["connectionStateFilter"]), (True, True, "ALLOW", ["NEW"]))
+        posts = [b for m, u, b in self.gw.writes if m == "POST"]; self.assertTrue(posts and not any(b["enabled"] for b in posts))       # active seulement une fois rangée
+
+    def test_n_autorise_jamais_ce_que_la_passerelle_bloque(self):
+        self.do("logs.set", **self.TO)
+        self.assertEqual({(p["source"]["firewallZoneId"], p["destination"]["firewallZoneId"]) for p in self.made()}, {("z-in", "z-out"), ("z-in", "z-iot"), ("z-iot", "z-out")})
+
+    def test_un_blocage_qui_passerait_apres_empeche_la_creation(self):
+        self.gw.system.insert(0, {**self.BODY, "id": "tri", "name": "Applications bloquées", "metadata": {"origin": "ORCHESTRATED"}})
+        self.assertEqual(self.seen()["pair", "Internal → External"], "manual")
+        self.do("logs.set", **self.TO); self.assertNotIn(("z-in", "z-out"), {(p["source"]["firewallZoneId"], p["destination"]["firewallZoneId"]) for p in self.made()})
+
+    def test_reconnait_la_regle_de_l_utilisateur(self):
+        self.rule("LOG - Sortie LAN", action={"type": "ALLOW"}, loggingEnabled=True, connectionStateFilter=["NEW"])
+        self.assertEqual(self.seen()["pair", "Internal → External"], "ok")
+        self.gw.policies[0]["ipProtocolScope"] = {"ipVersion": "IPV4"}; self.assertEqual(self.seen()["pair", "Internal → External"], "missing")
+
+    def test_regle_mal_rangee_est_retiree(self):
+        class Tete(list): append = lambda s, x: s.insert(0, x)         # la passerelle la range en premier et n'en démord pas
+        self.gw.ignore, self.gw.order["z-in", "z-out"] = ("order",), Tete(["ancienne"])
+        e = self.do("logs.set", **self.TO)
+        self.assertEqual((e["state"], e["why"]), ("failed", "partial")); self.assertNotIn("NetStat Journal Internal vers External", [p["name"] for p in self.gw.policies])
+
+    def test_ce_qui_a_ete_fait_a_moitie_s_annule_aussi(self):
+        cam = self.rule("Caméras", loggingEnabled=False); self.gw.ignore = ("patch",)
+        e = self.do("logs.set", **self.TO); self.assertEqual((e["state"], e["why"]), ("failed", "partial"))
+        self.assertEqual(self.seen()["rule", "Caméras"], "off"); self.assertTrue(next(x for x in self.act.log() if x["id"] == e["id"])["undo"])
+        p = self.act.undo(e["id"], "x"); self.assertEqual(self.act.do(p["token"], "", "x")["state"], "ok"); self.assertEqual(self.gw.policies, [cam])
+
+    def test_garde_le_serveur_deja_regle(self):
+        self.sys.update(enabled=True, this_controller=False, ip="192.0.2.8", port=514)
+        self.assertEqual(self.act.logs()["server"], "192.0.2.8:514")
+        self.do("logs.set"); self.assertEqual((self.sys["ip"], self.sys["port"]), ("192.0.2.8", 514)); self.assertEqual(self.seen()["default", ""], "ok")
+
+    def test_sans_adresse_ni_serveur(self):
+        self.no("ip", "logs.set")
+
+    def test_sans_pare_feu_par_zones(self):
+        self.gw.zones = []
+        self.assertEqual(self.seen(), {("syslog", ""): "off", ("default", ""): "off", ("forward", "Site"): "off", ("zones", ""): "manual"})
+        self.assertEqual(self.do("logs.set", **self.TO)["state"], "ok")
+
+    def test_une_ouverture_de_port_est_journalisee(self):
+        self.do("port.open", **{"name": "Jeu", "port": "27015", "to": "192.0.2.10", "to_port": "27015", "proto": "udp"})
+        self.assertTrue(next(r for r in self.gw.rest["portforward"] if r["name"] == "Jeu")["log"])
+
+
 if __name__ == "__main__":
     unittest.main()

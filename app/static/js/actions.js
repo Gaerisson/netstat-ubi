@@ -25,16 +25,18 @@ const KIND = {
   "port.close": () => L("Fermer une ouverture", "Close an opening"), "port.restore": () => L("Rétablir une ouverture", "Restore an opening"),
   "rule.add": () => L("Ajouter une règle de pare-feu", "Add a firewall rule"), "rule.close": () => L("Retirer une règle de pare-feu", "Remove a firewall rule"), "rule.restore": () => L("Remettre une règle de pare-feu", "Put a firewall rule back"), vpn: () => L("Sortie Internet par VPN", "Internet access through VPN"),
   "syslog.set": () => L("Envoyer le journal à NetStat", "Send the log to NetStat"), "syslog.restore": () => L("Rétablir l'ancien envoi du journal", "Restore the previous log target"),
+  "logs.set": () => L("Compléter les journaux", "Complete the logging"), "logs.restore": () => L("Rétablir les anciens journaux", "Restore the previous logging"),
 };
 const GO = {
   "dhcp.set": () => L("Réserver", "Reserve"), "dhcp.free": () => L("Libérer", "Release"), name: () => L("Renommer", "Rename"), note: () => L("Écrire la note", "Write the note"), block: () => L("Bloquer", "Block"), unblock: () => L("Débloquer", "Unblock"), poe: () => L("Redémarrer", "Restart"),
   "port.open": () => L("Ouvrir", "Open"), "port.pause": () => L("Suspendre", "Pause"), "port.resume": () => L("Réactiver", "Resume"), "port.close": () => L("Fermer", "Close"), "port.restore": () => L("Rétablir", "Restore"),
   "rule.add": () => L("Ajouter la règle", "Add the rule"), "rule.close": () => L("Retirer la règle", "Remove the rule"), "rule.restore": () => L("Remettre la règle", "Put the rule back"), vpn: () => L("Appliquer", "Apply"),
-  "syslog.set": () => L("Envoyer", "Send"), "syslog.restore": () => L("Rétablir", "Restore"),
+  "syslog.set": () => L("Envoyer", "Send"), "syslog.restore": () => L("Rétablir", "Restore"), "logs.set": () => L("Compléter", "Complete"), "logs.restore": () => L("Rétablir", "Restore"),
 };
 const HARD = ["block", "poe", "port.open", "port.close", "port.resume", "rule.add"];
 const label = k => ({ ip: L("Adresse réservée", "Reserved address"), name: L("Nom", "Name"), note: "Note", blocked: L("Accès au réseau", "Network access"), power: L("Alimentation", "Power"), cycle: L("Alimentation", "Power"), on: L("État", "State"), proto: L("Protocole", "Protocol"),
-  port: L("Port vu d'Internet", "Port seen from the Internet"), to: L("Appareil", "Device"), to_port: L("Port sur l'appareil", "Port on the device"), source: L("Autorisé depuis", "Allowed from"), wan: L("Accès Internet", "Internet connection"), minutes: L("Durée", "Duration"), server: L("Journal envoyé à", "Log sent to"), events: L("Types d'événements", "Event types") })[k] || k;
+  port: L("Port vu d'Internet", "Port seen from the Internet"), to: L("Appareil", "Device"), to_port: L("Port sur l'appareil", "Port on the device"), source: L("Autorisé depuis", "Allowed from"), wan: L("Accès Internet", "Internet connection"), minutes: L("Durée", "Duration"), server: L("Journal envoyé à", "Log sent to"), events: L("Types d'événements", "Event types"),
+  log_rules: L("Journal activé sur les règles", "Logging turned on for rules"), log_forwards: L("Journal activé sur les ouvertures", "Logging turned on for port openings"), log_new: L("Règles créées", "Rules created") })[k] || k;
 export const span = m => !m ? L("Sans limite", "No limit") : m < 60 ? L(`${m} minutes`, `${m} minutes`) : m < 1440 ? L(`${num(m / 60, m % 60 ? 1 : 0)} h`, `${num(m / 60, m % 60 ? 1 : 0)} h`) : L(`${num(m / 1440, m % 1440 ? 1 : 0)} j`, `${num(m / 1440, m % 1440 ? 1 : 0)} d`);
 const value = (k, v) => k === "server" ? v || L("Aucun serveur", "No server") : k === "events" ? num(v) : k === "blocked" ? v ? L("Bloqué", "Blocked") : L("Autorisé", "Allowed") : k === "on" ? v ? L("Active", "Active") : L("Suspendue", "Paused") : k === "power" ? num(v, 1) + " W" : k === "cycle" ? L("Coupée quelques secondes, puis rétablie", "Off for a few seconds, then back on")
   : k === "proto" ? PROTO[v] || v : k === "source" ? source(v) : k === "wan" ? wanName(v) : k === "minutes" ? span(v) : k === "ip" ? v || L("Aucune, automatique", "None, automatic") : v === "" || v == null ? L("aucun", "none") : String(v);
@@ -63,6 +65,8 @@ const WARN = {
   lease: d => L(`L'adresse ${d} n'est pas réservée. Si elle change, l'ouverture mènera à un autre appareil.`, `The address ${d} is not reserved. If it changes, the opening will lead to another device.`),
   "syslog-other": d => L(`Le journal part aujourd'hui vers ${d}. Cet outil ne le recevra plus.`, `The log currently goes to ${d}. That tool will stop receiving it.`),
   "syslog-events": () => L("Des types d'événements seront ajoutés au journal : passerelle, sécurité et règles par défaut du pare-feu.", "Event types will be added to the log: gateway, security and default firewall rules."),
+  "logs-volume": () => L("La passerelle enverra davantage de lignes : la base de NetStat grossira plus vite.", "The gateway will send more lines: NetStat's database will grow faster."),
+  "logs-allow": () => L("Les règles créées autorisent un trafic déjà autorisé par défaut, et le journalisent. Placées après les vôtres, elles n'ouvrent rien de plus.", "The rules created allow traffic already allowed by default, and log it. Placed after yours, they open nothing more."),
   "syslog-stop": () => L("NetStat ne recevra plus les connexions en direct.", "NetStat will no longer receive live connections."),
 };
 const about = (a, kind = "") => /^rule\./.test(kind) && !a.name && !a.ip ? L("Tous les appareils", "All devices") : [a.name || a.mac || "", a.port != null && (a.to ? `${a.port}, ${L("vers", "to")} ${a.to}` : `port ${a.port}`), !a.port && a.ip].filter(Boolean).join(", ") || L("Passerelle", "Gateway");
@@ -155,7 +159,7 @@ function confirm(p) {
     (hard ? word : HARD.includes(p.kind) ? no : b).focus();
   });
 }
-const ICON = { "dhcp.set": "lock", "dhcp.free": "link", name: "info", note: "edit", block: "stop", unblock: "check", poe: "cable", "port.open": "in", "port.pause": "pause", "port.resume": "play", "port.close": "close", "port.restore": "in", "rule.add": "wall", "rule.close": "close", "rule.restore": "wall", vpn: "lock", "syslog.set": "in", "syslog.restore": "in" };
+const ICON = { "dhcp.set": "lock", "dhcp.free": "link", name: "info", note: "edit", block: "stop", unblock: "check", poe: "cable", "port.open": "in", "port.pause": "pause", "port.resume": "play", "port.close": "close", "port.restore": "in", "rule.add": "wall", "rule.close": "close", "rule.restore": "wall", vpn: "lock", "syslog.set": "in", "syslog.restore": "in", "logs.set": "in", "logs.restore": "in" };
 async function flow(ask) {
   if (!await guard()) return false;
   let p;

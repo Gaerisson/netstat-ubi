@@ -103,7 +103,7 @@ const worldWidget = {
         some = Object.values(sum); text(say, !some.length ? L("Aucun pays sur les 15 dernières minutes", "No country in the last 15 minutes") : d.total > d.rows.length ? L("Calculé sur les 1 000 connexions les plus récentes", "Based on the 1,000 most recent connections") : ""); list();
       } catch (x) { if (n === asked) text(say, fault(x.code)); }
     };
-    const only = () => m.only(by.s, r => (!by.dev || r.id === by.dev || r.src === by.dev || r.dst === by.dev) && (!by.app || r.a === by.app));
+    const only = () => m.only(by.s, r => (!by.dev || r.id === by.dev || r.src === by.dev || r.dst === by.dev) && (!by.app || r.a === by.app), by.dev);
     const choose = (k, name) => h("select", { "aria-label": name, onchange: e => { by[k] = e.target.value; only(); count(); } });
     // les listes suivent le réseau : un appareil arrivé après l'ouverture de la page y figure aussi
     const offer = (el, k, first, opts) => { const sig = JSON.stringify(opts); if (el.sig === sig) return; el.sig = sig; fill(el, h("option", { value: "" }, first), opts.map(([v, n]) => h("option", { value: v }, n))); el.value = by[k]; if (el.selectedIndex < 0) { by[k] = ""; el.value = ""; only(); count(); } };

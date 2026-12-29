@@ -1,8 +1,11 @@
 // Carte vivante : chaque point est une vraie connexion du journal et suit exactement la ligne dessinée.
 // Trajet réel : appareil → passerelle → ISP. Le DNS, lui, reste dans le réseau : appareil → résolveur ;
 // seules ses questions sans réponse en mémoire repartent par la passerelle et l'ISP.
-import { S, client, nameOf, wanOf, wanColor, isp } from "./state.js";
-import { L, rate } from "./i18n.js";
+import { S, client, nameOf, wanOf, wanColor, isp, muted } from "./state.js";
+import { h, icon } from "./dom.js";
+import { wheelZoom } from "./canvas.js";
+import { scale, slide, under } from "./view.js";
+import { L, num, rate } from "./i18n.js";
 import { thick } from "./cable.js";
 import { blaster } from "./blast.js";
 import { hue, bulk, speeds } from "./look.js";
@@ -31,6 +34,8 @@ const at = (r, d) => {
 };
 
 export function flow(box, { filter, onpick } = {}) {
+  const shows = r => filter ? filter(r) : !muted(r);    // appareils masqués ou muets : absents, comme dans le tableau
+  const TOP = 6; let v = { z: 1, x: 0, y: 0 }, held = null;    // vue : grossissement et décalage
   const cv = document.createElement("canvas"), c = cv.getContext("2d");
   cv.setAttribute("role", "img");
   cv.setAttribute("aria-label", L("Carte des connexions en direct entre vos appareils, le résolveur DNS, la passerelle et Internet. Le tableau donne le détail.", "Live map of connections between your devices, the DNS resolver, the gateway and the Internet. The table has the details."));
@@ -77,7 +82,7 @@ export function flow(box, { filter, onpick } = {}) {
     return { path: r.b ? route(a) : route(a, cross(a, b), b), hit: [inn ? dev.ip : wan.id], end: inn ? dev : wan };
   };
   const add = r => {
-    if (filter && !filter(r) || !nodes.length || dots.length > 170) return;
+    if (!nodes.length || dots.length > 170) return;
     const t = trip(r);
     if (t) dots.push({ r, ...t, stop: r.b, k: hue(r, look().hue), t: performance.now() + Math.random() * 1000 * (S.conf?.refresh.ui || 1), big: Math.min(3, Math.log2(r.n || 1)), src: r.s === "in" ? "" : r.src });
   };
@@ -91,7 +96,7 @@ export function flow(box, { filter, onpick } = {}) {
     if (!moving && T - last < 33) return kick();        // au repos, seul le courant des ISP bouge : 30 images par seconde suffisent
     fx.step(T - last); last = T;
     const dpr = Math.min(2, devicePixelRatio || 1), gx = gate();
-    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.translate(...fx.shift()); c.lineCap = "round";
+    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.translate(...fx.shift()); c.translate(v.x, v.y); c.scale(v.z, v.z); c.lineCap = "round";
     for (const n of nodes) {
       const w = warm("s" + n.ip, T, 1600), on = hover === n;
       c.lineWidth = (on ? 1 : w * .6) + n.wide; c.strokeStyle = on ? col.ac : w > 0 ? col.ink3 : col.ln; c.globalAlpha = on ? 1 : .55 + w * .3; trace(n.line);
@@ -119,7 +124,7 @@ export function flow(box, { filter, onpick } = {}) {
       c.globalAlpha = 1; c.fillStyle = col.sf; c.strokeStyle = col.dns; c.lineWidth = 2; c.beginPath(); c.arc(dns.x, dns.y, dns.r, 0, 7); c.fill(); c.stroke();
       c.fillStyle = col.ink; c.textAlign = "center"; c.textBaseline = "middle"; c.font = `600 11.5px ${col.font}`; c.fillText("DNS", dns.x, dns.y + .5);
       const ms = S.panels?.dns?.ms;
-      if (ms != null) { c.fillStyle = col.ink2; c.font = `400 11.5px ${col.font}`; c.fillText(Math.round(ms) + " ms", dns.x, dns.y - dns.r - 11); }
+      if (ms != null) { c.fillStyle = col.ink2; c.font = `400 11.5px ${col.font}`; c.fillText(L("moyenne ", "average ") + num(ms, ms < 10 ? 1 : 0) + " ms", dns.x, dns.y - dns.r - 11); }
     }
     const live = [];
     for (const d of dots) {
@@ -168,22 +173,37 @@ export function flow(box, { filter, onpick } = {}) {
       if (!off && n.v.lat != null && !small()) { c.fillStyle = col.ink3; c.fillText(Math.round(n.v.lat) + " ms", tx, n.y + 34); }
     }
     fx.draw(c, col);
-    if (look().fun && !calm.matches) fx.score(c, gate(), H - 8, col, L("bloquées", "blocked"));
+    if (look().fun && !calm.matches) c.setTransform(dpr, 0, 0, dpr, 0, 0), fx.score(c, gate(), H - 8, col, L("bloquées", "blocked"));
     if (dots.length || bursts.length || fx.busy || flowing) kick();
   };
   function kick() { if (!raf && seen && W && !document.hidden) raf = requestAnimationFrame(frame); }
   const relook = () => { dots = []; bursts = []; fx.clear(); layout(); kick(); };
-  const ro = new ResizeObserver(() => { const w = box.clientWidth, ht = box.clientHeight; if (!w || !ht || (w === W && ht === H)) return; W = w; H = ht; const d = Math.min(2, devicePixelRatio || 1); cv.width = W * d; cv.height = H * d; cv.style.width = W + "px"; cv.style.height = H + "px"; dots = []; bursts = []; fx.clear(); layout(); kick(); });
+  const ro = new ResizeObserver(() => { const w = box.clientWidth, ht = box.clientHeight; if (!w || !ht || (w === W && ht === H)) return; W = w; H = ht; v = scale(v, 1, 0, 0, W, H, TOP); const d = Math.min(2, devicePixelRatio || 1); cv.width = W * d; cv.height = H * d; cv.style.width = W + "px"; cv.style.height = H + "px"; dots = []; bursts = []; fx.clear(); layout(); kick(); });
   const io = new IntersectionObserver(e => { seen = e.at(-1).isIntersecting; if (seen) kick(); });
-  const hitAt = e => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; return nodes.find(n => !n.rest && x < n.x + 14 && Math.abs(y - n.y) < 13); };
-  cv.addEventListener("pointermove", e => { const n = hitAt(e); if (n !== hover) { hover = n; cv.style.cursor = n ? "pointer" : ""; kick(); } });
+  // ── Grossissement et déplacement
+  const see = n => { v = n; box.classList.toggle("zoomed", v.z > 1); zout.disabled = zero.disabled = v.z <= 1; zin.disabled = v.z >= TOP; kick(); };
+  const zoom = (by, x = W / 2, y = H / 2) => see(by ? scale(v, by, x, y, W, H, TOP) : { z: 1, x: 0, y: 0 });
+  const btn = (i, by, t) => h("button", { type: "button", onclick: () => zoom(by) }, icon(i, t));
+  const zin = btn("plus", 1.6, L("Agrandir la carte", "Zoom in")), zout = btn("minus", 1 / 1.6, L("Réduire la carte", "Zoom out")), zero = btn("home", 0, L("Revoir toute la carte", "Show the whole map"));
+  box.append(h("div.wzoom.flat", zin, zout, zero)); see(v);
+  wheelZoom(cv, () => v.z > 1, zoom);
+  const hitAt = e => { const r = cv.getBoundingClientRect(), [x, y] = under(v, e.clientX - r.left, e.clientY - r.top); return nodes.find(n => !n.rest && x < n.x + 14 && Math.abs(y - n.y) < 13); };
+  cv.addEventListener("dblclick", e => { if (!hitAt(e)) { const r = cv.getBoundingClientRect(); zoom(2, e.clientX - r.left, e.clientY - r.top); } });
+  cv.addEventListener("pointerdown", e => { held = { x: e.clientX, y: e.clientY, vx: v.x, vy: v.y, moved: false }; });
+  cv.addEventListener("pointermove", e => {
+    if (held && e.buttons && v.z > 1) {
+      const dx = e.clientX - held.x, dy = e.clientY - held.y;
+      if (!held.moved && Math.hypot(dx, dy) > 4) { held.moved = true; cv.setPointerCapture(e.pointerId); }
+      if (held.moved) { cv.style.cursor = "grabbing"; return see(slide(v, held.vx + dx, held.vy + dy, W, H)); }
+    }
+    const n = hitAt(e); if (n !== hover) { hover = n; cv.style.cursor = n ? "pointer" : ""; kick(); } });
   cv.addEventListener("pointerleave", () => { hover = null; kick(); });
-  cv.addEventListener("click", e => { const n = hitAt(e); if (n && onpick) onpick(n.ip); });
+  cv.addEventListener("click", e => { const drag = held?.moved; held = null; if (drag) { cv.style.cursor = ""; return; } const n = hitAt(e); if (n && onpick) onpick(n.ip); });
   document.addEventListener("visibilitychange", kick);
   ro.observe(box); io.observe(box); addEventListener("theme", css); addEventListener("look", relook); css();
   const geo = () => JSON.stringify([look().dns, rank, wans.map(w => w.id), !!dns, nodes.length]);
   return {
-    rows() { if (seen && !document.hidden && !S.frozen) { S.fresh.slice(-60).forEach(add); kick(); } },
+    rows() { if (seen && !document.hidden && !S.frozen) { S.fresh.filter(shows).slice(-60).forEach(add); kick(); } },
     net() {
       const was = geo(); hover = null; layout();
       if (geo() !== was) dots = dots.flatMap(d => { const t = trip(d.r); return t ? [{ ...d, ...t }] : []; });    // les lignes ont bougé : les points les suivent

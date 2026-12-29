@@ -15,7 +15,7 @@ import time
 from .config import Tries
 from .gate import MAC, Gate, Refus, _ip, networks, ports  # Gate : repris par server.py
 from .net import HttpError, code as motif
-from .rules import Rules
+from .logs import EVENTS, Logs, _dest, _new, syslog
 
 OPEN = 600        # durée d'ouverture après un code juste, en secondes
 
@@ -145,24 +145,11 @@ def ports_view(rules, inbound, expires, groups=()):
     return out
 
 
-EVENTS = ("firewall_default_policy", "security_detections", "triggers")      # ce que NetStat lit dans le journal : pare-feu et sécurité
-
-
-def syslog(rows):
-    """Réglage « journal vers un serveur » de la passerelle. `server` : adresse servie en ce moment, vide si rien ne part."""
-    r = next((x for x in rows if x.get("key") == "rsyslogd"), None)
-    if not r or not isinstance(r.get("_id"), str) or not isinstance(r.get("enabled"), bool) or not isinstance(r.get("ip", ""), str) or not isinstance(r.get("port", ""), (int, str)):
-        raise Refus("unexpected")
-    on = r["enabled"] and not r.get("this_controller") and r.get("ip")
-    l = r.get("contents")
-    return {"row": r, "server": f"{r['ip']}:{r.get('port') or 514}" if on else "", "events": l if isinstance(l, list) and all(isinstance(x, str) for x in l) else None}
-
-
-class Actions(Rules):
+class Actions(Logs):
     """`gate(force)` donne la passerelle (ou lève Refus), `vital()` les adresses à ne pas couper par mégarde."""
     KINDS = {"dhcp.set": "_dhcp_set", "dhcp.free": "_dhcp_free", "name": "_name", "note": "_note", "block": "_block", "unblock": "_block", "poe": "_poe", "port.open": "_open", "port.pause": "_switch", "port.resume": "_switch",
              "port.close": "_close", "port.restore": "_restore",
-             "syslog.set": "_syslog", "syslog.restore": "_unsyslog",
+             "logs.set": "_logs_set", "logs.restore": "_logs_restore", "syslog.set": "_syslog", "syslog.restore": "_unsyslog",
              "rule.add": "_rule_add", "rule.close": "_rule_close", "rule.restore": "_rule_restore", "vpn": "_vpn"}
 
     def __init__(self, path, gate, vital=dict, clock=time.time, wait=1., geo=None):
@@ -194,7 +181,7 @@ class Actions(Rules):
             os.replace(tmp, self.path)
 
     def _public(self, e):
-        return {**{k: v for k, v in e.items() if k != "undo"}, "undo": bool(e.get("undo")) and e["state"] == "ok" and not e.get("undone")}
+        return {**{k: v for k, v in e.items() if k != "undo"}, "undo": bool(e.get("undo")) and (e["state"] == "ok" or e["why"] == "partial") and not e.get("undone")}
 
     def log(self):
         with self.m:
@@ -295,7 +282,7 @@ class Actions(Rules):
             if state == "ok" and q.get("ends"):
                 self.d["expires"] = [y for y in self.d["expires"] if y["id"] != q["ends"]]
             e["state"], e["why"] = state, "" if state == "ok" else why
-            if state == "ok" and q["undo"]:
+            if (state == "ok" or why == "partial") and q["undo"]:
                 k, a = q["undo"]
                 e["undo"] = {"kind": k, "args": {**a, **({"id": row["_id"]} if a.get("id") == "" else {})}}
             self._save()
@@ -311,14 +298,9 @@ class Actions(Rules):
         return {"send": lambda: g.write("PUT", "rest/setting/rsyslogd/" + want["row"]["_id"], full), "check": lambda: next((r for r in g.read("get/setting") if r.get("key") == "rsyslogd" and ok(r)), None)}
 
     def _syslog(self, g, a, who, kind):
-        ip, port = _ip(a.get("ip")) if isinstance(a.get("ip"), str) else None, a.get("port")
-        if not ip or not ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified:
-            raise Refus("ip", "ip")
-        if type(port) is not int or not 0 < port < 65536:
-            raise Refus("port", "port")
+        ip, port = _dest(a)
         s, to = syslog(g.read("get/setting")), f"{ip}:{port}"
-        new = {"enabled": True, "ip": str(ip), "port": port, **({"this_controller": False} if "this_controller" in s["row"] else {}),
-               **({"contents": s["events"] + [x for x in EVENTS if x not in s["events"]]} if s["events"] is not None else {})}
+        new = _new(s, ip, port)
         if s["server"] == to and all(s["row"].get(k) == v for k, v in new.items()):
             raise Refus("same")
         other = s["server"] if s["server"] != to else ""
@@ -509,7 +491,7 @@ class Actions(Rules):
         rules = g.read("rest/portforward")
         if any(not NEED <= set(r) for r in rules):
             raise Refus("unexpected")
-        body = {"name": name, "enabled": True, "pfwd_interface": a.get("wan", "wan"), "src": src or "any", "dst_port": port, "fwd": str(to), "fwd_port": to_port, "proto": a["proto"], "log": False}
+        body = {"name": name, "enabled": True, "pfwd_interface": a.get("wan", "wan"), "src": src or "any", "dst_port": port, "fwd": str(to), "fwd_port": to_port, "proto": a["proto"], "log": True}
         if src:
             body |= {"src_limiting_enabled": True, "src_limiting_type": "ip"}
         d = _rule(body)

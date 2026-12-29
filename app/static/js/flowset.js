@@ -14,7 +14,7 @@ const set = (k, v) => {
 };
 export const legend = () => h("p.legend.flowkey", (look().hue === "way"
   ? [["out", L("sortant", "outbound")], ["in", L("entrant", "inbound")], ["lan", L("entre appareils", "between devices")], ["dns", "DNS"], ["no", L("bloqué", "blocked")]]
-  : [["ok", L("autorisé", "allowed")], ["dns", "DNS"], ["no", L("bloqué", "blocked")]]).map(([k, n]) => h("span.lg", h("i", { css: { background: `var(--${k})` } }), n)));
+  : [["ok", L("autorisé", "allowed")], ["dns", "DNS"], ["no", L("bloqué", "blocked")]]).map(([k, n]) => h("span.lg", h("i", { css: { background: `var(--${k})` } }), n)), h("span.lg", { title: L("Temps moyen mis par AdGuard pour répondre, réponses en mémoire et blocages compris. Ce n'est pas un ping.", "Average time AdGuard takes to answer, cached and blocked answers included. This is not a ping.") }, L("ms du DNS : temps de réponse moyen d'AdGuard, mémoire comprise", "DNS ms: AdGuard's average answer time, cache included")));
 
 /** Le bouton du mode Fun : il garde sa place et le focus, et suit les autres cartes de la page. */
 export const funny = () => {
