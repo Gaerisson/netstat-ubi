@@ -26,6 +26,8 @@ create table if not exists incident(i integer primary key,id text,t int,end int,
 create table if not exists alert(i integer primary key,kind text,sev text,dev text,data text,t int,end int);
 create table if not exists threat(i integer primary key,kind text,src text,sev text,first int,last int,n int,data text,done int);
 create table if not exists known(id text primary key,t int) without rowid;
+create table if not exists checkup(id text primary key,t int,data text) without rowid;
+create table if not exists finding(key text primary key,t int,last int,closed int,sev text,ok int,why text) without rowid;
 """
 GROUP, HOLD, SETTLE, BIN = 2.0, 5.0, 3.0, 5   # HOLD : au-delà, une connexion qui insiste reprend une ligne en tête
 DAY = 86400
@@ -342,6 +344,8 @@ class Store:
                     self.db.execute("delete from beat where t<?", (int(now) - 2 * DAY,))
                     self.db.execute("delete from beat_h where h<?", (int(now - 90 * DAY) // 3600,))
                     self.db.execute("delete from incident where end<?", (int(now) - 90 * DAY,))
+                    self.db.execute("delete from checkup where t<?", (int(now) - 90 * DAY,))
+                    self.db.execute("delete from finding where closed<? and ok is null", (int(now) - 180 * DAY,))
                 while self.used() > self.max_bytes:
                     with self.db:
                         n = self.db.execute("delete from ev where i in (select i from ev order by t limit max(500,(select count(*)/20 from ev)))").rowcount
@@ -558,6 +562,45 @@ class Store:
     def threat_done(self, i, on):
         with self.dblock, self.db:
             return self.db.execute("update threat set done=? where i=?", (int(on), i)).rowcount > 0
+
+    def check_put(self, i, data):
+        """Dernier contrôle d'un appareil ; le précédent est remplacé."""
+        with self.dblock, self.db:
+            self.db.execute("insert or replace into checkup values(?,?,?)", (i, int(self.clock()), json.dumps(data, ensure_ascii=False)))
+
+    def checks(self):
+        return {r["id"]: {**json.loads(r["data"]), "t": r["t"]} for r in self._read("select * from checkup")}
+
+    def finding_sync(self, rows):
+        """Suit les constats du moment : ouvre, prolonge, rouvre, et clôt ceux qui ont disparu. Plus grave que ce qui
+        avait été accepté, un constat redevient à traiter."""
+        now, rows, rank = int(self.clock()), dict(rows), {"info": 0, "warn": 1, "bad": 2}
+        with self.dblock, self.db:
+            old = {r[0]: r[1:] for r in self.db.execute("select key,t,closed,sev,ok,why from finding").fetchall()}
+            for k, sev in rows.items():
+                t, closed, was, ok, why = old.get(k, (now, None, sev, None, None))
+                if ok and rank[sev] > rank[was]:
+                    ok = why = None
+                self.db.execute("insert or replace into finding(key,t,last,closed,sev,ok,why) values(?,?,?,null,?,?,?)",
+                                (k, now if closed else t, now, was if ok else sev, ok, why))
+            self.db.executemany("update finding set closed=? where key=?", [(now, k) for k, v in old.items() if k not in rows and not v[1]])
+
+    def finding_ok(self, k, sev, why):
+        now = int(self.clock())
+        with self.dblock, self.db:
+            self.db.execute("insert into finding(key,t,last,sev,ok,why) values(?,?,?,?,?,?) on conflict(key) do update set sev=excluded.sev,ok=excluded.ok,why=excluded.why",
+                            (k, now, now, sev, now, why))
+
+    def finding_undo(self, k):
+        with self.dblock, self.db:
+            return self.db.execute("update finding set ok=null,why=null where key=? and ok is not null", (k,)).rowcount > 0
+
+    def findings(self):
+        return {r["key"]: dict(r) for r in self._read("select * from finding order by key")}
+
+    def mean_fix(self, since):
+        """Délai moyen, en secondes, entre l'apparition d'un constat et sa disparition ; None si rien n'a été corrigé."""
+        return self._read("select avg(closed-t) v from finding where closed>=? and ok is null", (int(since),))[0]["v"]
 
     def threats(self, limit=300):
         rows = self._read("select * from threat order by last desc limit ?", (limit,))

@@ -2,17 +2,27 @@
 
 Un constat : nature « k », gravité « sev » (info, warn, bad) et de quoi le retrouver. Les textes sont dans l'interface.
 """
+from . import factory
+from .modules.checks import DATA, REMOTE, TELNET
+
 ORDER = {"bad": 0, "warn": 1, "info": 2}
 COST = {"bad": 20, "warn": 7, "info": 1}
 KIND = {"3clear": ("clear", "bad"), "2clear": ("clear", "warn"), "3share": ("share", "bad"), "3admin": ("admin", "bad"), "2remote": ("remote", "warn")}
 CERT = 14       # jours restants sous lesquels un certificat aurait déjà dû être renouvelé
+DAY = 86400
+WEEK = 7 * DAY
+WORSE = 4       # le deuxième appareil dans le même cas pèse quatre fois moins que le premier
+LOCAL = {"telnet", "web", "tls", "late", "desk", "base", "newport", "factory"}
+STATE = {"nolog", "wait", "threat"}     # se règlent ailleurs : ni acceptés, ni comptés dans le délai de correction
+PC = {"laptop", "desktop", "nas", "server"}
+THING = {"iot", "camera", "light", "plug", "appliance", "vacuum"}
 
 
 def findings(f):
     l = []
     add = lambda k, sev, **more: l.append({"k": k, "sev": sev, **more})
     if not f["firewall"]:
-        add("nolog", "warn", heard=f["heard"])
+        add("wait", "info") if f.get("wait") else add("nolog", "warn", heard=f["heard"])
     for sev in ("bad", "warn"):
         if f["threats"].get(sev):
             add("threat", sev, n=f["threats"][sev])
@@ -34,12 +44,110 @@ def findings(f):
         add("community", "info", names=f["community"])
     if f["updates"]:
         add("update", "info", names=f["updates"])
-    return sorted(l, key=lambda x: ORDER[x["sev"]])
+    if f.get("upnp"):
+        add("upnp", "warn", **f["upnp"])
+    return sorted(l + f.get("local", []), key=lambda x: ORDER[x["sev"]])
+
+
+def key(x):
+    """Identité d'un constat d'un passage à l'autre. Une liste en fait partie : un élément de plus est un autre constat."""
+    who = x.get("id") or x.get("name") or ",".join(sorted(x.get("names") or [])) or x.get("ip") or ""
+    return f"{x['k']}:{who}:{x.get('p') or ','.join(map(str, sorted(x.get('ports') or [])))}"
+
+
+def accept(l, stored):
+    """Pose la clé de chaque constat et l'acceptation retenue, sauf si le constat s'est aggravé depuis."""
+    for x in l:
+        x["key"] = key(x)
+        s = stored.get(x["key"])
+        if s and s["ok"] and ORDER[x["sev"]] >= ORDER[s["sev"]]:
+            x["ok"] = {"t": s["ok"], "why": s["why"]}
+    return l
 
 
 def score(l, f):
     """Note sur 100 ; aucune tant que le pare-feu n'envoie rien : elle serait bonne faute de données."""
-    return max(0, 100 - sum(COST[x["sev"]] for x in l)) if f["firewall"] else None
+    if not f["firewall"]:
+        return None
+    seen, n = set(), 100
+    for x in sorted(l, key=lambda x: ORDER[x["sev"]]):
+        if not x.get("ok"):
+            n -= COST[x["sev"]] // WORSE if x["k"] in seen else COST[x["sev"]]
+            if x["k"] in LOCAL:
+                seen.add(x["k"])
+    return max(0, n)
+
+
+def merge(old, new, now):
+    """Dernier état connu d'un appareil. Endormi ou à moitié répondu : ce qu'on savait reste, marqué comme non vérifié."""
+    old = old or {}
+    if not new or not new["up"]:
+        return {**old, "up": False, "tried": now}
+    now, fail = int(now), list(new["fail"])
+    opened = set(new["open"]) | (set(old.get("open", [])) if "ports" in fail else set())
+    keep = lambda k, step: {**({p: v for p, v in old.get(k, {}).items() if int(p) in opened} if step in fail else {}),
+                            **{str(p): v for p, v in new[k].items()}}
+    ports = {p: list(v) for p, v in old.get("ports", {}).items()}       # port : [vu ouvert depuis, fermé depuis ou 0]
+    for p in map(str, sorted(opened)):
+        ports[p] = [ports[p][0] if p in ports else now, 0]
+    for p, v in list(ports.items()):
+        if int(p) not in opened:
+            v[1] = v[1] or now
+            if now - v[1] > WEEK:
+                del ports[p]
+    web = "web" in fail
+    return {"up": True, "tried": now, "seen": now, "first": old.get("first", now), "open": sorted(opened), "fail": fail, "ports": ports,
+            "login": sorted(set(new["login"]) | ({p for p in old.get("login", []) if p in opened} if web else set())),
+            "secure": new["secure"] or (web and old.get("secure", False)), "old": keep("old", "tls"), "expired": keep("expired", "cert")}
+
+
+def fresh(d, now):
+    """Ports ouverts apparus depuis moins d'une semaine ; au premier contrôle, rien n'est nouveau."""
+    return [p for p in d.get("open", []) if d["first"] < d["ports"][str(p)][0] > now - WEEK]
+
+
+def local(checks, clients, now):
+    """Constats tirés du dernier contrôle de chaque appareil. Passé une semaine sans réponse, on n'affirme plus rien."""
+    l = []
+    for c in clients:
+        d = checks.get(c["id"]) or {}
+        if not d.get("seen") or now - d["seen"] > WEEK:
+            continue
+        add = lambda k, sev, **more: l.append({"k": k, "sev": sev, "id": c["id"], "ip": c["ip"], "name": c["name"], "t": d["seen"],
+                                               "stale": not d["up"] or bool(d["fail"]), **more})
+        for p in d["open"]:
+            if p in TELNET:
+                add("telnet", "bad", p=p)
+            elif p in DATA:
+                add("base", "bad", p=p, what=DATA[p])
+            elif p in REMOTE:
+                add("desk", "warn", p=p)
+        if not d["secure"]:
+            for p in d["login"]:
+                add("web", "warn", p=p)
+        for p, v in d["old"].items():
+            add("tls", "warn", p=int(p), vers=v)
+        for p, n in d["expired"].items():
+            add("late", "warn", p=int(p), days=n)
+        if new := fresh(d, now):
+            add("newport", "warn", ports=new)
+    return l
+
+
+def mixed(clients):
+    """Réseaux où des ordinateurs côtoient des objets connectés."""
+    nets = {}
+    for c in clients:
+        if c.get("on"):
+            n = nets.setdefault(c.get("net") or "", [0, 0])
+            n[0] += c.get("type") in PC
+            n[1] += c.get("type") in THING
+    return [{"k": "mix", "sev": "info", "name": k, "n": v[1]} for k, v in sorted(nets.items()) if k and all(v)]
+
+
+def shipped(clients):
+    """Appareils d'une famille livrée avec un mot de passe commun : une question à se poser, pas une faille constatée."""
+    return [{"k": "factory", "sev": "warn", "id": c["id"], "ip": c["ip"], "name": c["name"], "what": n} for c in clients if (n := factory.family(c))]
 
 
 def doors(rows, geo, firewall):

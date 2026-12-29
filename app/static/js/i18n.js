@@ -26,6 +26,9 @@ export const rule = r => ({ "dns:list": L("Liste de blocage", "Blocklist"), "dns
 export const way = k => ({ out: L("Sortant", "Outbound"), in: L("Entrant", "Inbound"), lan: L("Interne", "Internal"), dns: "DNS" })[k] || k;
 export const fault = (c, by) => by ? `${fault(c)} (${by})` : !c ? "" : ({
   trace_denied: L("Le système refuse ce test. Il faut Linux, ou les droits réseau du conteneur", "The system refuses this test. It needs Linux, or the container's network rights"),
+  nonet: L("Choisissez d'abord un réseau à vérifier, dans la page Sécurité", "First choose a network to check, on the Security page"),
+  outnet: L("Cet appareil n'est pas dans un réseau à vérifier. Ajoutez son réseau dans la page Sécurité", "This device is not in a network to check. Add its network on the Security page"),
+  nocheck: L("Vous avez demandé de ne pas vérifier cet appareil", "You asked not to check this device"),
   honeypot_unknown: L("NetStat n'a pas pu vérifier les adresses pièges de la passerelle. Si l'une d'elles est touchée, la passerelle donnera l'alerte", "NetStat could not check the gateway decoy addresses. If one is touched, the gateway will raise an alert"),
   busy_there: L("Le serveur iperf3 mesure déjà quelqu'un d'autre", "The iperf3 server is already measuring someone else"), speed_refused: L("Le serveur iperf3 a refusé la mesure", "The iperf3 server refused the measure"),
   wake_send: L("Le signal de réveil n'a pas pu partir", "The wake-up signal could not be sent"), dns_format: L("Le serveur n'a pas compris la question", "The server did not understand the question"), dns_failed: L("Le serveur n'a pas su répondre", "The server failed to answer"),

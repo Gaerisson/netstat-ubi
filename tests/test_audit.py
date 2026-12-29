@@ -1,6 +1,7 @@
 """Bilan de sécurité : constats, note et lecture des connexions entrantes, sans réseau."""
 import unittest
 
+from app import audit, factory
 from app.audit import KIND, doors, findings, score
 
 OK = {"heard": True, "firewall": True, "exposed": [], "opened": [], "threats": {}, "certs": [], "updates": [], "plain": [], "community": [], "code": True, "write": True}
@@ -94,6 +95,93 @@ class Page(unittest.TestCase):
         kinds = set(re.findall(r'add\("(\w+)"', code)) | {k for k, _ in KIND.values()}
         self.assertEqual(kinds - set(re.findall(r"^  (\w+): \(\) => \[", page, re.M)), set())
         self.assertEqual(set(re.findall(r"#/settings/(\w+)", page)) - set(re.findall(r"^  (\w+): \[\(\) => L", sets, re.M)), set())
+
+DAY = 86400
+
+
+def seen(**k):
+    return {"open": [], "login": [], "secure": False, "old": {}, "expired": {}, "up": True, "fail": [], **k}
+
+
+def who(i="a", **k):
+    return {"id": i, "ip": "192.168.1.9", "name": i, "type": "", "model": "", "family": "", "brand": "", "oui": "", "on": True, "net": "LAN", **k}
+
+
+class Local(unittest.TestCase):
+    """Ce que les contrôles de l'audit font apparaître."""
+    def look(self, r, c=None, now=1000):
+        return audit.local({"a": audit.merge(None, r, now)}, [c or who()], now)
+
+    def test_each_kind_with_its_gravity(self):
+        r = seen(open=[23, 80, 443, 3389, 6379], login=[80], old={443: ["1.0"]}, expired={443: 12})
+        self.assertEqual({(x["k"], x["sev"], x.get("p")) for x in self.look(r)},
+                         {("telnet", "bad", 23), ("web", "warn", 80), ("tls", "warn", 443), ("late", "warn", 443), ("desk", "warn", 3389), ("base", "bad", 6379)})
+
+    def test_a_sign_in_page_is_fine_when_https_exists(self):
+        self.assertEqual(self.look(seen(open=[80, 443], login=[80], secure=True)), [])
+
+    def test_a_sleeping_device_is_not_declared_fixed(self):
+        d = audit.merge(None, seen(open=[23]), 1000)
+        for r in (None, seen(up=False)):
+            e = audit.merge(d, r, 2000)
+            self.assertEqual((e["seen"], e["up"], [x["k"] for x in audit.local({"a": e}, [who()], 2000)]), (1000, False, ["telnet"]))
+        self.assertEqual(audit.local({"a": d}, [who()], 1000 + 8 * DAY), [])        # trop vieux pour l'affirmer encore
+
+    def test_a_check_that_failed_keeps_what_was_known(self):
+        d = audit.merge(None, seen(open=[80, 443], login=[80], old={443: ["1.0"]}), 1000)
+        e = audit.merge(d, seen(open=[80, 443], fail=["tls", "web"]), 2000)
+        self.assertEqual((e["old"], e["login"], e["fail"]), ({"443": ["1.0"]}, [80], ["tls", "web"]))
+        self.assertEqual(audit.merge(d, seen(open=[80, 443]), 2000)["old"], {})
+
+    def test_a_port_is_new_only_after_the_first_check(self):
+        d = audit.merge(None, seen(open=[22]), 0)
+        self.assertEqual(audit.fresh(d, 0), [])
+        d = audit.merge(d, seen(open=[22, 8080]), DAY)
+        self.assertEqual((audit.fresh(d, DAY), audit.fresh(d, 9 * DAY)), ([8080], []))
+        self.assertEqual([(x["k"], x["ports"]) for x in audit.local({"a": d}, [who()], DAY)], [("newport", [8080])])
+
+    def test_a_port_closed_for_a_night_is_not_new_again(self):
+        d = audit.merge(None, seen(open=[22, 80]), 0)
+        d = audit.merge(d, seen(open=[22]), DAY); d = audit.merge(d, seen(open=[22, 80]), 2 * DAY)
+        self.assertEqual(audit.fresh(d, 2 * DAY), [])
+        d = audit.merge(d, seen(open=[22]), 3 * DAY); d = audit.merge(d, seen(open=[22]), 11 * DAY); d = audit.merge(d, seen(open=[22, 80]), 12 * DAY)
+        self.assertEqual(audit.fresh(d, 12 * DAY), [80])
+
+    def test_computers_and_objects_together(self):
+        l = [who("a", type="laptop"), who("b", type="iot"), who("c", type="camera", net="IoT"), who("d", type="camera", on=False, net="LAN2"), who("e", type="nas", net="LAN2")]
+        self.assertEqual([(x["k"], x["sev"], x["name"], x["n"]) for x in audit.mixed(l)], [("mix", "info", "LAN", 1)])
+
+    def test_factory_password_is_a_reminder_by_family(self):
+        l = audit.shipped([who("a", brand="Hikvision", type="camera"), who("b", oui="Hewlett Packard", type="laptop"), who("c", oui="Hewlett Packard", type="printer"), who("d", name="Hikvision")])
+        self.assertEqual([(x["k"], x["sev"], x["id"]) for x in l], [("factory", "warn", "a"), ("factory", "warn", "c")])
+
+    def test_the_catalogue_holds_no_password(self):
+        for x in factory.FAMILIES:
+            self.assertEqual(len(x), 3)
+            self.assertNotRegex(" ".join((x[0], x[1])).lower(), r"admin|root|1234|passw|user")
+
+
+class Judge(unittest.TestCase):
+    def test_accepted_findings_leave_the_score_but_stay(self):
+        l = [{"k": "telnet", "sev": "bad", "id": "a", "p": 23}, {"k": "nocode", "sev": "warn"}]
+        got = audit.accept(l, {"telnet:a:23": {"ok": 5, "why": "labo", "sev": "bad"}})
+        self.assertEqual([x.get("ok") for x in got], [{"t": 5, "why": "labo"}, None])
+        self.assertEqual((audit.score(got, OK), got[1]["key"]), (93, "nocode::"))
+
+    def test_acceptance_does_not_cover_something_worse_or_wider(self):
+        l = audit.accept([{"k": "cert", "sev": "bad", "name": "x"}], {"cert:x:": {"ok": 5, "why": "", "sev": "warn"}})
+        self.assertNotIn("ok", l[0])
+        self.assertNotEqual(audit.key({"k": "plain", "names": ["A"]}), audit.key({"k": "plain", "names": ["A", "B"]}))
+
+    def test_many_alike_devices_do_not_sink_the_score(self):
+        l = [{"k": "web", "sev": "warn", "id": str(i), "p": 80} for i in range(20)]
+        self.assertEqual(audit.score(l, OK), 100 - 7 - 19)
+        self.assertLess(audit.score([{"k": "telnet", "sev": "bad", "id": str(i)} for i in range(3)], OK), 75)
+
+    def test_waiting_after_a_restart_is_not_a_missing_log(self):
+        l = audit.findings({**OK, "firewall": False, "wait": True})
+        self.assertEqual(([x["k"] for x in l], audit.score(l, {**OK, "firewall": False})), (["wait"], None))
+
 
 
 if __name__ == "__main__":

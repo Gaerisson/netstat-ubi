@@ -3,7 +3,7 @@
 Tout tourne sur cette machine avec un réseau inventé (voir fake.py). Rien n'est envoyé ailleurs."""
 import io, json, os, random, sys, tempfile, threading, time
 from app.store import VOL
-from . import fake, modules, packets, switch, web
+from . import checks, fake, modules, packets, switch, web
 
 sys.stdout.reconfigure(encoding="utf-8")
 SETUP = "--setup" in sys.argv     # montre l'assistant de premier démarrage au lieu du réseau déjà réglé
@@ -89,6 +89,7 @@ def main():
         app.conf.update({"actions": {"enabled": True, "key": "cle-d-ecriture-de-demonstration"}})
         history(app, net)
         modules.start(app, stop)
+        checks.start(app, fake.MAC)
         app.conf.update({"packets": {"enabled": True}})
         d = packets.scene(int((time.time() - 90) * 1e6))
         app.capture.open(io.BytesIO(d).read, len(d), False, "demonstration.pcapng")

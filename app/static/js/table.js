@@ -183,7 +183,7 @@ export const sig = v => { const n = v == null ? 0 : v > -55 ? 4 : v > -65 ? 3 : 
 export async function device(ip, known) {
   const { bars } = await import("./charts.js"), { rate, bytes, ago } = await import("./i18n.js");
   const live = client(ip) || S.net?.clients.find(x => x.id === ip), c = live || known, id = c?.id || ip, own = S.conf?.devices[id.toLowerCase()] || S.conf?.devices[id] || {};
-  const name = h("input", { value: own.name || "", placeholder: c?.name || ip, maxlength: 60 }), hid = h("input", { type: "checkbox", checked: !!own.hidden }), mute = h("input", { type: "checkbox", checked: !!own.quiet }), lan = h("input", { type: "checkbox", checked: !!own.lan });
+  const name = h("input", { value: own.name || "", placeholder: c?.name || ip, maxlength: 60 }), hid = h("input", { type: "checkbox", checked: !!own.hidden }), mute = h("input", { type: "checkbox", checked: !!own.quiet }), lan = h("input", { type: "checkbox", checked: !!own.lan }), skip = h("input", { type: "checkbox", checked: !!own.nocheck }), safe = h("section");
   const memo = h("textarea", { maxlength: 500, rows: 3, placeholder: L("Emplacement, usage, date d'achat…", "Location, use, purchase date…") }); memo.value = c?.note || "";
   const origin = { own: L("choisi par vous", "chosen by you"), ucg: "UniFi", dns: "DNS", ha: "Home Assistant" }[c?.from];
   const dst = h("div"), ports = h("div"), evb = h("div.mini"), vol = h("div.vols"), volg = h("div.plot"), since = h("p.hint"), apps = h("div"), appn = h("p.hint"), talks = h("div"), lands = h("div"), al = h("div");
@@ -209,6 +209,7 @@ export async function device(ip, known) {
         h("div.dnote", h("label", "Note", memo), h("div.acts", h("button", { type: "button", onclick: () => set({ note: memo.value.trim() }) }, L("Enregistrer la note", "Save the note")),
           live && S.conf?.actions?.enabled && h("button", { type: "button", onclick: async () => { if (await (await import("./actions.js")).annotate(id, memo.value.trim())) d.close(); } }, L("Écrire dans UniFi", "Write to UniFi")))),
         h("label.sw", mute, h("span", h("b", L("Taire ses connexions", "Mute its connections")), h("small", L("Utile pour une caméra bloquée qui insiste : l'appareil reste dans les listes, ses lignes quittent le direct et l'accueil. Elles restent enregistrées.", "Useful for a blocked camera that keeps trying: the device stays in the lists, its lines leave the live and home pages. They are still stored.")))),
+        h("label.sw", skip, h("span", h("b", L("Ne pas vérifier sa sécurité", "Do not check its security")), h("small", L("Les contrôles de la nuit et à la demande ne le sollicitent plus.", "Nightly and on-demand checks no longer contact it.")))),
         h("label.sw", hid, h("span", h("b", L("Masquer cet appareil", "Hide this device")), h("small", L("Il disparaît des listes et du direct. Ses connexions restent enregistrées.", "It leaves the lists and the live view. Its connections are still stored.")))),
         h("label.sw", lan, h("span", h("b", L("Doit rester en local", "Must stay local")), h("small", L("Vous êtes alerté s'il atteint Internet. NetStat Ubi observe, il ne bloque rien lui-même.", "You get an alert if it reaches the Internet. NetStat Ubi observes, it does not block anything itself.")))),
         h("button", { type: "button", onclick: () => { d.close(); go({ dev: c?.ip || ip }); } }, icon("live"), L("Suivre en direct", "Follow live")),
@@ -218,12 +219,14 @@ export async function device(ip, known) {
     h("div.duo", h("section", h("h3", L("Applications", "Apps")), apps, appn), h("section", h("h3", L("Types de communication", "Kinds of traffic")), talks)),
     h("div.duo", h("section", h("h3", L("Pays", "Countries")), lands), h("section", h("h3", L("Alertes", "Alerts")), al)),
     h("div.duo", h("section", h("h3", L("Destinations", "Destinations")), dst), h("section", h("h3", "Services"), ports)),
-    linked, h("section", h("h3", L("Dernières connexions", "Latest connections")), evb)], "wide");
+    safe, linked, h("section", h("h3", L("Dernières connexions", "Latest connections")), evb)], "wide");
   hid.addEventListener("change", () => set({ hidden: hid.checked }));
   mute.addEventListener("change", () => set({ quiet: mute.checked }));
+  skip.addEventListener("change", () => set({ nocheck: skip.checked }));
   lan.addEventListener("change", () => set({ lan: lan.checked }));
   t.load();
   const where = c?.ip || ip;
+  if (c?.id) import("./checks.js").then(m => m.section(safe, id)).catch(() => {});
   import("./linked.js").then(m => m.linked(linked, { ip: where, id, name: c?.name || "", host: c?.host }, () => d.close())).catch(() => {});
   try {
     const x = await api("device?ip=" + encodeURIComponent(where)), none = { empty: L("Aucune connexion enregistrée pour cet appareil.", "No stored connection for this device.") };

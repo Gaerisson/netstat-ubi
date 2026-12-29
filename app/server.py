@@ -25,8 +25,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import VERSION
+from .auditor import GATE, WARM, Auditor, Skip
 from .alerts import Alerts, Notifier
-from .audit import doors, findings, score
+from .audit import STATE, WEEK, accept, doors, findings, local, mixed, score, shipped
 from .apps import APPS, TALKS, app_of
 from .actions import OPEN, Actions, Gate, Lock, Refus, dhcp_view, motif, ports_view
 from .config import Bad, Config, Tries, _page, _url, check
@@ -148,6 +149,7 @@ class App:
         self.capture = Capture(os.path.join(data, "captures"))
         self.tables, self.tables_lock, self.rights = None, threading.Lock(), None
         self.traps, self.traps_lock = (None, 0, [], ""), threading.Lock()
+        self.auditor = Auditor(self)
         self.files = self._files()
         self.reload()
 
@@ -183,7 +185,7 @@ class App:
     # --- vie du service ---
     def start(self):
         self.started = True
-        for f in (lambda: self.syslog.listen(self.sysport, self.stop), lambda: self.syslog.loop(self.stop), lambda: self.notifier.loop(self.stop),
+        for f in (lambda: self.syslog.listen(self.sysport, self.stop), lambda: self.syslog.loop(self.stop), lambda: self.notifier.loop(self.stop), lambda: self.auditor.loop(self.stop),
                   self._writer, self._watcher, self._slower, self._closer, self._namer):
             threading.Thread(target=f, daemon=True).start()
         for name in self.run:
@@ -195,6 +197,7 @@ class App:
         self.wake.set()
         self.scan.stop()
         self.detect.stop()
+        self.auditor.checks.stop()
         self.tools.stop()
         self.capture.clear()
         for _, _, stop in list(self.run.values()):
@@ -596,7 +599,7 @@ class App:
             if c["ip"]:
                 self.ips[c["id"]] = c["ip"]
             name, src = origin(d, c, c["ip"])
-            clients.append({**c, "name": name, "from": src, "note": d.get("note") or c.get("note") or "", "note_ucg": c.get("note") or "", "hidden": d.get("hidden", False), "quiet": d.get("quiet", False), "lan": d.get("lan", False), "on": True})
+            clients.append({**c, "name": name, "from": src, "note": d.get("note") or c.get("note") or "", "note_ucg": c.get("note") or "", "hidden": d.get("hidden", False), "quiet": d.get("quiet", False), "lan": d.get("lan", False), "nocheck": d.get("nocheck", False), "on": True})
             clients[-1]["type"], clients[-1]["kind"] = kind(clients[-1], d.get("type"))
             self.known[c["id"]] = clients[-1]["name"], c["ip"]
         used = {c["ip"] for c in clients}
@@ -604,7 +607,7 @@ class App:
             if i not in seen:
                 ip = i if self._is_ip(i) else self.ips.get(i, "")
                 name, src = origin(d, {}, ip)
-                clients.append({"id": i, "ip": "" if ip in used else ip, "name": name, "from": src, "note": d.get("note") or "", "note_ucg": "", "hidden": d.get("hidden", False), "quiet": d.get("quiet", False), "lan": d.get("lan", False), "on": False})
+                clients.append({"id": i, "ip": "" if ip in used else ip, "name": name, "from": src, "note": d.get("note") or "", "note_ucg": "", "hidden": d.get("hidden", False), "quiet": d.get("quiet", False), "lan": d.get("lan", False), "nocheck": d.get("nocheck", False), "on": False})
                 clients[-1]["type"], clients[-1]["kind"] = kind(clients[-1], d.get("type"))
         used = {c["ip"] for c in clients}
         wans, ifaces = [], {}
@@ -758,14 +761,19 @@ class App:
             geo = self.actions.geo()
         except Exception:
             geo = None      # sans clé d'écriture ou si la passerelle ne répond pas : le bilan reste lisible sans elle
-        f = {"heard": bool(self.syslog.received), "firewall": bool(self.syslog.firewall), "exposed": self.store.exposed(), "opened": self.store.opened(),
+        now, checks, l = time.time(), self.store.checks(), net["clients"]
+        gate = checks.get(GATE) or {}
+        wall = bool(self.syslog.firewall) or any(r["k"] == "fw" and r["h"] >= now // 3600 - 1 for r in self.store.hours())      # le compteur repart de zéro à chaque démarrage
+        f = {"heard": bool(self.syslog.received), "firewall": wall, "wait": not wall and now - self.t0 < WARM,
+             "upnp": {"ip": gate["upnp"]} if gate.get("upnp") and now - gate["t"] < WEEK else None,
+             "local": local(checks, [c for c in l if not c["nocheck"]], now) + mixed(l) + shipped(l), "exposed": self.store.exposed(), "opened": self.store.opened(),
              "threats": {s: sum(r["sev"] == s and not r["done"] for r in rows) for s in ("bad", "warn")}, "certs": self._certs(),
              "updates": [d["name"] for d in (net.get("gateway") or {}, *(net.get("aps") or ()), *(net.get("switches") or ())) if d.get("update")], "write": bool(act["enabled"] and act["key"]), "code": bool(act["code"]),
              "plain": [k for k in ("unifi", "adguard", "npm", "kuma", "ha", "frp", "portainer") if c[k]["enabled"] and str(c[k]["url"]).lower().startswith("http://")]
                       + [s["name"] or s["host"] for s in c["switches"].values() if s["enabled"] and s["version"] == "web"],
              "community": [s["name"] or s["host"] for s in c["switches"].values() if s["enabled"] and s["version"] == "2c"]}
-        l, inb = findings(f), [{**r, "cc": r["cc"] or self.geo.get(r["src"]) or ""} for r in self.store.inbound(5000)]
-        return {"find": l, "score": score(l, f), "doors": doors(inb, geo, f["firewall"]), "geo": geo, "hosts": self.hosts({i for x in l for i in (x.get("ip"), x.get("peer")) if i}, names)}
+        l, inb = accept(findings(f), self.store.findings()), [{**r, "cc": r["cc"] or self.geo.get(r["src"]) or ""} for r in self.store.inbound(5000)]
+        return {"find": l, "score": score(l, f), "kpi": self.auditor.kpi(l, checks, net["clients"], rows), "run": self.auditor.state(checks), "doors": doors(inb, geo, f["firewall"]), "geo": geo, "hosts": self.hosts({i for x in l for i in (x.get("ip"), x.get("peer")) if i}, names)}
 
     def threat_rows(self):
         names, rows = self.names(), self.store.threats()
@@ -1043,6 +1051,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, app.threat_rows())
         if u.path == "/api/audit":
             return self._send(200, app.audit())
+        if u.path == "/api/check":
+            return self._send(200, {"run": app.auditor.checks.state(), "check": app.store.checks().get(p.get("id", [""])[0])})
         if u.path == "/api/modules":
             return self._send(200, app.modules())
         if u.path == "/api/capture" or u.path.startswith("/api/capture/"):
@@ -1485,6 +1495,28 @@ class Handler(BaseHTTPRequestHandler):
             except Stop as x:
                 return self._send(409, {"error": x.args[0]})
             return self._send(200 if ok else 409, {"ok": ok} if ok else {"error": "busy"})
+        if path == "/api/check":
+            if b.get("stop"):
+                app.auditor.checks.stop()
+                return self._send(200, {"ok": True})
+            try:
+                ok = app.auditor.start(b.get("id"), b.get("force") is True)
+            except ValueError:
+                raise Bad("invalid", "id") from None
+            except Skip as x:
+                return self._send(409, {"error": x.args[0]})
+            return self._send(200 if ok else 409, {"ok": ok} if ok else {"error": "busy"})
+        if path == "/api/finding":
+            k, why = b.get("key"), b["why"].strip() if isinstance(b.get("why"), str) else ""
+            if b.get("undo") is True:
+                return self._send(200, {"ok": isinstance(k, str) and app.store.finding_undo(k)})
+            x = next((x for x in app.audit()["find"] if x["key"] == k and x["k"] not in STATE), None)
+            if not x:
+                raise Bad("invalid", "key")
+            if not 0 < len(why) <= 200:
+                raise Bad("invalid", "why")
+            app.store.finding_ok(k, x["sev"], why)
+            return self._send(200, {"ok": True})
         if path in ("/api/scan", "/api/detect"):
             what = app.scan if path == "/api/scan" else app.detect
             if b.get("stop"):

@@ -4,6 +4,7 @@ import { on, api } from "../state.js";
 import { L, num, ago, port, country } from "../i18n.js";
 import { flag } from "../flags.js";
 import { device } from "../table.js";
+import { kpis, runner, accepted, choices, local } from "../checks.js";
 
 const SEV = () => ({ bad: L("Grave", "Serious"), warn: L("À corriger", "To fix"), info: L("Conseil", "Advice") });
 const APP = { unifi: "UniFi", adguard: "AdGuard", npm: "Nginx Proxy Manager", kuma: "Uptime Kuma", ha: "Home Assistant", frp: "FRP", portainer: "Portainer" };
@@ -23,6 +24,17 @@ const told = (x, who) => ({
   open: () => [L("Des ports de votre réseau répondent à Internet", "Ports on your network answer the Internet"), L(`Ports atteints sur 24 h : ${[...new Set(x.ports)].slice(0, 12).join(", ")}. Gardez seulement ceux qui servent.`, `Ports reached in 24 h: ${[...new Set(x.ports)].slice(0, 12).join(", ")}. Keep only those you use.`), goto("/#/ports", "ports", L("Voir les ouvertures", "See openings"))],
   community: () => [L("Des switchs sont lus sans chiffrement", "Some switches are read without encryption"), L(`${x.names.join(", ")} : en SNMP 1 ou 2, le nom de communauté circule en clair sur le réseau. Passez en version 3 si le switch la propose, sinon limitez l'accès à l'adresse de NetStat.`, `${x.names.join(", ")}: with SNMP 1 or 2, the community name travels in the clear on the network. Move to version 3 if the switch offers it, otherwise restrict access to the address of NetStat.`), goto("/#/settings/switches", "settings", L("Régler les switchs", "Set up switches"))],
   update: () => [L("Mises à jour UniFi disponibles", "UniFi updates available"), x.names.join(", ")],
+  wait: () => [L("Le journal du pare-feu est attendu", "Waiting for the firewall log"), L("NetStat vient de démarrer. La note revient dès les premières lignes reçues.", "NetStat has just started. The score comes back with the first lines received.")],
+  telnet: () => [L(`${who} accepte Telnet`, `${who} accepts Telnet`), L(`Le port ${x.p} transmet tout en clair, mot de passe compris. Désactivez Telnet dans l'appareil et utilisez SSH ou HTTPS.`, `Port ${x.p} sends everything in clear text, password included. Turn Telnet off in the device and use SSH or HTTPS.`)],
+  web: () => [L(`${who} demande un mot de passe sans chiffrement`, `${who} asks for a password without encryption`), L(`Sa page de connexion (port ${x.p}) n'existe qu'en HTTP : le mot de passe peut être lu sur le réseau. Activez HTTPS dans l'appareil s'il le propose.`, `Its sign-in page (port ${x.p}) only exists over HTTP: the password can be read on the network. Turn HTTPS on in the device if it offers it.`)],
+  tls: () => [L(`${who} accepte un chiffrement dépassé`, `${who} accepts outdated encryption`), L(`TLS ${x.vers.join(", ")} sur le port ${x.p}. Mettez l'appareil à jour, ou n'y laissez que TLS 1.2 et 1.3.`, `TLS ${x.vers.join(", ")} on port ${x.p}. Update the device, or only allow TLS 1.2 and 1.3.`)],
+  late: () => [L(`${who} présente un certificat expiré`, `${who} shows an expired certificate`), L(`Port ${x.p}, expiré depuis ${num(x.days)} jour${x.days > 1 ? "s" : ""}. Renouvelez-le : à force de passer l'avertissement, on ne remarque plus un vrai problème.`, `Port ${x.p}, expired ${num(x.days)} day${x.days > 1 ? "s" : ""} ago. Renew it: once people get used to skipping the warning, a real problem goes unnoticed.`)],
+  desk: () => [L(`${who} accepte la prise en main à distance`, `${who} accepts remote control`), L(`Le bureau à distance répond sur le port ${x.p}. Désactivez-le s'il ne sert pas, ou limitez-le aux machines qui en ont besoin.`, `Remote desktop answers on port ${x.p}. Turn it off if unused, or limit it to the machines that need it.`)],
+  base: () => [L(`${who} expose ${x.what} au réseau`, `${who} exposes ${x.what} to the network`), L(`Le port ${x.p} répond à tout appareil du réseau. Faites écouter ${x.what} sur la machine seule, ou filtrez l'accès. NetStat n'a pas tenté de s'y connecter : il ne dit pas si un mot de passe est demandé.`, `Port ${x.p} answers any device on the network. Make ${x.what} listen on the machine only, or filter access. NetStat did not try to sign in: it cannot tell whether a password is required.`)],
+  newport: () => [L(`${who} a ouvert ${x.ports.length > 1 ? "de nouveaux ports" : "un nouveau port"}`, `${who} opened ${x.ports.length > 1 ? "new ports" : "a new port"}`), L(`${x.ports.map(port).join(", ")}. Normal après une installation ou une mise à jour. Sinon, cherchez quel programme l'a ouvert.`, `${x.ports.map(port).join(", ")}. Normal after an installation or an update. Otherwise, find which program opened it.`)],
+  upnp: () => [L("La passerelle ouvre des ports à la demande", "The gateway opens ports on request"), L("UPnP est actif : n'importe quel appareil du réseau, même infecté, peut ouvrir un accès depuis Internet. Désactivez-le dans UniFi si aucun jeu ni console n'en a besoin.", "UPnP is on: any device on the network, even an infected one, can open access from the Internet. Turn it off in UniFi if no game or console needs it.")],
+  mix: () => [L(`Ordinateurs et objets connectés partagent le réseau ${x.name}`, `Computers and smart devices share the ${x.name} network`), L(`${num(x.n)} objet${x.n > 1 ? "s" : ""} (caméra, prise, aspirateur…) y côtoie${x.n > 1 ? "nt" : ""} vos ordinateurs. Un réseau séparé limite ce qu'un objet piraté peut atteindre.`, `${num(x.n)} device${x.n > 1 ? "s" : ""} (camera, plug, vacuum…) next to your computers. A separate network limits what a hacked device can reach.`)],
+  factory: () => [L(`${who} : avez-vous changé son mot de passe d'usine ?`, `${who}: did you change its factory password?`), L(`Les appareils ${x.what} de ce type ont souvent été livrés avec un mot de passe connu de tous. NetStat ne l'a pas essayé : c'est à vous de le vérifier.`, `${x.what} devices of this type have often shipped with a password everyone knows. NetStat did not try it: this one is for you to check.`), h("a.btn", { href: "http://" + x.ip, target: "_blank", rel: "noopener noreferrer" }, icon("globe"), L("Ouvrir sa page", "Open its page"))],
 })[x.k]?.() || [x.k, ""];
 
 const list = l => l.slice(0, 8).map(([cc, n]) => h("span.pill", flag(cc), ` ${country(cc)} ${num(n)}`));
@@ -44,30 +56,33 @@ function doors(d, geo) {
 
 export default function (root) {
   let at = 0, sig = "", gone = false;
-  const note = h("section.panel.z-m.secnote"), box = h("div"), inb = h("section.panel.z-x");
+  const note = h("section.panel.z-m.secnote"), ind = h("section.panel.z-x"), auto = h("section.panel.z-m"), box = h("div"), okd = h("div"), inb = h("section.panel.z-x");
+  const run = runner(auto, () => load(true));
+  const label = (x, hosts) => x.name && x.ip ? x.name : x.ip && (hosts[x.ip]?.name || x.ip);
   const card = (x, hosts) => {
-    const who = x.ip && (hosts[x.ip]?.name || x.ip), [title, body, act] = told(x, who);
-    return h("li.thr." + x.sev, h("span.adot", icon(x.sev === "info" ? "info" : "warn")), h("div", h("h3", title, h("span.pill", SEV()[x.sev])), body && h("p", body),
-      x.ip && h("p.thost", h("span.n2", x.k === "admin" ? L("depuis", "from") : L("vers", "to")), h("b", hosts[x.peer]?.name || x.peer), h("span.n2", port(x.p)), h("span.n2", L(`${num(x.n)} fois, la dernière il y a ${ago((Date.now() - x.t) / 1000)}`, `${num(x.n)} times, last ${ago((Date.now() - x.t) / 1000)} ago`)))),
-    h("div.tacts", act, x.ip && h("button", { type: "button", onclick: () => device(x.ip) }, icon("devices"), L("Voir l'appareil", "See device"))));
+    const who = label(x, hosts), [title, body, act] = told(x, who);
+    return h("li.thr." + x.sev, h("span.adot", icon(x.sev === "info" ? "info" : "warn")), h("div", h("h3", title, h("span.pill", SEV()[x.sev])), body && h("p", body), local(x),
+      x.peer && h("p.thost", h("span.n2", x.k === "admin" ? L("depuis", "from") : L("vers", "to")), h("b", hosts[x.peer]?.name || x.peer), h("span.n2", port(x.p)), h("span.n2", L(`${num(x.n)} fois, la dernière il y a ${ago((Date.now() - x.t) / 1000)}`, `${num(x.n)} times, last ${ago((Date.now() - x.t) / 1000)} ago`)))),
+    h("div.tacts", act, x.ip && h("button", { type: "button", onclick: () => device(x.ip) }, icon("devices"), L("Voir l'appareil", "See device")), choices(x, title, () => load(true))));
   };
-  const load = async () => {
-    if (Date.now() - at < 30e3) return;
+  const load = async force => {
+    if (force !== true && Date.now() - at < 30e3) return;
     at = Date.now();
     let d;
     try { d = await api("audit"); } catch { at = 0; if (!sig) fill(box, h("p.empty", L("Bilan indisponible pour l'instant.", "Summary unavailable right now."))); return; }
     const s = JSON.stringify(d);
     if (gone || s === sig) return;
     sig = s;
-    const n = k => d.find.filter(x => x.sev === k).length, v = d.score, tone = v == null ? "" : v >= 85 ? "ok" : v >= 60 ? "warn" : "bad";
+    const todo = d.find.filter(x => !x.ok), n = k => todo.filter(x => x.sev === k).length, v = d.score, tone = v == null ? "" : v >= 85 ? "ok" : v >= 60 ? "warn" : "bad";
     fill(note, h("h2", L("Note de sécurité", "Security score")), h("p.secnum" + (tone && "." + tone), v == null ? "–" : num(v), h("small", v == null ? "" : "/ 100")), h("p.hint", v == null ? L("Pas de note tant que le pare-feu n'envoie rien : elle serait bonne faute de données.", "No score until the firewall sends something: it would look good for lack of data.") : L(`${n("bad")} grave${n("bad") > 1 ? "s" : ""}, ${n("warn")} à corriger, ${n("info")} en conseil`, `${n("bad")} serious, ${n("warn")} to fix, ${n("info")} advice`)),
-      h("p.hint", L("Calculée sur ce que NetStat reçoit déjà. Aucun mot de passe n'est essayé.", "Computed from what NetStat already receives. No password is tried.")));
-    fill(box, d.find.length ? h("ul.thrs", d.find.map(x => card(x, d.hosts))) : h("p.empty", L("Rien à corriger parmi les points vérifiés.", "Nothing to fix among the points checked.")));
+      h("p.hint", L("Calculée sur ce que NetStat reçoit et sur la vérification de vos appareils. Aucun mot de passe n'est essayé.", "Computed from what NetStat receives and from checking your devices. No password is tried.")));
+    kpis(ind, d); run.show(d.run); fill(okd, accepted(d.find.filter(x => x.ok), x => told(x, label(x, d.hosts))[0], () => load(true)));
+    fill(box, todo.length ? h("ul.thrs", todo.map(x => card(x, d.hosts))) : h("p.empty", L("Rien à corriger parmi les points vérifiés.", "Nothing to fix among the points checked.")));
     fill(inb, h("h2", L("Entrées depuis Internet, sur 24 heures", "Inbound from the Internet, 24 hours")), h("dl.facts", h("dt", L("Acceptées", "Accepted")), h("dd", num(d.doors.passed)), h("dt", L("Bloquées", "Blocked")), h("dd", num(d.doors.blocked)), h("dt", L("Traces de redirection", "Forward traces")), h("dd", num(d.doors.traces))), h("div.secwhy", doors(d.doors, d.geo)));
   };
   fill(root, h("header.head", h("h1", L("Sécurité", "Security")), h("span.grow"), h("a.btn", { href: "/#/wifi" }, icon("wifi"), L("Audit du Wi-Fi", "Wi-Fi audit"))),
-    h("div.board", note, h("section.panel.z-x", h("h2", L("À faire, du plus urgent au moins urgent", "To do, most urgent first")), box), inb));
+    h("div.board", ind, note, auto, h("section.panel.z-x", h("h2", L("À faire, du plus urgent au moins urgent", "To do, most urgent first")), box, okd), inb));
   load();
   const off = on("status", load);
-  return () => { gone = true; off(); };
+  return () => { gone = true; off(); run.stop(); };
 }

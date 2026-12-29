@@ -163,6 +163,11 @@ def _maybe(f):
 _node = _match(r"[0-9A-Za-z:._-]{1,60}")
 RULE = {"on": _bool, "value": _num(0, 1e6, float), "hold": _num(0, 86400), "wall": _one("", "yes", "no")}
 CHANNEL = {"on": _bool, "url": _hook}
+def _net(v):
+    from .modules.scan import subnet
+    return str(subnet(v))
+
+
 SCHEMA = {
     "lang": _one("auto", "fr", "en"), "theme": _match(r"[a-z]{2,16}"),
     "actions": {"enabled": _bool, "key": _text(300)}, "packets": {"enabled": _bool},
@@ -186,7 +191,8 @@ SCHEMA = {
     "refresh": {"ui": _num(1, 60), "unifi": _num(5, 300), "adguard": _num(2, 60), "isp": _num(1, 30)},
     "keep": {"hours": _num(1, 720), "mb": _num(50, 20480)},
     "wans": Map(_match(r"WAN[2-8]?"), {"name": _text(40), "iface": _match(r"[A-Za-z0-9_.-]{0,15}"), "down": _num(0, 100000), "up": _num(0, 100000)}),
-    "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "note": _note, "hidden": _bool, "quiet": _bool, "lan": _bool, "type": _one("", *TYPES)}),
+    "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "note": _note, "hidden": _bool, "quiet": _bool, "lan": _bool, "nocheck": _bool, "type": _one("", *TYPES)}),
+    "audit": {"on": _bool, "hour": _num(0, 23), "nets": _list(_net, 20)},
     "alerts": {"rules": Map(_match(r"[a-z_]{2,20}"), RULE), "cooldown": _num(1, 1440), "sound": _bool, "normal": _list(_ip, 200),
                "wall": {"on": _bool, "min": _one("info", "warn", "bad"), "secs": _num(0, 3600)},
                "channels": {"ntfy": CHANNEL, "discord": CHANNEL, "webhook": CHANNEL}},
@@ -232,6 +238,7 @@ DEFAULT = {
     "outages": {"enabled": False, "apps": {}, "pages": {}},
     "syslog": {"senders": []}, "refresh": {"ui": 1, "unifi": 10, "adguard": 3, "isp": 2}, "keep": {"hours": 24, "mb": 1024},
     "wans": {}, "devices": {}, "plan": {"ranges": {}, "ok": {}}, "topo": {"nodes": {}, "links": {}}, "switches": {}, "overview": [], "views": [], "hosts": [],
+    "audit": {"on": True, "hour": 3, "nets": []},     # contrôles de sécurité de la nuit : rien tant qu'aucun réseau n'est choisi
     "alerts": {"rules": {}, "cooldown": 30, "sound": False, "normal": [], "wall": {"on": True, "min": "bad", "secs": 120},
                "channels": {c: {"on": False, "url": ""} for c in ("ntfy", "discord", "webhook")}},
 }

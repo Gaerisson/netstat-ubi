@@ -294,6 +294,40 @@ class Lot7(Base):
         self.assertEqual(self.st.country("ZZ", 3600)["devices"], [])
 
 
+class Audit(Base):
+    def test_last_check_of_each_device(self):
+        self.st.check_put("a", {"ports": {"80": [1, 2]}}); self.st.check_put("a", {"ports": {}}); self.st.check_put("b", {"up": True})
+        self.st.close(); self.st = self.new()
+        self.assertEqual(self.st.checks(), {"a": {"ports": {}, "t": int(self.now)}, "b": {"up": True, "t": int(self.now)}})
+
+    def test_a_finding_opens_closes_and_counts_in_the_mean(self):
+        a = self.now
+        self.st.finding_sync([("telnet:a:23", "bad"), ("tls:b:443", "warn")]); self.assertIsNone(self.st.mean_fix(a - 1))
+        self.now += 3600; self.st.finding_sync([("tls:b:443", "warn")])
+        f = self.st.findings()
+        self.assertEqual((f["telnet:a:23"]["closed"], f["tls:b:443"]["closed"]), (int(a + 3600), None))
+        self.assertEqual(self.st.mean_fix(a - 1), 3600)
+        self.now += 60; self.st.finding_sync([("telnet:a:23", "bad")])
+        self.assertEqual((self.st.findings()["telnet:a:23"]["closed"], self.st.findings()["telnet:a:23"]["t"]), (None, int(self.now)))
+
+    def test_an_accepted_finding_comes_back_when_it_gets_worse(self):
+        self.st.finding_ok("cert::x", "warn", "remplacé demain")
+        self.now += 60; self.st.finding_sync([("cert::x", "warn")])
+        f = self.st.findings()["cert::x"]; self.assertEqual((f["why"], f["ok"]), ("remplacé demain", int(self.now - 60)))
+        self.st.finding_sync([("cert::x", "bad")]); self.assertIsNone(self.st.findings()["cert::x"]["ok"])
+
+    def test_acceptance_survives_an_absence_and_can_be_undone(self):
+        self.st.finding_sync([("k", "warn")]); self.st.finding_ok("k", "warn", "voulu")
+        self.st.finding_sync([]); self.assertIsNone(self.st.mean_fix(0))        # accepté : ce n'est pas une correction
+        self.st.finding_sync([("k", "warn")]); self.assertEqual(self.st.findings()["k"]["why"], "voulu")
+        self.assertTrue(self.st.finding_undo("k")); self.assertIsNone(self.st.findings()["k"]["ok"]); self.assertFalse(self.st.finding_undo("rien"))
+
+    def test_old_ones_are_dropped_but_not_the_accepted(self):
+        self.st.finding_sync([("a", "warn"), ("b", "warn")]); self.st.finding_ok("b", "warn", "voulu"); self.st.finding_sync([]); self.st.check_put("a", {})
+        self.now += 200 * 86400; self.st.purge()
+        self.assertEqual((list(self.st.findings()), self.st.checks()), (["b"], {}))
+
+
 
 if __name__ == "__main__":
     unittest.main()
