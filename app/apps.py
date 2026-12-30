@@ -24,6 +24,12 @@ plex|Plex|video|e5a00d|plex.tv plex.direct plexapp.com
 jellyfin|Jellyfin|video|8f5fd6|jellyfin.org
 roku|Roku|video|7b2fbf|roku.com
 iptv|IPTV|video|64748b|epg.best
+paramount|Paramount+|video|0064ff|paramountplus.com pplusstatic.com cbsivideo.com
+rmc|RMC BFM Play|video|e3001b|rmcbfmplay.com bfmtv.com rmcsport.tv nextradiotv.com
+adn|ADN|video|0a7bd1|animationdigitalnetwork.fr animationdigitalnetwork.com
+dazn|DAZN|video|c8d400|dazn.com dazn-api.com
+rakutentv|Rakuten TV|video|bf0000|rakuten.tv
+emby|Emby|video|52b54b|emby.media
 spotify|Spotify|music|1db954|spotify.com scdn.co spotifycdn.com spotifycdn.net pscdn.co
 deezer|Deezer|music|a238ff|deezer.com dzcdn.net
 applemusic|Apple Music|music|fa2d48|music.apple.com
@@ -31,6 +37,8 @@ soundcloud|SoundCloud|music|ff5500|soundcloud.com sndcdn.com
 tidal|TIDAL|music|475569|tidal.com
 qobuz|Qobuz|music|2563eb|qobuz.com
 sonos|Sonos|music|78716c|sonos.com
+radiofrance|Radio France|music|e4002b|radiofrance.fr radiofrance.com
+bose|Bose|music|5a5a66|bose.com bose.io
 discord|Discord|call|5865f2|discord.com discord.gg discordapp.com discordapp.net discord.media discordcdn.com
 whatsapp|WhatsApp|call|25d366|whatsapp.net whatsapp.com
 telegram|Telegram|call|2aabee|telegram.org t.me telegram.me
@@ -69,6 +77,7 @@ gog|GOG|game|86328a|gog.com gog-statics.com
 activision|Activision|game|64748b|activision.com callofduty.com demonware.net
 supercell|Supercell|game|0ea5e9|supercell.com supercell.net clashofclans.com clashroyaleapp.com
 geforcenow|GeForce NOW|game|76b900|nvidiagrid.net geforcenow.com
+parsec|Parsec|game|6f5cff|parsec.app parsecgaming.com
 gmail|Gmail|mail|ea4335|gmail.com mail.google.com imap.gmail.com smtp.gmail.com
 outlook|Outlook|mail|0f6cbd|outlook.com outlook.office365.com outlook.office.com hotmail.com
 proton|Proton|mail|6d4aff|proton.me protonmail.com protonmail.ch
@@ -82,6 +91,12 @@ icloud|iCloud|cloud|3b9cff|icloud.com icloud-content.com apple-cloudkit.com
 mega|MEGA|cloud|d9272e|mega.nz mega.co.nz mega.io
 synology|Synology|cloud|2f6fed|synology.com synology.me quickconnect.to
 qnap|QNAP|cloud|0d76bd|qnap.com myqnapcloud.com
+notion|Notion|cloud|6b7280|notion.so notion.com notion-static.com
+figma|Figma|cloud|a259ff|figma.com
+canva|Canva|cloud|00c4cc|canva.com
+trello|Trello|cloud|0079bf|trello.com
+adobe|Adobe|cloud|fa0f00|adobe.com adobe.io typekit.net adobelogin.com adobedtm.com
+infomaniak|Infomaniak|cloud|0098ff|infomaniak.com infomaniak.ch kdrive.com
 github|GitHub|dev|6e5494|github.com githubusercontent.com githubassets.com github.io ghcr.io githubcopilot.com
 gitlab|GitLab|dev|fc6d26|gitlab.com gitlab-static.net
 docker|Docker|dev|2496ed|docker.com docker.io
@@ -89,14 +104,20 @@ npm|npm|dev|cb3837|npmjs.org npmjs.com
 vscode|VS Code|dev|0078d4|visualstudio.com vscode-cdn.net vsassets.io
 pypi|PyPI|dev|3775a9|pypi.org pythonhosted.org
 stackoverflow|Stack Overflow|dev|f48024|stackoverflow.com stackexchange.com sstatic.net
+portainer|Portainer|dev|13bef9|portainer.io
 claude|Claude|ai|d97757|anthropic.com claude.ai claude.com claudeusercontent.com
 chatgpt|ChatGPT|ai|10a37f|openai.com chatgpt.com oaistatic.com oaiusercontent.com
 gemini|Gemini|ai|4796e3|gemini.google.com generativelanguage.googleapis.com aistudio.google.com
 perplexity|Perplexity|ai|20808d|perplexity.ai
 mistral|Mistral|ai|fa520f|mistral.ai
 copilot|Copilot|ai|0d9488|copilot.microsoft.com
+huggingface|Hugging Face|ai|ffb000|huggingface.co hf.co hf.space
+deepseek|DeepSeek|ai|4d6bfe|deepseek.com
+grok|Grok|ai|6b7280|grok.com x.ai
+cursor|Cursor|ai|7c7c88|cursor.com cursor.sh
+ollama|Ollama|ai|7c7c88|ollama.com ollama.ai
 windows|Windows Update|system|0078d4|windowsupdate.com update.microsoft.com delivery.mp.microsoft.com dl.delivery.mp.microsoft.com do.dsp.mp.microsoft.com
-microsoft|Microsoft|system|737373|microsoft.com windows.com windows.net live.com msftconnecttest.com msftncsi.com office.com office.net office365.com microsoftonline.com msauth.net azureedge.net azure.com msn.com bing.com s-microsoft.com trafficmanager.net
+microsoft|Microsoft|system|737373|microsoft.com windows.com windows.net live.com msftconnecttest.com msftncsi.com office.com office.net office365.com microsoftonline.com msauth.net azureedge.net azure.com msn.com s-microsoft.com trafficmanager.net
 apple|Apple|system|8e8e93|apple.com mzstatic.com cdn-apple.com aaplimg.com apple-dns.net
 google|Google|system|4285f4|google.com google.fr gstatic.com googleapis.com googleusercontent.com ggpht.com gvt1.com gvt2.com gvt3.com goog android.com googlezip.net
 playstore|Google Play|system|01875f|play.google.com play.googleapis.com play-fe.googleapis.com android.clients.google.com
@@ -112,6 +133,8 @@ bitdefender|Bitdefender|security|ed1c24|bitdefender.com bitdefender.net
 malwarebytes|Malwarebytes|security|0d3ecc|malwarebytes.com mbamupdates.com
 adguard|AdGuard|security|67b279|adguard.com adguard-dns.com adguard-dns.io adtidy.org
 bitwarden|Bitwarden|security|175ddc|bitwarden.com bitwarden.net
+letsencrypt|Certificats|security|f4b400|letsencrypt.org lencr.org digicert.com sectigo.com globalsign.com usertrust.com
+crowdsec|CrowdSec|security|f59e0b|crowdsec.net
 nordvpn|NordVPN|vpn|4687ff|nordvpn.com nordcdn.com
 windscribe|Windscribe|vpn|55a4f5|windscribe.com
 mullvad|Mullvad|vpn|c99a00|mullvad.net
@@ -135,8 +158,43 @@ roborock|Roborock|iot|e11d48|roborock.com
 lgtv|LG|iot|a50034|lgtvsdp.com lgtvcommon.com lgappstv.com lge.com lgthinq.com lgsmartad.com
 sonytv|Sony|iot|52525b|sony.com sony.net sonycoresdk.com
 firetv|Fire TV|iot|ff9900|amazonvideo.com firetvcaptiveportal.com
+ecoflow|EcoFlow|iot|1fb6a6|ecoflow.com
+govee|Govee|iot|00a9ff|govee.com
+meross|Meross|iot|3b82f6|meross.com
+nuki|Nuki|iot|ff8a00|nuki.io
+aqara|Aqara|iot|3b82f6|aqara.com aqara.cn
+homeconnect|Home Connect|iot|00a0dc|home-connect.com
+dyson|Dyson|iot|7c5cff|dyson.com dyson.fr cp.dyson.com
+somfy|Somfy|iot|fab800|somfy.com overkiz.com
+legrand|Legrand|iot|e2001a|legrand.com
+philips|Philips|iot|0b5ed7|philips.com
+blink|Blink|iot|2f80ed|immedia-semi.com blinkforhome.com
+arlo|Arlo|iot|00a651|arlo.com
+eufy|Eufy|iot|1f9bff|eufylife.com eufy.com
+dreame|Dreame|iot|b08d57|dreame.tech
+ecovacs|Ecovacs|iot|0a7bd1|ecovacs.com ecouser.net
+switchbot|SwitchBot|iot|e4002b|switch-bot.com
+espressif|Espressif|iot|e7352c|espressif.com
+linky|Enedis|iot|2f9e44|enedis.fr
 ubiquiti|Ubiquiti|system|006fff|ui.com ubnt.com unifi-ai.com
 netgear|NETGEAR|system|5b2b82|netgear.com
+anydesk|AnyDesk|system|ef443b|anydesk.com
+teamviewer|TeamViewer|system|0e8ee9|teamviewer.com
+rustdesk|RustDesk|system|1a8cff|rustdesk.com
+ntp|Horloge (NTP)|system|94a3b8|pool.ntp.org ntp.org time.nist.gov
+logitech|Logitech|system|00b8fc|logitech.com logitech.io logi.com logitechg.com
+razer|Razer|system|44d62c|razer.com razerzone.com razersynapse.com
+corsair|Corsair|system|c9b400|corsair.com
+hp|HP|system|0096d6|hp.com hpconnected.com hpsmart.com
+canon|Canon|system|cc0000|canon.com canon-europe.com canon.fr
+epson|Epson|system|1a4fb4|epson.com epson.net epsonconnect.com
+brother|Brother|system|1a4fb4|brother.com brother.co.jp
+intel|Intel|system|0071c5|intel.com
+amd|AMD|system|ed1c24|amd.com
+dell|Dell|system|007db8|dell.com dellcdn.com
+lenovo|Lenovo|system|e2231a|lenovo.com
+oppo|OPPO / OnePlus|system|00a368|oppomobile.com heytapmobile.com heytapdl.com oneplus.com oppo.com
+proxmox|Proxmox|system|e57000|proxmox.com
 amazon|Amazon|shop|ff9900|amazon.com amazon.fr amazon.de amazon.co.uk media-amazon.com ssl-images-amazon.com images-amazon.com amazon-adsystem.com
 aliexpress|AliExpress|shop|e43225|aliexpress.com alicdn.com aliexpress-media.com
 ebay|eBay|shop|0064d2|ebay.com ebay.fr ebayimg.com ebaystatic.com
@@ -144,6 +202,13 @@ leboncoin|leboncoin|shop|ec5a13|leboncoin.fr leboncoin.io
 vinted|Vinted|shop|09b1ba|vinted.fr vinted.net vinted.com
 temu|Temu|shop|fb7701|temu.com kwcdn.com
 paypal|PayPal|shop|003087|paypal.com paypalobjects.com
+cdiscount|Cdiscount|shop|0a7bd1|cdiscount.com
+fnac|Fnac Darty|shop|e1a925|fnac.com darty.com fnac-static.com
+shopify|Shopify|shop|7ab55c|shopify.com shopifycdn.com myshopify.com
+shein|Shein|shop|6b7280|shein.com ltwebstatic.com
+stripe|Stripe|shop|635bff|stripe.com stripe.network
+wero|Wero|shop|c9b400|wero-wallet.eu
+klarna|Klarna|shop|ff8fb5|klarna.com klarnacdn.net
 wikipedia|Wikipédia|web|71717a|wikipedia.org wikimedia.org
 cloudflare|Cloudflare|web|f38020|cloudflare.com cloudflare-dns.com cloudflareinsights.com cloudflare.net one.one.one.one
 aws|Amazon AWS|web|ff9900|amazonaws.com cloudfront.net awsglobalaccelerator.com
@@ -155,8 +220,18 @@ waze|Waze|web|05c8f7|waze.com
 maps|Google Maps|web|34a853|maps.google.com maps.googleapis.com maps.gstatic.com
 deepl|DeepL|web|0f2b46|deepl.com
 mozilla|Firefox|web|ff7139|mozilla.org mozilla.com mozilla.net firefox.com mozgcp.net
+orange|Orange|web|ff7900|orange.fr orange.com woopic.com wanadoo.fr
+free|Free|web|cd1e25|free.fr freebox.fr free-mobile.fr
+sfr|SFR|web|e2001a|sfr.fr sfr.net
+bouygues|Bouygues Telecom|web|0b7bc1|bouyguestelecom.fr bbox.fr
+proximus|Proximus|web|5c2d91|proximus.be skynet.be
+bing|Bing|web|008373|bing.com bing.net
+duckduckgo|DuckDuckGo|web|de5833|duckduckgo.com
+brave|Brave|web|fb542b|brave.com bravesoftware.com
+opera|Opera|web|ff1b2d|opera.com operacdn.com opera-api.com
 ads|Publicité et mesure|ads|94a3b8|doubleclick.net googlesyndication.com googletagmanager.com google-analytics.com googleadservices.com app-measurement.com crashlytics.com adjust.com appsflyer.com appsflyersdk.com criteo.com criteo.net taboola.com outbrain.com adnxs.com scorecardresearch.com unity3d.com applovin.com applvn.com branch.io sentry.io hotjar.com clarity.ms smartadserver.com pubmatic.com rubiconproject.com
 bittorrent|BitTorrent|file|2f7ed8|bittorrent.com utorrent.com opentrackr.org tracker.openbittorrent.com
+wetransfer|WeTransfer|file|409fff|wetransfer.com wetransfer.net
 """
 APPS, _BY = {}, {}
 for _l in _T.strip().splitlines():

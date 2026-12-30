@@ -39,13 +39,13 @@ const kick = (e, name) => {
 function fire(e, kind) {
   const box = e.closest(".tw"), cell = e.querySelector(".c-v") || e.firstElementChild;
   if (!e.isConnected || !box || !cell || !on()) return;
-  const host = e.closest("dialog") || document.body, r = e.getBoundingClientRect(), b = box.getBoundingClientRect(), v = cell.getBoundingClientRect();
+  const host = e.closest("dialog") || document.body, r = e.getBoundingClientRect(), b = box.getBoundingClientRect(), m = (cell.querySelector(".vd .ic") || cell).getBoundingClientRect();
   if (host === document.body && document.querySelector("dialog[open]")) return;
-  const left = Math.max(r.left, b.left, 0), right = Math.min(r.right, b.right, innerWidth), y = r.top + r.height / 2;
+  const left = Math.max(r.left, b.left, 0), right = Math.min(r.right, b.right, innerWidth), y = cell.querySelector(".vd .ic") ? m.top + m.height / 2 : r.top + r.height / 2;
   if (!r.height || right - left < 40 || y < Math.max(0, b.top) || y > Math.min(innerHeight, b.bottom)) return;
   show(host);
-  const px = Math.min(right - 12, Math.max(left + 12, v.left + 22));
-  if (kind !== "no") { fx.arrive(px, y, kind, { fun: true }); return; }
+  const px = Math.min(right - 12, Math.max(left + 12, m.left + m.width / 2));
+  if (kind !== "no") { fx.arrive(px, y, kind, { fun: true, r: 13 }); return; }      // autour de l'icône, sans couvrir le mot
   const was = fx.mega;
   fx.block(px, y, { fun: true }); fx.shatter(left, r.top, right - left, r.height);
   kick(e, "hit");

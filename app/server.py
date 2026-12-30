@@ -32,7 +32,7 @@ from .apps import APPS, TALKS, app_of
 from .actions import OPEN, Actions, Gate, Lock, Refus, dhcp_view, motif, ports_view
 from .config import SCHEMA, Bad, Config, Tries, _page, _url, check
 from .images import Images
-from .kinds import doubt, kind
+from .kinds import doubt, kind, sound
 from .plan import review
 from .modules.detect import Detect, address
 from .modules.frp import Frp
@@ -154,7 +154,7 @@ class App:
         self.capture = Capture(os.path.join(data, "captures"))
         self.tables, self.tables_lock, self.rights, self.pause = None, threading.Lock(), None, .4
         self.traps, self.traps_lock = (None, 0, [], ""), threading.Lock()
-        self.auditor = Auditor(self)
+        self.auditor, self.doors_at = Auditor(self), (0, {})
         self.files = self._files()
         self.reload()
 
@@ -723,12 +723,25 @@ class App:
                 return s.net, s.retry.error is None
         return EMPTY, False
 
+    def doors(self):
+        """Ports trouvés ouverts par appareil, relus une fois par minute : ils aident à reconnaître son type."""
+        now = time.monotonic()
+        if now >= self.doors_at[0]:
+            self.doors_at = now + 60, {i: d["open"] for i, d in self.store.checks().items() if d.get("open")}
+        return self.doors_at[1]
+
     def net(self):
         n, fresh = self.raw_net()
         conf, ha = self.conf, self.source("ha")
         names, devs, dns = dict(ha.names) if ha else {}, conf["devices"], self.dns.all()
         origin = lambda d, c, ip: next(((x, o) for x, o in ((d.get("name"), "own"), (c.get("name"), "ucg"), (dns.get(ip), "dns"), (names.get(ip), "ha")) if x), ("", ""))
-        clients, seen = [], set()
+        clients, seen, doors = [], set(), self.doors()
+
+        def typed(d):
+            c = clients[-1] = sound(clients[-1])
+            ports = doors.get(c["id"], ())
+            c["type"], c["kind"] = kind(c, d.get("type"), ports)
+            c["ask"], c["also"] = doubt(c, d.get("type"), ports)
         for c in n["clients"]:
             d = devs.get(c["id"]) or devs.get(c["ip"]) or {}
             seen |= {c["id"], c["ip"]}
@@ -736,8 +749,7 @@ class App:
                 self.ips[c["id"]] = c["ip"]
             name, src = origin(d, c, c["ip"])
             clients.append({**c, "name": name, "from": src, "note": d.get("note") or c.get("note") or "", "note_ucg": c.get("note") or "", "hidden": d.get("hidden", False), "quiet": d.get("quiet", False), "lan": d.get("lan", False), "nocheck": d.get("nocheck", False), "on": True})
-            clients[-1]["type"], clients[-1]["kind"] = kind(clients[-1], d.get("type"))
-            clients[-1]["ask"], clients[-1]["also"] = doubt(clients[-1], d.get("type"))
+            typed(d)
             self.known[c["id"]] = clients[-1]["name"], c["ip"]
         used = {c["ip"] for c in clients}
         for i, d in devs.items():       # appareils réglés mais absents en ce moment
@@ -745,8 +757,8 @@ class App:
                 ip = i if self._is_ip(i) else self.ips.get(i, "")
                 name, src = origin(d, {}, ip)
                 clients.append({"id": i, "ip": "" if ip in used else ip, "name": name, "from": src, "note": d.get("note") or "", "note_ucg": "", "hidden": d.get("hidden", False), "quiet": d.get("quiet", False), "lan": d.get("lan", False), "nocheck": d.get("nocheck", False), "on": False})
-                clients[-1]["type"], clients[-1]["kind"] = kind(clients[-1], d.get("type"))
-                clients[-1]["ask"], clients[-1]["also"] = doubt(clients[-1], d.get("type"))
+                typed(d)
+                clients[-1]["ask"] = ""      # absent : rien à juger, on attend son retour
         used = {c["ip"] for c in clients}
         wans, ifaces = [], {}
         known = {w["id"] for w in n["wans"]}

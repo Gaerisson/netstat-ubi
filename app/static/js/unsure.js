@@ -8,7 +8,6 @@ export const unsure = () => (S.net?.clients || []).filter(c => c.ask && !c.hidde
 export const why = c => ({
   none: () => L("Rien ne permet de reconnaître cet appareil.", "Nothing identifies this device."),
   brand: () => L(`Deviné d'après la marque seule${c.oui ? " (" + c.oui + ")" : ""}.`, `Guessed from the brand alone${c.oui ? " (" + c.oui + ")" : ""}.`),
-  vague: () => L(`UniFi ne donne qu'une empreinte vague (« ${c.model || c.family} »), souvent fausse.`, `UniFi only gives a vague fingerprint (“${c.model || c.family}”), often wrong.`),
   clash: () => L(`UniFi le reconnaît comme « ${c.model || c.family} », son nom dit autre chose.`, `UniFi recognises it as “${c.model || c.family}”, its name says otherwise.`),
 })[c.ask]?.() || "";
 

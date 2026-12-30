@@ -1,6 +1,6 @@
 import pathlib
 import unittest
-from app.kinds import TYPES, doubt, kind
+from app.kinds import TYPES, doubt, kind, sound
 
 
 class Kinds(unittest.TestCase):
@@ -29,7 +29,7 @@ class Kinds(unittest.TestCase):
         self.assertEqual(kind({**ring, "name": "NAS du bureau"}), ("nas", "guess"))
         self.assertEqual(kind({**ring, "name": "Hélios", "oui": "Proxmox Server Solutions GmbH"}), ("vm", "guess"))     # une carte réseau virtuelle ne ment pas
         self.assertEqual(kind({**ring, "name": "dns", "oui": "Synology Incorporated"}), ("nas", "guess"))
-        self.assertEqual(kind({**ring, "name": "Entrée"}), ("camera", "unifi"))
+        self.assertEqual(kind({**ring, "name": "Entrée", "oui": "Ring LLC"}), ("camera", "unifi"))
         self.assertEqual(kind({**ring, "name": "NAS du bureau"}, "server"), ("server", "manual"))
 
     def test_common_short_names(self):
@@ -61,9 +61,38 @@ class Kinds(unittest.TestCase):
         self.assertEqual(kind({**ring, "name": "Smart Plug", "oui": "Meross"}), ("plug", "guess"))
         self.assertEqual(doubt({**ring, "name": "Smart Plug", "oui": "Meross"}), ("", ""))
         self.assertEqual(doubt({**ring, "name": "Entrée", "oui": "Ring LLC"}), ("", ""))        # la marque confirme
-        self.assertEqual(doubt({**ring, "name": "Entrée"}), ("vague", ""))
+        self.assertEqual((kind({**ring, "name": "Entrée"}), doubt({**ring, "name": "Entrée"})), (("", ""), ("none", "")))     # rien ne l'appuie : on ne sait pas
         self.assertEqual(doubt({"family": "Smart Device", "model": "Amazon Echo Dot", "oui": "Amazon Technologies Inc."}), ("", ""))     # même marque des deux côtés
-        self.assertEqual((kind({**ring, "name": "K20", "host": "espressif"}), doubt({**ring, "name": "K20", "host": "espressif"})), (("iot", "guess"), ("vague", "camera")))
+        self.assertEqual((kind({**ring, "name": "K20", "host": "espressif"}), doubt({**ring, "name": "K20", "host": "espressif"})), (("iot", "guess"), ("", "")))
+
+    def test_an_empty_fingerprint_is_not_shown_as_a_model(self):
+        """Une dizaine d'appareils sans rapport recevaient tous le modèle, l'image et le type « Ring Doorbell »."""
+        ring = {"family": "Smart Device", "model": "Ring Doorbell", "brand": "Ring", "dev": 4405}
+        for c in ({"name": "Prise 4"}, {"host": "lwip0"}, {"oui": "Amazon Technologies Inc."}, {"name": "NAS du bureau"}, {}):
+            got = sound({**ring, **c})
+            self.assertEqual([got[k] for k in ("model", "family", "brand", "dev")], ["", "", "", None], c)
+        for c in ({"name": "Sonnette"}, {"oui": "Ring LLC"}):
+            self.assertEqual(sound({**ring, **c}), {**ring, **c})
+        tv = {"family": "Smart TV", "model": "Samsung TV", "dev": 9, "name": "Zorglub"}
+        self.assertIs(sound(tv), tv)
+        self.assertEqual(sound({**ring, "picked": True})["model"], "Ring Doorbell")      # choisi à la main dans UniFi : on le croit
+
+    def test_more_everyday_gear(self):
+        for c, want in (({"model": "EcoFlow Powerstream", "family": "Network & Peripheral"}, "iot"), ({"host": "lwip0"}, "iot"), ({"name": "Det Fumée"}, "iot"), ({"name": "Smoke alarm"}, "iot"),
+                        ({"model": "Govee H5082", "family": "Smart Plug"}, "plug"), ({"model": "Govee Strip", "family": "Smart Lighting Device"}, "light"), ({"name": "Panneaux solaires"}, "iot"),
+                        ({"name": "Volet salon"}, "iot"), ({"name": "HP LaserJet"}, "printer"), ({"name": "Tondeuse"}, "vacuum"), ({"host": "DESKTOP-AB12"}, "desktop"), ({"host": "Galaxy-S24"}, "phone"),
+                        ({"host": "SM-S921B"}, "phone"), ({"host": "SM-X710"}, "tablet"), ({"host": "NPI1A2B3C"}, "printer"), ({"oui": "Raspberry Pi Trading Ltd"}, "server"), ({"host": "tasmota-1234"}, "plug"),
+                        ({"host": "wlan0"}, "iot"), ({"oui": "Amazon Technologies Inc."}, "speaker"), ({"oui": "Tuya Smart Inc."}, "iot"), ({"host": "LGwebOSTV"}, "tv"), ({"host": "BRW1234"}, "printer")):
+            self.assertEqual(kind(c)[0], want, c)
+        self.assertEqual(doubt({"oui": "Amazon Technologies Inc."}), ("brand", ""))      # Echo, tablette ou clé TV : à confirmer
+
+    def test_open_ports_tell_what_nothing_else_does(self):
+        for ports, want in (([80, 9100], "printer"), ([554], "camera"), ([22, 8006], "hypervisor"), ([80, 5000, 5001], "nas"), ([135, 445], "desktop"), ([3389], "desktop"), ([62078], "phone"),
+                            ([8008, 8009], "box"), ([1400], "speaker"), ([8123], "server"), ([6053], "iot"), ([80, 443], ""), ([5000], ""), ([], "")):
+            self.assertEqual(kind({"name": "Zorglub"}, ports=ports)[0], want, ports)
+        self.assertEqual(kind({"name": "iPhone"}, ports=[9100])[0], "phone")             # le nom passe avant
+        self.assertEqual(kind({"oui": "Amazon Technologies Inc."}, ports=[554]), ("camera", "guess"))
+        self.assertEqual(doubt({"name": "Zorglub"}, ports=[9100]), ("", ""))
 
     def test_everyday_names(self):
         for name, want in (("WLED - PX2", "light"), ("PX2", "hypervisor"), ("Portier vidéo", "camera"), ("Onduleur", "iot")):

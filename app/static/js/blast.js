@@ -26,9 +26,9 @@ export function blaster(rnd = Math.random, en = false) {
     get sparks() { return sparks; }, get rings() { return rings; }, get combo() { return combo; }, get total() { return total; },
     get busy() { return !!(sparks.length || rings.length || pops.length || shards.length || amp || combo); },
     /** Une connexion autorisée atteint son but. */
-    arrive(x, y, k = "ok", { fun = false } = {}) {
-      ring(x, y, k, fun ? 20 : 14, fun ? 900 : 700);
-      if (fun) { ring(x, y, k, 11, 1100, { wait: 140 }); burst(x, y, k, 5, .05); }
+    arrive(x, y, k = "ok", { fun = false, r = 20 } = {}) {
+      ring(x, y, k, fun ? r : 14, fun ? 900 : 700);
+      if (fun) { ring(x, y, k, r * .55, 1100, { wait: 140 }); burst(x, y, k, 5, .05); }
     },
     /** Une connexion bloquée s'écrase : éclats courts, ou explosion, secousse et compteur en mode Fun. */
     block(x, y, { fun = false, back, k = "no" } = {}) {

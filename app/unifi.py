@@ -78,7 +78,7 @@ class Unifi:
     def _more(self, c):
         name, note = self.users.get(_s(c.get("mac")).lower(), ("", ""))
         dev = whole(c.get("dev_id_override")) or whole(c.get("dev_id"))
-        return {"name": _s(c.get("name")) or name or _s(c.get("hostname")), "note": _s(c.get("note"), 500) or note, "dev": dev if dev and dev > 0 else None}
+        return {"name": _s(c.get("name")) or name or _s(c.get("hostname")), "note": _s(c.get("note"), 500) or note, "dev": dev if dev and dev > 0 else None, "picked": bool(whole(c.get("dev_id_override")))}
 
     def rest(self, what):
         """Table de configuration (réseaux, appareils connus, ouvertures), sur la liaison à part."""

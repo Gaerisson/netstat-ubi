@@ -107,8 +107,10 @@ export function events(box, { filter = () => ({}), limit = 250, wan = true, cols
   const refill = () => { const f = filter(); for (const e of ask4.querySelectorAll("input, select")) { if (e !== document.activeElement) e.value = f[e._f] ?? ""; e.classList.toggle("set", !!(f[e._f] ?? "")); } };
   const layout = () => {
     const l = seen(), fixed = l.some(c => c.w);
-    fill(cg, l.map(c => h("col", { css: { width: c.w ? c.w + "px" : "" } })));
-    tbl.classList.toggle("fixed", fixed); tbl.style.width = fixed ? l.reduce((n, c) => n + (c.w || 140), 0) + "px" : "";
+    // la décision garde la place de son compteur « ×12 », même avec une largeur réglée plus courte
+    const wide = c => c.w && Math.max(c.w, c.k === "v" ? 130 : 0);
+    fill(cg, l.map(c => h("col", { css: { width: c.w ? wide(c) + "px" : "" } })));
+    tbl.classList.toggle("fixed", fixed); tbl.style.width = fixed ? l.reduce((n, c) => n + (wide(c) || 140), 0) + "px" : "";
   };
   const store = l => { set = l; keep.set(dump(l, KEYS)); heads(); };
   const heads = () => {
