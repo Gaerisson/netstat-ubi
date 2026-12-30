@@ -188,6 +188,7 @@ SCHEMA = {
     "kuma": {"enabled": _bool, "url": _url, "key": _text(300), "page": _page},
     "proxmox": Map(_slug, {"enabled": _bool, "name": _text(60), "url": _url, "token": _text(300)}, 20,
                    {"enabled": True, "name": "", "url": "", "token": "", "pin": ""}),
+    "machines": Map(_slug, {"enabled": _bool, "name": _text(60), "url": _url}, 40, {"enabled": True, "name": "", "url": "", "pin": ""}),
     "npm": {"enabled": _bool, "url": _url, "user": _text(100), "password": _text(300)},
     "frp": {"enabled": _bool, "url": _url, "user": _text(100), "password": _text(300)}, "portainer": {"enabled": _bool, "url": _url, "key": _text(300), "updates": _bool},
     "services": {"items": Map(_match(r"[A-Za-z0-9_.:/-]{1,160}"), {"name": _text(60), "icon": _match(r"[a-z0-9-]{0,20}"), "hidden": _bool}, 2000, {"name": "", "icon": "", "hidden": False}),
@@ -250,7 +251,7 @@ DEFAULT = {
     "adguard": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""},
     "ha": {"enabled": False, "url": "", "token": "", "pin": "", "gateway": "", "aps": [], "wifi": []},
     "kuma": {"enabled": False, "url": "", "key": "", "page": "", "pin": ""},
-    "proxmox": {},
+    "proxmox": {}, "machines": {},
     "npm": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""},
     "frp": {"enabled": False, "url": "", "user": "", "password": "", "pin": ""}, "portainer": {"enabled": False, "url": "", "key": "", "pin": "", "updates": True}, "services": {"items": {}, "order": [], "folded": []}, "monitors": {},
     "outages": {"enabled": False, "apps": {}, "pages": {}}, "intel": {"enabled": False, "key": "", "ok": []},
@@ -385,6 +386,10 @@ class Config:
                 if old and s["url"] != old["url"]:
                     if old["url"] and old["token"] and s["token"] and not (isinstance(typed.get("token"), str) and typed["token"]):
                         raise Bad("secret", f"proxmox.{k}.token")
+                    s["pin"] = ""
+            for k, s in new["machines"].items():
+                old = self.d["machines"].get(k)
+                if old and s["url"] != old["url"]:
                     s["pin"] = ""
             for k, s in new["switches"].items():
                 old, typed = self.d["switches"].get(k) or {}, (patch.get("switches") or {}).get(k) or {}

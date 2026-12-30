@@ -35,6 +35,9 @@
 .route { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(30px, 7rem) minmax(0, 1fr); gap: .9rem; align-items: center; } .stop { display: flex; align-items: center; gap: .6rem; min-width: 0; flex-wrap: wrap; } .stop a { display: block; overflow-wrap: anywhere; } .stop small { color: var(--ink3); width: 100%; overflow-wrap: anywhere; }
 .route .wire { height: 2px; background: repeating-linear-gradient(90deg, var(--in) 0 6px, transparent 6px 12px); background-size: 12px 2px; animation: wire 1s linear infinite; } @keyframes wire { to { background-position: 12px 0; } } .offl .wire { animation: none; }
 .tags { display: flex; gap: .4rem; flex-wrap: wrap; justify-content: flex-end; }
+.sysbox h3 { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; } .sysg { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: .6rem 2.4rem; align-items: start; }
+.dbody .sysg dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; } .sysg .level { grid-template-columns: 8.5rem minmax(0, 1fr) 3.4rem; } .sysg .level + .level { margin-top: .55rem; } .sysg dl > div { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: .8rem; padding: .28rem 0; } .sysg dt { color: var(--ink3); } .sysg dd { margin: 0; overflow-wrap: anywhere; }
+.steps2 pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; background: var(--sf2); border-radius: 8px; padding: .6rem .75rem; margin: .4rem 0; font-size: .84rem; } .boxes ul { columns: 2 19rem; column-gap: 2rem; } .boxes li { break-inside: avoid; padding: .18rem 0; }
 .linked { display: grid; gap: .5rem; } .linked > div:not(.level) { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; } .linked .beats { width: 100%; }
 
 @media (max-width: 1000px) { .mcard { grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr) 6rem 4.4rem; } .mcard .m30, .mcard .pill { display: none; } }

@@ -28,11 +28,16 @@ def proxmox(path):
             out.append({"type": "storage", "storage": "sauvegardes", "node": n, "shared": 1, "plugintype": "nfs", "status": "available", "disk": 3050 * GO, "maxdisk": 4000 * GO})
             out.append({"type": "storage", "storage": "local-zfs", "node": n, "shared": 0, "plugintype": "zfspool", "status": "available", "disk": (410 if n == "noeud-a" else 96) * GO, "maxdisk": 900 * GO})
         return {"data": out}
+    if path.endswith("/get-osinfo"):
+        return {"data": {"result": {"pretty-name": "Debian GNU/Linux 13 (trixie)", "id": "debian"}}}
+    if path.endswith("/status") and path.count("/") == 3:
+        i = path.split("/")[2] == "noeud-b"
+        return {"data": {"pveversion": "pve-manager/9.1.4/0000", "current-kernel": {"release": "6.17.4-1-pve"}, "loadavg": [f"{wave(i, .4, 2.6):.2f}", "1.1", "0.9"], "cpuinfo": {"model": "Intel N305" if i else "AMD Ryzen 7 5700G"}}}
     if path.endswith("/config"):
         v = int(path.split("/")[4])
         dev = next((g[8] for g in GUESTS if g[0] == v), None)
         mac = fake.MAC(1, dev) if dev is not None else fake.MAC(9, v - 100)
-        return {"data": {"net0": f"virtio={mac.upper()},bridge=vmbr0"}}
+        return {"data": {"net0": f"virtio={mac.upper()},bridge=vmbr0", "agent": "1", "ostype": "debian"}}
     if path == "/cluster/backup-info/not-backed-up":
         return {"data": [{"vmid": 105, "type": "qemu", "name": "essais"}]}
     node = path.split("/")[2]
@@ -106,11 +111,51 @@ def _portainer(path):
         return {"Id": f"{i:012x}" + "0" * 52, "ImageID": f"sha256:{i}", "Names": ["/" + name], "Image": image, "State": state, "Status": since, "Labels": {"com.docker.compose.project": stack} if stack else {},
                 "Ports": [{"IP": ip, "PrivatePort": to, "PublicPort": p, "Type": t} for ip, p, to, t in ports]}
     every = "0.0.0.0"
+    if path.endswith("/docker/info"):
+        nas = path.split("/")[3] == "2"
+        return {"Name": "nas" if nas else "serveur-maison", "OperatingSystem": "Synology DSM 7.3" if nas else "Debian GNU/Linux 13 (trixie)", "KernelVersion": "5.10.55" if nas else "6.12.48-amd64", "Architecture": "x86_64",
+                "NCPU": 4 if nas else 8, "MemTotal": (8 if nas else 32) * GO, "ServerVersion": "24.0.2" if nas else "29.1.3"}
     if "/images/json" in path:
         return [{"Id": f"sha256:{i}", "RepoDigests": ["exemple@sha256:actuelle"]} for i in range(1, 7)]
     return {"1": [box(1, "domotique", "exemple/domotique:2026.12", "maison", (every, 8123, 8123, "tcp"), since="Up 12 days (healthy)"), box(2, "base", "postgres:17", "maison", ("127.0.0.1", 5432, 5432, "tcp")),
                   box(3, "photos", "exemple/photos:1.9", "photos", (every, 2283, 2283, "tcp"), since="Up 3 hours (unhealthy)"), box(4, "essai", "nginx:1.27", "", state="exited", since="Exited (0) 5 days ago")],
             "2": [box(5, "sauvegarde", "exemple/sauvegarde:3", "outils", (every, 9443, 9443, "tcp")), box(6, "synchro", "exemple/synchro:1", "outils", (every, 22000, 22000, "udp"))]}.get(path.split("/")[3], [])
+
+
+def _ticks(i, cores, lo, hi, idle, busy, line):
+    """Compteurs de processeur depuis le démarrage : leur écart entre deux lectures donne l'occupation voulue."""
+    t = time.time()
+    used = lo * t + (hi - lo) * (t / 2 - 23.5 * math.cos(t / 47 + i * 1.7))       # intégrale de wave()
+    return "".join(line % (c, idle, t - used) + line % (c, busy, used) for c in range(cores))
+
+
+def windows(method, path, body):
+    return 200, _ticks(2, 12, .05, .7, "idle", "user", 'windows_cpu_time_total{core="0,%d",mode="%s"} %.3f\n') + f"""windows_os_info{{product="Windows 11 Pro",version="10.0.26200",build_number="26200",revision="7462"}} 1
+windows_os_hostname{{hostname="ATELIER"}} 1
+windows_system_boot_time_timestamp {time.time() - 86400 * 3 - 5000:.0f}
+windows_system_processes 268
+windows_cpu_logical_processor 12
+windows_memory_physical_total_bytes {32 * GO}
+windows_memory_available_bytes {int(32 * GO * wave(4, .3, .6))}
+windows_logical_disk_size_bytes{{volume="C:"}} {930 * GO}
+windows_logical_disk_free_bytes{{volume="C:"}} {212 * GO}
+windows_logical_disk_size_bytes{{volume="D:"}} {1860 * GO}
+windows_logical_disk_free_bytes{{volume="D:"}} {130 * GO}
+windows_os_reboot_required{{reason="windows_update"}} 1
+"""
+
+
+def linux(method, path, body):
+    return 200, _ticks(6, 4, .03, .35, "idle", "user", 'node_cpu_seconds_total{cpu="%d",mode="%s"} %.3f\n') + f"""node_uname_info{{machine="x86_64",nodename="nas",release="5.10.55",sysname="Linux"}} 1
+node_os_info{{pretty_name="Synology DSM 7.3"}} 1
+node_boot_time_seconds {time.time() - 86400 * 64:.0f}
+node_cpu_info{{cpu="0",model_name="AMD Ryzen R1600"}} 1
+node_load1 {wave(3, .2, 1.4):.2f}
+node_memory_MemTotal_bytes {8 * GO}
+node_memory_MemAvailable_bytes {int(8 * GO * wave(5, .35, .5))}
+node_filesystem_size_bytes{{device="/dev/md2",fstype="btrfs",mountpoint="/volume1"}} {7200 * GO}
+node_filesystem_avail_bytes{{device="/dev/md2",fstype="btrfs",mountpoint="/volume1"}} {1900 * GO}
+"""
 
 
 KGROUPS = [("Sites et courrier", ((1, "Site public", "http"), (2, "Messagerie", "port"), (3, "Boutique", "keyword"))), ("Infrastructure", ((4, "DNS secondaire", "dns"), (5, "Hébergement", "ping")))]
@@ -248,7 +293,7 @@ def start(app, stop):
               "drop6": "\n".join(json.dumps(x) for x in ({"cidr": "2a0e:b107::/32", "sblid": "SBL000002", "rir": "ripencc"}, {"type": "metadata", "records": 1}))}
     app.fetch["intel"] = lambda name, key: listed[name].encode()
     app.conf.update({"mqtt": {"enabled": True, "host": "127.0.0.1", "port": Broker("demo", "mot-de-passe-de-demonstration").port, "user": "demo", "password": "mot-de-passe-de-demonstration"},
-                     "intel": {"enabled": True}, "monitors": checks, "proxmox": {"pve": {"enabled": True, "name": "Salon", "url": fake.serve(proxmox), "token": "demo@pam!lecture=00000000-0000-0000-0000-000000000000"},
+                     "intel": {"enabled": True}, "monitors": checks, "machines": {"atelier": {"enabled": True, "name": "Poste atelier", "url": fake.serve(windows)}, "nas": {"enabled": True, "name": "NAS", "url": fake.serve(linux)}}, "proxmox": {"pve": {"enabled": True, "name": "Salon", "url": fake.serve(proxmox), "token": "demo@pam!lecture=00000000-0000-0000-0000-000000000000"},
                                  "labo": {"enabled": True, "name": "Labo", "url": fake.serve(proxmox), "token": "labo@pam!lecture=00000000-0000-0000-0000-000000000000"}},
                      "npm": {"enabled": True, "url": fake.serve(npm), "user": "demo@example.org", "password": "mot-de-passe-de-demonstration"},
                      "frp": {"enabled": True, "url": fake.serve(frp), "user": "demo", "password": "mot-de-passe-de-demonstration"},

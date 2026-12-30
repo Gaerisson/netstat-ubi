@@ -44,6 +44,7 @@ from .modules.mqtt import MALWARE, THREATS, Bridge, probe as mqtt_probe, slug
 from .modules.npm import Npm
 from .modules.outages import PAGES as STATUS_PAGES, Outages
 from .modules.portainer import Portainer
+from .modules.exporter import Exporter
 from .modules.proxmox import Proxmox
 from .modules.scan import Scan, subnet
 from .modules.snmp import Agent, Switch
@@ -70,6 +71,7 @@ SAMPLE, MAX_STREAMS, SESSION, BODY, EVENTS = 40, 20, 7 * 86400, 65536, 1 << 20
 SPEED = 256 << 20        # plus gros envoi d'un essai de débit
 SOURCES = ("unifi", "adguard", "ha")
 MODULES = ("kuma", "npm", "frp", "portainer", "outages", "intel", "mqtt")            # facultatifs, éteints par défaut
+MULTI = ("proxmox", "machines")         # plusieurs de chaque, désignés par « sorte:nom »
 SECRET = {"unifi": "key", "adguard": "password", "ha": "token", "kuma": "key", "proxmox": "token", "npm": "password", "frp": "password", "portainer": "key"}
 LABEL = {"unifi": "UniFi", "adguard": "AdGuard Home", "ha": "Home Assistant", "kuma": "Uptime Kuma", "proxmox": "Proxmox", "npm": "Nginx Proxy Manager", "frp": "FRP", "portainer": "Portainer", "outages": "Pages d'état / Status pages", "mqtt": "Home Assistant (MQTT)", "intel": "Listes de réputation / Reputation lists"}
 GEO, GEO_MAX = "dbip-country-lite.csv.gz", 30 << 20
@@ -284,6 +286,8 @@ class App:
             return Kuma(c["url"], c["key"], page=c["page"], **k)
         if name.startswith("proxmox"):
             return Proxmox(c["url"], c["token"], **k)
+        if name.startswith("machines"):
+            return Exporter(c["url"], **k)
         if name == "npm":
             return Npm(c["url"], c["user"], c["password"], **k)
         if name == "frp":
@@ -321,9 +325,9 @@ class App:
                         self.threats.intel = self.run[name][1]
                     if self.started:
                         self._launch(name)
-            pve = {"proxmox:" + k: c for k, c in conf["proxmox"].items() if c["enabled"] and c["url"]}
-            for name in {*pve, *(n for n in self.run if n.startswith("proxmox:"))}:
-                c, old = pve.get(name), self.run.get(name)
+            many = {f"{kind}:{k}": c for kind in MULTI for k, c in conf[kind].items() if c["enabled"] and c["url"]}
+            for name in {*many, *(n for n in self.run if n.partition(":")[0] in MULTI and ":" in n)}:
+                c, old = many.get(name), self.run.get(name)
                 sig = dumps({k: v for k, v in c.items() if k not in ("name", "pin")}) if c else None
                 if old and old[0] == sig and name not in force:
                     continue
@@ -557,12 +561,12 @@ class App:
                 return {"ok": False, "error": "missing"}
             err = self.notifier.send(name, "test", "info", {}, False)
             return {"ok": not err, "error": err}
-        if name not in SECRET:
+        if name not in SECRET and name != "machines":
             raise Bad("invalid", "src")
         saved = self.conf[name]
-        if name == "proxmox":
+        if name in MULTI:
             saved = (saved.get(b["id"]) if isinstance(b.get("id"), str) else None) or {"url": "", "token": "", "pin": ""}
-        c, field = dict(saved), SECRET[name]
+        c, field = dict(saved), SECRET.get(name)
         for k in ("url", "site", "user", "gateway", "page", field):
             if isinstance(b.get(k), str) and (k != field or b[k]) and k in c:
                 c[k] = b[k].strip()
@@ -575,16 +579,19 @@ class App:
                 c["page"] = _page(c["page"])
             except ValueError:
                 raise Bad("invalid", name + ".page") from None
-        if not c["url"] or name not in ("adguard", "frp") and not c[field] and not c.get("page") or name == "npm" and not c["user"]:
+        if not c["url"] or field and name not in ("adguard", "frp") and not c[field] and not c.get("page") or name == "npm" and not c["user"]:
             return {"ok": False, "error": "missing"}
         same = c["url"] == saved["url"]
-        if not same and saved[field] and c[field] == saved[field] and not b.get(field):
+        if not same and field and saved[field] and c[field] == saved[field] and not b.get(field):
             return {"ok": False, "error": "secret"}         # le secret enregistré ne part pas vers une autre adresse
         src = self._make(name, c, pin=c["pin"] if same else "")
         try:
             if name == "adguard":
                 r = src.fetch("/control/status")
                 info = {"version": str(r.get("version", ""))[:30], "running": bool(r.get("protection_enabled"))}
+            elif name == "machines":
+                src.poll()
+                info = {k: src.net[k] for k in ("os", "host")}
             elif name in MODULES or name == "proxmox":
                 src.poll()
                 info = {k: len(v) if isinstance(v, list) else v for k, v in src.net.items() if k in ("monitors", "nodes", "guests", "hosts", "plus", "proxies", "envs")}
@@ -803,10 +810,13 @@ class App:
         return self._modules(lambda r: {"net": r.net})
 
     def _modules(self, more):
-        """Kuma et NPM directement, puis « proxmox » : un état par serveur."""
+        """Kuma et NPM directement, puis « proxmox » et « machines » : un état par serveur."""
         d = {k: {**self._health(r), **more(r)} for k in MODULES if (r := self.source(k))}
-        pve = {k: {**self._health(r), "name": self._label("proxmox:" + k), **more(r)} for k in list(self.conf["proxmox"]) if (r := self.source("proxmox:" + k))}
-        return {**d, "proxmox": pve} if pve else d
+        for kind in MULTI:
+            if some := {k: {**self._health(r), "name": self._label(f"{kind}:{k}"), **({"host": urlsplit(c["url"]).hostname or ""} if kind == "machines" else {}), **more(r)}
+                        for k, c in list(self.conf[kind].items()) if (r := self.source(f"{kind}:{k}"))}:
+                d[kind] = some
+        return d
 
     def _certs(self):
         """Certificats du proxy inverse qui servent à un domaine actif, en jours restants."""
@@ -881,8 +891,8 @@ class App:
         if k in LABEL:
             return LABEL[k]
         kind, _, k = k.partition(":")
-        if kind == "proxmox":
-            c = self.conf["proxmox"].get(k) or {}
+        if kind in MULTI:
+            c = self.conf[kind].get(k) or {}
             return c.get("name") or urlsplit(c.get("url") or "").hostname or k
         c = self.conf["switches"].get(k) or {}
         return c.get("name") or c.get("host") or k
@@ -910,7 +920,7 @@ class App:
             "wans": n["wans"] if ok and n["wans"] else None, "aps": n["aps"] + n["switches"] if ok else None, "gateway": n["gateway"] if ok else None,
             "new": [{"id": c["id"], "name": c["name"] or c.get("oui") or c["id"], "ip": c["ip"]} for c in n["clients"] if c["id"] in new],
             "lan_out": out, "burst": burst, "silent": now - max(self.syslog.last or 0, self.t0) if self.syslog.senders else 0,
-            "sources": {self._label(k): s[1].retry.error for k, s in list(self.run.items())},
+            "sources": {self._label(k): s[1].retry.error for k, s in list(self.run.items()) if not k.startswith("machines:")},        # un PC éteint n'est pas une panne
             "monitors": {"down": self.monitors.down(), "certs": self.monitors.certs() + self._certs()},
             "outages": self._outages(), "intel": self._intel(),
             "threats": [{**r, "name": names.get(r["src"])} for r in found], "disk": bool(self.store.error)})
@@ -1712,7 +1722,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, app.test(b))
         if path == "/api/trust":
             kind, _, k = str(b.get("src")).partition(":")
-            if (k not in app.conf["proxmox"]) if kind == "proxmox" else b.get("src") not in (*SECRET, "mqtt"):
+            if (k not in app.conf[kind]) if kind in MULTI and k else b.get("src") not in (*SECRET, "mqtt"):
                 raise Bad("invalid", "src")
             app.trust(b["src"])
             return self._send(200, {"ok": True})

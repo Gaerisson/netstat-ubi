@@ -10,6 +10,7 @@ import { intel } from "../intel.js";
 import { seg } from "../panels.js";
 import { sample } from "../wall.js";
 
+const PC = { enabled: true, name: "", url: "" };
 const PVE = { enabled: true, name: "", url: "", token: "" };
 
 const get = (o, path) => path.split(".").reduce((x, k) => x?.[k], o);
@@ -182,6 +183,62 @@ export function proxmoxes() {
   return { el, draw };
 }
 
+/** Le lecteur à installer : le programme officiel de Prometheus, ouvert seulement à NetStat Ubi. */
+const reader = () => h("div.steps2",
+  h("p", h("b", "Windows. "), L("Installez windows_exporter, qui répond sur le port 9182. Dans un terminal ouvert en administrateur :", "Install windows_exporter, which answers on port 9182. In a terminal opened as administrator:")),
+  h("pre", "winget install Prometheus.WindowsExporter"),
+  h("p.hint", L("Puis autorisez le port dans le pare-feu de Windows, pour NetStat Ubi seulement :", "Then open the port in the Windows firewall, for NetStat Ubi only:")),
+  h("pre", `New-NetFirewallRule -DisplayName "windows_exporter" -Direction Inbound -Protocol TCP -LocalPort 9182 -RemoteAddress ${/^[\d.]+$/.test(location.hostname) ? location.hostname : L("ADRESSE_DE_NETSTAT", "NETSTAT_ADDRESS")} -Action Allow`),
+  h("p", h("b", "Linux. "), L("Installez node_exporter, qui répond sur le port 9100. Sur Debian et Ubuntu :", "Install node_exporter, which answers on port 9100. On Debian and Ubuntu:")),
+  h("pre", "sudo apt install prometheus-node-exporter"),
+  h("p.hint", L("Ces lecteurs ne demandent pas de mot de passe : ne les ouvrez jamais sur Internet.", "These readers ask for no password: never open them to the Internet.")));
+
+const PCS = () => L("Facultatif. Montre le système, le processeur, la mémoire et les disques de vos PC et serveurs, dans la fiche de chaque appareil. NetStat Ubi ne fait que lire.", "Optional. Shows the system, CPU, memory and disks of your PCs and servers, in each device's sheet. NetStat Ubi only reads.");
+
+export function pcSheet(id, url, name) {
+  const old = id && S.conf.machines?.[id], key = id || "m" + Date.now().toString(36), v = { ...PC, ...(url && { url }), ...(name && { name }), ...old };
+  const f = (k, label, o) => field(`machines.${key}.${k}`, label, { ...o, value: v[k] });
+  const F = {
+    url: f("url", L("Adresse du lecteur", "Reader address"), { ph: "http://192.168.1.20:9182", url: "http://", help: L("9182 pour Windows, 9100 pour Linux.", "9182 for Windows, 9100 for Linux.") }),
+    name: f("name", L("Nom affiché", "Displayed name"), { max: 60, help: L("Facultatif : sinon, le nom donné par la machine.", "Optional: otherwise the name the machine gives.") }),
+    enabled: f("enabled", L("Lire cette machine", "Read this machine"), { type: "switch" }),
+  };
+  const all = Object.values(F), res = h("div.result", { "aria-live": "polite" }), err = h("p.err", { role: "alert" });
+  const store = async () => { await save(patch(all)); toast(L("Machine enregistrée", "Machine saved")); d.close(); };
+  const oops = x => { fill(res); blame(all, x.field ? { code: x.code, field: `machines.${key}.${x.field.split(".").pop()}` } : x, err); };
+  const test = h("button.pri", { type: "submit" }, icon("link"), L("Tester et enregistrer", "Test and save"));
+  const el = h("form.set.tform", { onsubmit: async e => {
+    e.preventDefault(); test.disabled = true; blame(all, {}, err); fill(res, h("p.wait", L("Essai en cours…", "Testing…")));
+    try {
+      const r = await api("test", { src: "machines", ...(old && { id }), url: F.url.get() });
+      if (r.ok) await store();
+      else fill(res, h("p.bad", icon("warn"), fault(r.error)), r.error !== "missing" && h("button", { type: "button", onclick: () => store().catch(oops) }, L("Enregistrer quand même", "Save anyway")));
+    } catch (x) { oops(x); }
+    test.disabled = false;
+  } }, all.map(x => x.el), h("details", { open: !old }, h("summary", L("Installer le lecteur sur la machine", "Install the reader on the machine")), reader()), res, err,
+    h("div.acts", test, old && h("button.danger", { type: "button", onclick: () => { d.close(); ask(L("Retirer cette machine ?", "Remove this machine?"), L("Ses réglages sont effacés de NetStat Ubi. Le lecteur installé dessus reste en place.", "Its settings are erased from NetStat Ubi. The reader installed on it stays in place."), L("Retirer", "Remove"), () => save({ machines: { [id]: null } })); } }, L("Retirer", "Remove"))));
+  const d = dialog(old ? L("Modifier la machine", "Edit the machine") : L("Ajouter un PC ou un serveur", "Add a PC or server"), el);
+}
+
+function machines() {
+  const box = h("div.swl");
+  let last;
+  const draw = () => {
+    const list = Object.entries(S.conf.machines || {}), st = S.status?.modules?.machines || {}, k = JSON.stringify([list, Object.entries(st).map(([i, x]) => [i, x.error])]);
+    if (k === last) return; last = k;
+    fill(box, list.map(([id, c]) => {
+      const x = st[id] || {}, away = ["timeout", "refused", "unreachable", "down"].includes(x.error);
+      const [cls, txt] = !c.enabled ? ["", L("En pause", "Paused")] : away ? ["none", L("Éteinte ou injoignable", "Off or unreachable")] : x.error ? ["bad", fault(x.error)] : ["good", L("Lue et à jour", "Read and up to date")];
+      return h("button", { type: "button", onclick: () => pcSheet(id) }, icon("d-server"), h("span", h("b", c.name || c.url), h("small", `${c.url}. ${txt}`)), cls && h("i.dot." + cls));
+    }));
+  };
+  const el = h("div", h("div.set", h("p.about", PCS()), box,
+    h("div.acts", h("button.pri", { type: "button", onclick: () => pcSheet() }, icon("plus"), L("Ajouter un PC ou un serveur", "Add a PC or server"))),
+    h("details", h("summary", L("Installer le lecteur sur la machine", "Install the reader on the machine")), reader())));
+  draw();
+  return { el, draw };
+}
+
 /** Entrée pour un autre outil (pare-feu, IDS, SIEM) : un jeton, montré une seule fois, et un exemple prêt à coller. */
 function events() {
   const box = h("div"), live = h("div.result", { "aria-live": "polite" }), url = location.origin + "/api/events";
@@ -301,6 +358,7 @@ const SECTIONS = {
   ha: [() => "Home Assistant", "overview", () => source("ha")],
   mqtt: [() => "Home Assistant (MQTT)", "overview", () => source("mqtt")],
   proxmox: [() => "Proxmox", "d-server", () => proxmoxes()],
+  machines: [() => L("PC et serveurs", "PCs and servers"), "d-server", machines],
   npm: [() => "Nginx Proxy Manager", "globe", () => source("npm")],
   portainer: [() => "Portainer", "d-server", () => source("portainer")],
   frp: [() => "FRP", "link", () => source("frp")],
@@ -447,7 +505,7 @@ const go = id => { location.hash = "#/settings/" + id; dispatchEvent(new Event("
 export default function (root, _, id) {
   const cur = SECTIONS[id] ? id : "", X = SECTIONS[cur || "look"], sec = X[2](), nav = h("nav.subnav", { "aria-label": L("Réglages", "Settings") });
   const readers = () => Object.values(S.status?.switches || {}).filter(x => x.on);
-  const dot = k => k === "proxmox" ? (!Object.values(S.conf.proxmox || {}).some(p => p.enabled) ? "" : Object.values(S.status?.modules?.proxmox || {}).some(x => x.error) ? "bad" : "good") : k === "switches" ? readers().some(x => x.error) ? "bad" : readers().length ? "good" : "" : k === "events" ? (S.conf.events.key ? "good" : "") : k === "log" ? S.status?.syslog.firewall ? "good" : S.status ? "warn" : "" : S.conf[k]?.enabled ? (S.status?.sources[k] || S.status?.modules?.[k])?.error ? "bad" : "good" : "";
+  const dot = k => k === "machines" ? (Object.values(S.conf.machines || {}).some(p => p.enabled) ? "good" : "") : k === "proxmox" ? (!Object.values(S.conf.proxmox || {}).some(p => p.enabled) ? "" : Object.values(S.status?.modules?.proxmox || {}).some(x => x.error) ? "bad" : "good") : k === "switches" ? readers().some(x => x.error) ? "bad" : readers().length ? "good" : "" : k === "events" ? (S.conf.events.key ? "good" : "") : k === "log" ? S.status?.syslog.firewall ? "good" : S.status ? "warn" : "" : S.conf[k]?.enabled ? (S.status?.sources[k] || S.status?.modules?.[k])?.error ? "bad" : "good" : "";
   let last;
   const draw = () => {
     sec.draw?.();

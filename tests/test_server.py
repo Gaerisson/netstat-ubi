@@ -632,6 +632,28 @@ class Modules(Topology):
         self.js("POST", "/api/settings", {"proxmox": {"a": {"enabled": False}}})
         self.assertEqual(self.js("GET", "/api/modules")[1], {})
 
+    def test_a_computer_is_read_without_any_secret(self):
+        u = self.web(lambda m, p, h, b: (200, 'windows_os_info{product="Windows 11 Pro",version="10.0.26200"} 1\nwindows_cpu_logical_processor 8\n', []) if p == "/metrics" else (404, {}, [])).url
+        r = self.js("POST", "/api/test", {"src": "machines", "url": u})[1]
+        self.assertEqual((r["ok"], r["info"]), (True, {"os": "Windows 11 Pro", "host": ""}))
+        self.assertEqual(self.js("POST", "/api/test", {"src": "machines", "url": ""})[1]["error"], "missing")
+        self.assertEqual(self.js("POST", "/api/settings", {"machines": {"pc": {"name": "Bureau", "url": u}}})[0], 200)
+        seen = lambda: self.js("GET", "/api/modules")[1].get("machines", {})
+        self.assertTrue(self.until(lambda: seen().get("pc", {}).get("net")))
+        self.assertEqual((seen()["pc"]["name"], seen()["pc"]["host"], seen()["pc"]["net"]["cores"]), ("Bureau", "127.0.0.1", 8))
+        self.assertEqual(self.js("POST", "/api/trust", {"src": "machines:pc"})[0], 200)
+        self.assertEqual(self.js("POST", "/api/trust", {"src": "machines"})[0], 400)
+        self.assertEqual(self.js("POST", "/api/trust", {"src": "machines:zz"})[0], 400)
+
+    def test_a_computer_that_is_switched_off_is_not_a_failing_source(self):
+        self.app.conf.update({"machines": {"pc": {"name": "Bureau", "url": "http://127.0.0.1:9"}}})
+        self.app.reload()
+        self.assertTrue(self.until(lambda: self.app.status()["modules"]["machines"]["pc"]["error"]))
+        got = {}
+        self.app.alerts.check = got.update
+        self.app.watch()
+        self.assertNotIn("Bureau", got["sources"])
+
     def test_renaming_a_server_does_not_restart_it(self):
         self.app.conf.update({"proxmox": {"a": {"url": self.pve("un").url, "token": "un"}}})
         self.app.reload()

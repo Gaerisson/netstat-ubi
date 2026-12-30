@@ -126,6 +126,16 @@ class Proxmoxes(Base):
         c = self.old({"enabled": False, "url": "", "token": "", "pin": ""})
         self.assertEqual((c["proxmox"], c["auth"]["mode"]), ({}, "open"))
 
+    def test_a_machine_forgets_the_certificate_of_its_former_address(self):
+        c = self.new()
+        c.update({"machines": {"pc": {"name": "Bureau", "url": "https://pc.test:9182"}}})
+        c.pin("machines:pc", "11")
+        self.assertEqual(self.new()["machines"], {"pc": {"enabled": True, "name": "Bureau", "url": "https://pc.test:9182", "pin": "11"}})
+        c.update({"machines": {"pc": {"url": "http://pc.test:9182"}}})
+        self.assertEqual(c["machines"]["pc"]["pin"], "")
+        c.update({"machines": {"pc": None}})
+        self.assertEqual(c["machines"], {})
+
     def test_a_server_token_does_not_follow_a_new_address(self):
         c = self.new()
         c.update({"proxmox": {"a": {"url": "https://a.test:8006", "token": "t"}, "b": {"url": "https://b.test:8006", "token": "u"}}})

@@ -85,6 +85,17 @@ class TestPortainer(Base):
         self.assertEqual(sick["health"], "unhealthy")
         self.assertNotIn("secret", json.dumps(n))
 
+    def test_each_docker_host_tells_its_system_once_in_a_while(self):
+        info = {"OperatingSystem": "Debian GNU/Linux 12", "KernelVersion": "6.8", "Architecture": "x86_64", "NCPU": 4, "MemTotal": 8000, "ServerVersion": "27.1", "Name": "hote", "Labels": ["secret"]}
+        x = self.make({"/api/endpoints": ENVS, "/api/endpoints/1/docker/containers/json?all=1": BOXES, "/api/endpoints/1/docker/info": info}); x.poll(); x.poll()
+        self.assertEqual(x.net["envs"][0]["sys"], {"host": "hote", "os": "Debian GNU/Linux 12", "kernel": "6.8", "arch": "x86_64", "cores": 4, "maxmem": 8000, "docker": "27.1"})
+        self.assertIsNone(x.net["envs"][1]["sys"])
+        self.assertEqual(self.asked.count("/api/endpoints/1/docker/info"), 1)
+
+    def test_an_unknown_system_does_not_hide_the_containers(self):
+        x = self.make({"/api/endpoints": ENVS, "/api/endpoints/1/docker/containers/json?all=1": BOXES}); x.poll()
+        self.assertEqual((x.net["envs"][0]["sys"], len(x.net["envs"][0]["containers"])), (None, 3))
+
     def test_one_silent_environment_does_not_hide_the_others(self):
         x = self.make({"/api/endpoints": [ENVS[0], {**ENVS[1], "Status": 1}], "/api/endpoints/2/docker/containers/json?all=1": BOXES, "/api/endpoints/1/docker/containers/json?all=1": (502, {})}); x.poll()
         self.assertEqual([(e["error"], len(e["containers"])) for e in x.net["envs"]], [("http:502", 0), ("", 3)])

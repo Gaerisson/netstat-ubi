@@ -215,7 +215,7 @@ export async function device(ip, known) {
   const set = async p => { try { await save({ devices: { [id]: p } }); toast(L("Enregistré", "Saved")); } catch (e) { toast(L("Non enregistré : ", "Not saved: ") + e.code, "bad"); } };
   const row = (k, v) => v != null && v !== "" && v !== false && [h("dt", k), h("dd", v)];
   const t = events(evb, { filter: () => ({ dev: c?.ip || ip, hidden: true }), limit: 40, wan: false });
-  const linked = h("section", { hidden: true }), top = h("section.dports", { hidden: true }), lost = S.topo?.nodes.some(n => n.id === id && n.how === "none");
+  const linked = h("section", { hidden: true }), sys = h("section", { hidden: true }), top = h("section.dports", { hidden: true }), lost = S.topo?.nodes.some(n => n.id === id && n.how === "none");
   const d = dialog(c?.name || nameOf(ip) || ip, [
     h("div.dhead", devIcon(c, true), h("div", h("b", typeName(c?.type)), h("span.n2", [src, c ? c.on === false ? L("hors ligne", "offline") : L("connecté", "online") : L("inconnu d'UniFi", "not known to UniFi")].filter(Boolean).join(", ")))),
     h("div.dbar",
@@ -230,6 +230,7 @@ export async function device(ip, known) {
       lost && row(L("Emplacement", "Place"), h("a", { href: "#/topology?at=" + encodeURIComponent(id) }, L("Inconnu : le placer sur le plan", "Unknown: place it on the map"))),
       row("Wi-Fi", live && !c.wired && [sig(c.sig), ` ${c.sig ?? "–"} dBm, ${c.band || "–"} GHz, ${L("canal", "channel")} ${c.ch ?? "–"}`]), row(L("Lien", "Link"), speed(c?.link)), row(L("Réémissions", "Retries"), c?.retry != null && num(c.retry, 1) + " %"),
       row(L("Débit actuel", "Current rate"), live && L(`${rate(c.down)} reçus, ${rate(c.upl)} envoyés`, `${rate(c.down)} down, ${rate(c.upl)} up`)), row(L("Depuis la connexion", "Since connecting"), live && L(`${bytes(c.rx)} reçus, ${bytes(c.tx)} envoyés`, `${bytes(c.rx)} received, ${bytes(c.tx)} sent`)), row(L("Connecté depuis", "Connected for"), c?.uptime && ago(c.uptime))),
+    sys,
     h("details.dset", { open: !!c?.ask }, h("summary", icon("settings"), L("Réglages de l'appareil", "Device settings")),
       h("form.devset", { onsubmit: e => { e.preventDefault(); set({ name: name.value.trim() }); } },
         h("label", L("Nom affiché", "Display name"), h("span.inl", name, h("button", { type: "submit" }, L("Enregistrer", "Save")))),
@@ -254,7 +255,9 @@ export async function device(ip, known) {
   t.load();
   const where = c?.ip || ip;
   if (c?.id) import("./checks.js").then(m => m.section(safe, id, top, c.ip || ip)).catch(() => {});
-  import("./linked.js").then(m => m.linked(linked, { ip: where, id, name: c?.name || "", host: c?.host }, () => d.close())).catch(() => {});
+  const who = { ip: where, id, name: c?.name || "", host: c?.host, type: c?.type }, shut = () => d.close();
+  import("./system.js").then(m => m.system(sys, who, shut)).catch(() => {});
+  import("./linked.js").then(m => m.linked(linked, who, shut)).catch(() => {});
   try {
     const x = await api("device?ip=" + encodeURIComponent(where)), none = { empty: L("Aucune connexion enregistrée pour cet appareil.", "No stored connection for this device.") };
     bars(dst, x.dst.slice(0, 8), { ...none, label: k => nameOf(k) || k, out: true }); bars(ports, x.port.slice(0, 8), { ...none, label: k => { const [p, pr] = String(k).split("/"); return port(+p) + " " + (pr || ""); } });

@@ -10,6 +10,7 @@ from ..net import Client, HttpError, Motif, code
 from ..sources import Poller
 
 DOCKER, EDGE = (1, 2, 4), (4, 7)
+INFO = 600                  # secondes entre deux lectures du système
 VERBS = {"start": "start", "stop": "stop?t=10", "restart": "restart?t=10"}
 EVERY, BUDGET = 12 * 3600, 10          # une image est redemandée à son registre deux fois par jour, sans retenir une lecture plus de dix secondes
 
@@ -81,7 +82,7 @@ class Portainer(Poller):
         self.url, self.key, self.on_pin, self.updates = url, key, on_pin, updates
         me = socket.gethostname() if me is None else me
         self.me = me if re.fullmatch(r"[0-9a-f]{12}", me) else ""        # Docker donne au conteneur le début de son identifiant pour nom
-        self.local, self.remote = {}, {}
+        self.local, self.remote, self.sys = {}, {}, {}
         self.fetch, self.net = fetch or Client(url, {"X-API-Key": key}, pin=pin, on_pin=on_pin), None
 
     def _ask(self, method, env, path):
@@ -153,6 +154,20 @@ class Portainer(Poller):
                 c["new"] = got not in mine if got else None
         return left
 
+    def _sys(self, env):
+        """Système de la machine qui porte Docker ; il change rarement et ne manque à personne s'il est refusé."""
+        got, end = self.sys.get(env, (None, 0))
+        if time.monotonic() >= end:
+            try:
+                i = self.fetch(f"/api/endpoints/{env}/docker/info")
+                num = lambda v: v if type(v) is int and v > 0 else None
+                got = {"host": _s(i.get("Name"), 100), "os": _s(i.get("OperatingSystem"), 100), "kernel": _s(i.get("KernelVersion"), 100), "arch": _s(i.get("Architecture"), 30),
+                       "cores": num(i.get("NCPU")), "maxmem": num(i.get("MemTotal")), "docker": _s(i.get("ServerVersion"), 40)}
+            except Exception:
+                pass
+            self.sys[env] = (got, time.monotonic() + INFO)
+        return got
+
     def poll(self):
         rows = self.fetch("/api/endpoints")
         if not isinstance(rows, list):
@@ -163,13 +178,14 @@ class Portainer(Poller):
                 continue
             docker = e.get("Type") in DOCKER
             v = {"id": e["Id"], "name": _s(e.get("Name"), 100), "on": e.get("Status") == 1 or e.get("Type") in EDGE, "kind": "docker" if docker else "azure" if e.get("Type") == 3 else "kubernetes",
-                 "error": "", "containers": [], "host": _host(e.get("PublicURL"), e.get("URL"), self.url)}
+                 "error": "", "containers": [], "sys": None, "host": _host(e.get("PublicURL"), e.get("URL"), self.url)}
             if docker and v["on"]:
                 try:
                     got = [(c, {**_box(c), "own": _own(c, self.me), "new": None}) for c in self.fetch(f"/api/endpoints/{e['Id']}/docker/containers/json?all=1")[:1000] if isinstance(c, dict)]
                     got.sort(key=lambda c: c[1]["name"].lower())
                     v["containers"] = [c for _, c in got]
                     raw.append((v, [c for c, _ in got]))
+                    v["sys"] = self._sys(e["Id"])
                 except Exception as x:
                     v["error"] = code(x)
             envs.append(v)

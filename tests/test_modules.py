@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from app.net import Client, HttpError, code
 from app.modules.kuma import Kuma, metrics
+from app.modules.exporter import Exporter
 from app.modules.npm import Npm
 from app.modules.outages import Outages, PAGES, summary
 from app.modules.proxmox import Proxmox
@@ -173,6 +174,92 @@ RES = [
 ]
 
 
+WINDOWS = r"""# TYPE windows_os_info gauge
+windows_os_info{build_number="26200",installation_type="Client",major_version="10",minor_version="0",product="Windows 11 Pro",revision="7019",version="10.0.26200"} 1
+windows_os_hostname{domain="",fqdn="poste",hostname="POSTE"} 1
+windows_system_boot_time_timestamp 1.7e+09
+windows_system_processes 212
+windows_cpu_logical_processor 2
+windows_cpu_time_total{core="0,0",mode="idle"} %s
+windows_cpu_time_total{core="0,0",mode="user"} %s
+windows_memory_physical_total_bytes 1.6e+10
+windows_memory_available_bytes 4e+09
+windows_logical_disk_size_bytes{volume="C:"} 1000
+windows_logical_disk_free_bytes{volume="C:"} 250
+windows_logical_disk_size_bytes{volume="HarddiskVolume1"} 100
+windows_logical_disk_free_bytes{volume="HarddiskVolume1"} 20
+windows_os_reboot_required{reason="windows_update"} 1
+"""
+LINUX = """node_uname_info{domainname="(none)",machine="x86_64",nodename="serveur",release="6.8.0-45",sysname="Linux",version="#1"} 1
+node_os_info{id="debian",name="Debian GNU/Linux",pretty_name="Debian GNU/Linux 12 (bookworm)",version_id="12"} 1
+node_boot_time_seconds 1.7e+09
+node_procs_running 3
+node_cpu_info{cpu="0",model_name="N100"} 1
+node_cpu_seconds_total{cpu="0",mode="idle"} 10
+node_cpu_seconds_total{cpu="1",mode="idle"} 10
+node_cpu_seconds_total{cpu="1",mode="iowait"} 5
+node_load1 0.5
+node_memory_MemTotal_bytes 1000
+node_memory_MemAvailable_bytes 600
+node_filesystem_size_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/"} 500
+node_filesystem_avail_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/"} 100
+node_filesystem_size_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/var/lib/docker"} 500
+node_filesystem_avail_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/var/lib/docker"} 100
+node_filesystem_size_bytes{device="tmpfs",fstype="tmpfs",mountpoint="/run"} 50
+node_filesystem_avail_bytes{device="tmpfs",fstype="tmpfs",mountpoint="/run"} 50
+"""
+
+
+class TestExporter(Base):
+    def machine(self, *pages, path=""):
+        self.seen, pages = [], list(pages)
+
+        def f(m, p, h, b):
+            self.seen.append(p)
+            return 200, pages.pop(0) if len(pages) > 1 else pages[0], []
+        return self.close(Exporter(self.web(f) + path))
+
+    def test_a_windows_pc_gives_its_system_memory_and_drives(self):
+        e = self.machine(WINDOWS % (100, 0), WINDOWS % (115, 5))
+        e.poll()
+        n = e.net
+        self.assertEqual((n["kind"], n["host"], n["os"], n["build"], n["cores"], n["procs"], n["boot"]), ("windows", "POSTE", "Windows 11 Pro", "10.0.26200.7019", 2, 212, 1700000000))
+        self.assertEqual((n["maxmem"], n["mem"], n["reboot"]), (16000000000, 12000000000, True))
+        self.assertEqual(n["disks"], [{"name": "C:", "used": 750, "total": 1000}])
+        self.assertIsNone(n["cpu"])                 # il faut deux lectures
+        e.poll()
+        self.assertEqual(e.net["cpu"], 0.25)
+        self.assertEqual(self.seen, ["/metrics"] * 2)
+
+    def test_the_processor_counter_renamed_in_recent_versions_is_read_too(self):
+        new = WINDOWS.replace("windows_cpu_time_total", "windows_cpu_time_seconds_total").replace("windows_memory_available_bytes", "windows_memory_physical_free_bytes")
+        e = self.machine(new % (100, 0), new % (110, 10))
+        e.poll()
+        e.poll()
+        self.assertEqual((e.net["cpu"], e.net["mem"]), (0.5, 12000000000))
+
+    def test_a_restarted_counter_gives_no_processor_figure(self):
+        e = self.machine(WINDOWS % (100, 50), WINDOWS % (1, 0))
+        e.poll()
+        e.poll()
+        self.assertIsNone(e.net["cpu"])
+
+    def test_a_linux_server_counts_each_real_disk_once(self):
+        e = self.machine(LINUX, path="/metrics")
+        e.poll()
+        n = e.net
+        self.assertEqual((n["kind"], n["host"], n["os"], n["build"], n["model"], n["cores"], n["load"]), ("linux", "serveur", "Debian GNU/Linux 12 (bookworm)", "6.8.0-45", "N100", 2, 0.5))
+        self.assertEqual((n["mem"], n["maxmem"], n["reboot"], n["procs"]), (400, 1000, False, None))
+        self.assertEqual(n["disks"], [{"name": "/", "used": 400, "total": 500}])
+        self.assertEqual(self.seen, ["/metrics"])
+
+    def test_a_page_that_is_not_an_exporter_is_refused(self):
+        for page in ("<html>bonjour</html>", 'autre_mesure{a="1"} 3\n'):
+            with self.assertRaises(Exception) as x:
+                self.machine(page).poll()
+            self.assertEqual(code(x.exception), "parse")
+
+
 class TestProxmox(Base):
     def pve(self, over=None, res=RES):
         self.calls = []
@@ -181,7 +268,7 @@ class TestProxmox(Base):
             self.calls.append(p)
             self.auth = h["Authorization"]
             if over and p in over:
-                return over[p], {}, []
+                return (over[p], {}, []) if isinstance(over[p], int) else (200, {"data": over[p]}, [])
             d = {"/api2/json/cluster/resources": res, "/api2/json/nodes/pve/qemu/100/config": {"net0": "virtio=02:00:00:00:00:AA,bridge=vmbr0", "name": "web"},
                  "/api2/json/nodes/pve/lxc/101/config": {"net0": "name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:00:BB,ip=192.0.2.7/24,type=veth"},
                  "/api2/json/cluster/backup-info/not-backed-up": [{"vmid": 101, "type": "lxc", "name": "dns"}],
@@ -213,6 +300,20 @@ class TestProxmox(Base):
         p.poll()
         self.assertEqual([(g["macs"], g["saved"]) for g in p.net["guests"]], [([], None), (["02:00:00:00:00:bb"], None)])
         self.assertIsNone(p.net["backups"])
+
+    def test_nodes_and_guests_tell_their_system(self):
+        node = {"cpuinfo": {"model": "N100", "cpus": 4}, "pveversion": "pve-manager/8.2.4/abc", "current-kernel": {"release": "6.8.8-2-pve"}, "loadavg": ["0.40", "0.3", "0.2"]}
+        p = self.pve({"/api2/json/nodes/pve/status": node, "/api2/json/nodes/pve/qemu/100/config": {"net0": "virtio=02:00:00:00:00:AA", "ostype": "l26", "agent": "enabled=1,fstrim_cloned_disks=1"},
+                      "/api2/json/nodes/pve/qemu/100/agent/get-osinfo": {"result": {"pretty-name": "Ubuntu 24.04 LTS"}},
+                      "/api2/json/nodes/pve/lxc/101/config": {"net0": "name=eth0,hwaddr=02:00:00:00:00:BB", "ostype": "debian"}})
+        p.poll()
+        self.assertEqual([x["sys"] for x in p.net["nodes"]], [{"os": "Proxmox VE 8.2.4", "kernel": "6.8.8-2-pve", "model": "N100", "load": 0.4}, None])
+        self.assertEqual([g["os"] for g in p.net["guests"]], ["Ubuntu 24.04 LTS", "Debian"])
+
+    def test_a_silent_guest_agent_leaves_the_declared_system(self):
+        p = self.pve({"/api2/json/nodes/pve/qemu/100/config": {"ostype": "win11", "agent": "1"}, "/api2/json/nodes/pve/qemu/100/agent/get-osinfo": 500})
+        p.poll()
+        self.assertEqual([g["os"] for g in p.net["guests"]], ["Windows 11", ""])
 
     def test_addresses_are_not_asked_again_at_each_reading(self):
         p = self.pve()
