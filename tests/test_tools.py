@@ -139,7 +139,7 @@ class TestWake(unittest.TestCase):
 class TestIperf(unittest.TestCase):
     """Un serveur iperf3 minimal : le client doit suivre le protocole pas à pas."""
     def server(self, reverse, busy=False):
-        self.params, streams, ctrl = {}, [], {}
+        self.params, streams, ctrl, self.over = {}, [], {}, threading.Event()
 
         def rd(c, n):
             b = b""
@@ -167,7 +167,7 @@ class TestIperf(unittest.TestCase):
             c.sendall(b"\x01\x02"); self.assertEqual(rd(c, 1), b"\x04"); c.sendall(b"\x0d"); self.mine = js(c)
             d = json.dumps({"cpu_util_total": 1, "cpu_util_user": 1, "cpu_util_system": 0, "sender_has_retransmits": 0,
                             "streams": [{"id": 1, "bytes": 5000000, "retransmits": -1, "jitter": 0, "errors": 0, "packets": 0}]}).encode()
-            c.sendall(struct.pack(">I", len(d)) + d + b"\x0e"); self.last = rd(c, 1)
+            c.sendall(struct.pack(">I", len(d)) + d + b"\x0e"); self.last = rd(c, 1); self.over.set()
         self.streams = streams
         return serve(self, h)
 
@@ -176,6 +176,7 @@ class TestIperf(unittest.TestCase):
         rows, end = run(tools.speed("127.0.0.1", HALT(), {"port": p, "secs": 1, "reverse": reverse, "streams": 1}, tick=.2))
         self.assertGreaterEqual(len(rows), 3); self.assertTrue(all(r["bps"] > 0 for r in rows)); self.assertEqual(self.streams, [True])
         self.assertEqual((self.params["tcp"], self.params["time"], self.params["parallel"], self.params.get("reverse", False)), (True, 1, 1, reverse))
+        self.assertTrue(self.over.wait(3))             # le client a fini ; le serveur d'essai lit encore son dernier octet
         self.assertEqual(self.mine["streams"][0]["id"], 1); self.assertEqual(self.last, b"\x10")
         return end
 

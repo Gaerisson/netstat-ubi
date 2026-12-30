@@ -113,6 +113,27 @@ class Shape(unittest.TestCase):
         self.assertEqual(self.n["aps"][0]["radios"], [{"band": "2.4", "ch": 6, "bw": 20, "pw": 17, "util": 30, "interf": 10, "sat": 97, "n": 2, "retry": 4.2}])
         s = self.n["switches"][0]; self.assertFalse(s["up"]); self.assertEqual((s["ports"][0]["down"], s["ports"][0]["poe"]), (0.0, 3.1))
 
+    def test_neighbours_are_counted_without_their_names(self):
+        base, seen = api(), []
+        def fetch(path, *a, **k):
+            if not path.endswith("/stat/rogueap"):
+                return base(path, *a, **k)
+            seen.append(path)
+            x = {"essid": "Chez Voisin", "radio": "na", "channel": 36, "signal": -70, "age": 30}
+            return {"meta": {"rc": "ok"}, "data": [{**x, "bssid": "02:00:00:00:09:01"}, {**x, "bssid": "02:00:00:00:09:01", "signal": -60}, {**x, "bssid": "02:00:00:00:09:02", "signal": -80},
+                    {**x, "bssid": "02:00:00:00:09:03", "age": 900000}, {**x, "bssid": "02:00:00:00:09:04", "channel": None}, "?"]}
+        u = Unifi("https://x", "k", fetch=fetch); u.poll(); u.poll()
+        self.assertEqual((u.net["near"], len(seen)), ([{"band": "5", "ch": 36, "n": 2, "sig": -60}], 1)); self.assertNotIn("Voisin", str(u.net))
+
+    def test_neighbours_refused(self):
+        base, seen = api(), []
+        def fetch(path, *a, **k):
+            if path.endswith("/stat/rogueap"):
+                seen.append(path); raise HttpError(403)
+            return base(path, *a, **k)
+        u = Unifi("https://x", "k", fetch=fetch); u.poll(); u.poll()
+        self.assertEqual((u.net["near"], len(seen), len(u.net["aps"])), (None, 1, 1))
+
     def test_attachments(self):
         up = {"uplink": {"type": "wire", "uplink_mac": GW["mac"].upper(), "uplink_remote_port": 5, "speed": 2500}}
         u = Unifi("https://x", "k", fetch=api(({**GW, "port_table": SW["port_table"]}, {**AP, **up}, {**SW, **up}), ({**WIFI}, {**WIRED, "sw_mac": SW["mac"]}))); u.poll(); n = u.net

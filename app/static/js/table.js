@@ -1,4 +1,5 @@
 // Tableau des connexions et des requêtes DNS, utilisé par le direct, les vues et la fiche d'un appareil.
+import { why as unsureWhy } from "./unsure.js";
 import { h, icon, fill, sync, text, dialog, toast } from "./dom.js";
 import { S, client, nameOf, wanOf, wanName, wanColor, save, api, match, veiled, alertData } from "./state.js";
 import { dir, appIcon, appName, appCat, talkIcon, talkName, devIcon, typeName, TYPES } from "./marks.js";
@@ -223,7 +224,7 @@ export async function device(ip, known) {
       row(L("Débit actuel", "Current rate"), live && L(`${rate(c.down)} reçus, ${rate(c.upl)} envoyés`, `${rate(c.down)} down, ${rate(c.upl)} up`)), row(L("Depuis la connexion", "Since connecting"), live && L(`${bytes(c.rx)} reçus, ${bytes(c.tx)} envoyés`, `${bytes(c.rx)} received, ${bytes(c.tx)} sent`)), row(L("Connecté depuis", "Connected for"), c?.uptime && ago(c.uptime))),
       h("form.devset", { onsubmit: e => { e.preventDefault(); set({ name: name.value.trim() }); } },
         h("label", L("Nom affiché", "Display name"), h("span.inl", name, h("button", { type: "submit" }, L("Enregistrer", "Save")))),
-        h("label", L("Type d'appareil", "Device type"), typ),
+        h("label", L("Type d'appareil", "Device type"), typ), c?.ask && h("p.hint.askp", h("i"), unsureWhy(c)),
         h("div.dnote", h("label", "Note", memo), h("div.acts", h("button", { type: "button", onclick: () => set({ note: memo.value.trim() }) }, L("Enregistrer la note", "Save the note")),
           live && S.conf?.actions?.enabled && h("button", { type: "button", onclick: async () => { if (await (await import("./actions.js")).annotate(id, memo.value.trim())) d.close(); } }, L("Écrire dans UniFi", "Write to UniFi")))),
         h("label.sw", mute, h("span", h("b", L("Taire ses connexions", "Mute its connections")), h("small", L("Utile pour une caméra bloquée qui insiste : l'appareil reste dans les listes, ses lignes quittent le direct et l'accueil. Elles restent enregistrées.", "Useful for a blocked camera that keeps trying: the device stays in the lists, its lines leave the live and home pages. They are still stored.")))),

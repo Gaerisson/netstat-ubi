@@ -3,6 +3,7 @@ import ipaddress, time
 from urllib.parse import quote
 from .net import Client, HttpError
 
+AIR = 600       # les réseaux voisins changent peu : relus toutes les dix minutes
 RETRY = 3600    # une information facultative refusée n'est redemandée qu'une heure plus tard
 KNOWN = 600     # les noms et les notes des appareils connus sont relus toutes les dix minutes
 STILL = 10      # secondes sans changement des compteurs avant de conclure « aucun trafic »
@@ -56,6 +57,7 @@ class Unifi:
         self.aside = fetch or Client(url.rstrip("/") + "/proxy/network", {"X-API-KEY": key, "Accept": "application/json"}, pin=pin)
         self.prints, self.prints_t, self.labels = None, -RETRY, {}
         self.users, self.users_t = {}, -KNOWN
+        self.near, self.near_t = None, 0
 
     def stale(self):
         """À appeler quand un nom ou une note vient d'être écrit : la table est relue au prochain relevé."""
@@ -108,10 +110,31 @@ class Unifi:
         for c in clients:
             if c["ssid"]:
                 wifi[c["ssid"]] = wifi.get(c["ssid"], 0) + 1
-        self.net = {"gateway": self._gateway(gw), "wans": wans, "aps": aps, "switches": [self._switch(d) for d in devs if d.get("type") == "usw"],
+        self.net = {"gateway": self._gateway(gw), "wans": wans, "aps": aps, "near": self._near(devs) if aps else None, "switches": [self._switch(d) for d in devs if d.get("type") == "usw"],
                     "clients": clients, "wifi": wifi,
                     "vpn": next((whole(h.get("remote_user_num_active")) for h in health if h.get("subsystem") == "vpn"), None),
                     "health": {_s(h.get("subsystem")): _s(h.get("status")) for h in health if h.get("subsystem")}}
+
+    def _near(self, devs):
+        """Réseaux voisins comptés par canal, avec leur signal le plus fort. Aucun nom n'est gardé. None si la passerelle ne les donne pas."""
+        if time.monotonic() < self.near_t:
+            return self.near
+        try:
+            own = {_s(v.get("bssid")).lower() for d in devs for v in _l(d.get("vap_table")) if v.get("bssid")}
+            seen = {}
+            for x in _l(self._get("rogueap", self.aside)):
+                mac, band, ch, sig = _s(x.get("bssid")).lower(), BANDS.get(x.get("radio")), whole(x.get("channel")), whole(x.get("signal"))
+                if mac and mac not in own and band and ch and (whole(x.get("age")) or 0) <= 86400:
+                    seen[mac] = (band, ch, max((s for s in (sig, seen.get(mac, (0, 0, None))[2]) if s is not None), default=None))
+            out = {}
+            for band, ch, sig in seen.values():
+                v = out.setdefault((band, ch), {"band": band, "ch": ch, "n": 0, "sig": None})
+                v["n"] += 1
+                v["sig"] = max((s for s in (sig, v["sig"]) if s is not None), default=None)
+            self.near, self.near_t = [out[k] for k in sorted(out)], time.monotonic() + AIR
+        except Exception:           # facultatif : le relevé continue sans
+            self.near, self.near_t = None, time.monotonic() + RETRY
+        return self.near
 
     def _print(self, c):
         """Modèle, famille et marque reconnus par UniFi. Vides si la passerelle ne les donne pas."""

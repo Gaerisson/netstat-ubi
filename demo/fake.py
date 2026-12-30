@@ -154,8 +154,14 @@ class Net:
         t = time.time()
         kind = path.rsplit("/", 1)[-1]
         data = [next(self.devices(t))] if "/device/" in path else list(self.devices(t)) if kind == "device" else list(self.clients(t)) if kind == "sta" else [
+            {"bssid": "02:00:00:00:0a:%02x" % i, "radio": r, "channel": ch, "signal": sig, "age": 40} for i, (r, ch, sig) in enumerate(NEAR)] if kind == "rogueap" else [
             {"subsystem": "vpn", "remote_user_num_active": 1}, {"subsystem": "wan", "status": "ok"}]
         return {"meta": {"rc": "ok"}, "data": data}
+
+
+# réseaux voisins : (radio, canal, signal)
+NEAR = [("ng", 1, -61), ("ng", 1, -72), ("ng", 1, -80), ("ng", 6, -66), ("ng", 6, -83), ("ng", 11, -58), ("ng", 11, -70), ("ng", 11, -74), ("ng", 11, -88), ("ng", 3, -85),
+        ("na", 36, -71), ("na", 36, -82), ("na", 52, -77), ("na", 100, -69), ("na", 100, -84), ("na", 116, -86), ("6e", 5, -83)]
 
 
 def pick():

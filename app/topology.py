@@ -112,7 +112,7 @@ class Tree:
                 continue
             p, port = (None, None) if off else self.attach(c)
             self.add(c["id"], "dev", c.get("name") or c.get("ip") or c["id"], p or self.root(), port, "unifi" if p else "none", bool(p), up=not off,
-                     link={"speed": c.get("link"), "wifi": c.get("wired") is False, "net": c.get("net") or "", "vlan": c.get("vlan"), "sig": c.get("sig")})
+                     link={"speed": c.get("link"), "wifi": c.get("wired") is False, "net": c.get("net") or "", "vlan": c.get("vlan"), "sig": c.get("sig"), "band": c.get("band") or None})
         if not self.gw:
             seen = [x for r in self.sw.values() for x in r.get("fdb") or {} if x not in self.n and not any(x == o.get("mac") for o in self.sw.values())]
             for x in list(dict.fromkeys(seen))[:FOREIGN]:

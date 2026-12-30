@@ -45,6 +45,10 @@ class Auto(unittest.TestCase):
         n = tree(net([cl(10, via=AP, wired=False)], [ap()]))
         self.assertEqual((n[m(10)]["p"], n[m(10)]["link"]["wifi"], n[AP]["p"], n[AP]["port"]), (AP, True, GW, 1))
 
+    def test_wifi_client_carries_its_band(self):
+        n = tree(net([cl(10, via=AP, wired=False, band="5"), cl(11, 1)], [ap()]))
+        self.assertEqual((n[m(10)]["link"]["band"], n[m(11)]["link"].get("band")), ("5", None))
+
     def test_link_carries_network_and_signal(self):
         far = {**ap(kind="wireless"), "uplink": {**ap(kind="wireless")["uplink"], "signal": -61}}
         n = tree(net([cl(10, 1, net="Objets", vlan=20), cl(11, via=AP, wired=False, sig=-52, net="Maison", vlan=None)], [far]))

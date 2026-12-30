@@ -5,18 +5,18 @@ Une marque qui vend de tout n'est retenue que pour les types d'appareils concern
 """
 import re
 
-LAN = ("network",)
+LAN = ("network", "router")
 CAM = ("camera", "server", "nas", "")
 FAMILIES = (
     ("Hikvision", r"hikvision|hangzhou hikvision|ezviz", CAM), ("Dahua", r"dahua|amcrest|lorex|imou", CAM), ("Foscam", r"foscam", CAM),
     ("Vivotek", r"vivotek", CAM), ("Axis", r"\baxis communications", CAM), ("Reolink", r"reolink", CAM), ("Uniview", r"uniview", CAM),
-    ("D-Link", r"d-?link", ("network", "camera")), ("Netgear", r"netgear", LAN), ("TP-Link", r"tp-?link", LAN), ("Zyxel", r"zyxel", LAN),
-    ("Tenda", r"\btenda\b", LAN), ("MikroTik", r"mikrotik|routerboard", ("network", "")), ("Netis", r"\bnetis\b", LAN),
+    ("D-Link", r"d-?link", ("network", "router", "camera")), ("Netgear", r"netgear", LAN), ("TP-Link", r"tp-?link", LAN), ("Zyxel", r"zyxel", LAN),
+    ("Tenda", r"\btenda\b", LAN), ("MikroTik", r"mikrotik|routerboard", ("network", "router", "")), ("Netis", r"\bnetis\b", LAN),
     ("HP", r"\bhp\b|hewlett", ("printer",)), ("Epson", r"epson", ("printer",)), ("Canon", r"canon\b", ("printer",)),
     ("Brother", r"brother", ("printer",)), ("Kyocera", r"kyocera", ("printer", "")), ("Ricoh", r"ricoh", ("printer", "")),
     ("Xerox", r"xerox", ("printer", "")), ("Lexmark", r"lexmark", ("printer", "")),
-    ("Grandstream", r"grandstream", ("voip", "network", "")), ("Yealink", r"yealink", ("voip", "")), ("Snom", r"\bsnom\b", ("voip", "")),
-    ("APC", r"american power conversion|\bapc\b", ("server", "network", "plug", "")), ("Supermicro", r"super ?micro", ("server", "")),
+    ("Grandstream", r"grandstream", ("voip", "network", "router", "")), ("Yealink", r"yealink", ("voip", "")), ("Snom", r"\bsnom\b", ("voip", "")),
+    ("APC", r"american power conversion|\bapc\b", ("server", "network", "router", "plug", "")), ("Supermicro", r"super ?micro", ("server", "")),
 )
 _RE = [(n, re.compile(r, re.I), t) for n, r, t in FAMILIES]
 

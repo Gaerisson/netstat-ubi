@@ -26,10 +26,11 @@ class Tree(unittest.TestCase):
             shutil.copy(SRC, os.path.join(d, "tree.mjs"))
             with open(os.path.join(d, "run.mjs"), "w", encoding="utf-8") as f:
                 f.write('import { layout } from "./tree.mjs"; const [n, c, h, l] = JSON.parse(process.argv[2]);'
-                        'process.stdout.write(JSON.stringify(layout(n, new Set(c), h, l || undefined).nodes.map(({ kids, ...x }) => x)));')
+                        'process.stdout.write(JSON.stringify((r => [r.nodes.map(({ kids, ...x }) => x), r.stages])(layout(n, new Set(c), h, l || undefined))));')
             r = subprocess.run([NODE, "run.mjs", json.dumps([nodes, list(closed), hidden, leaf])], cwd=d, capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(r.stderr, "")
-        return {x["id"]: x for x in json.loads(r.stdout)}
+        nodes, self.stages = json.loads(r.stdout)
+        return {x["id"]: x for x in nodes}
 
     def apart(self, n):
         l = list(n.values())
@@ -47,6 +48,34 @@ class Tree(unittest.TestCase):
         self.assertTrue(n["net"]["y"] < n["wan:WAN"]["y"] == n["wan:WAN2"]["y"] < n["gw"]["y"] < n["sw"]["y"] < n["ap"]["y"])
         self.assertEqual(len(n), 40)
         self.apart(n)
+
+    def test_one_row_per_stage(self):
+        n = self.lay(net(node("sw2", "sw", "sw"), node("ap2", "ap", "gw"), node("ap3", "ap", "sw2"), node("cam", "dev", "gw"), node("nas", "dev", "sw2"), node("lost", "dev", None)))
+        self.assertTrue(n["gw"]["y"] < n["sw"]["y"] < n["sw2"]["y"] < n["ap"]["y"])
+        self.assertEqual({n[i]["y"] for i in ("ap", "ap2", "ap3")}, {n["ap"]["y"]})
+        self.assertEqual({n[i]["y"] for i in ("cam", "nas", "pc", "tv", "lost")}, {n["tv"]["y"]})
+        self.assertGreater(n["tv"]["y"], n["ap"]["y"]); self.apart(n)
+        self.assertEqual([s["k"] for s in self.stages], ["net", "wan", "gw", "sw", "ap", "dev"])
+        for a, b in zip(self.stages, self.stages[1:]): self.assertEqual(a["y"] + a["h"], b["y"])
+        for i, k in (("sw", 3), ("sw2", 3), ("ap3", 4), ("nas", 5)):
+            self.assertTrue(self.stages[k]["y"] <= n[i]["y"] and n[i]["y"] + n[i]["h"] <= self.stages[k]["y"] + self.stages[k]["h"], i)
+
+    def test_a_stage_nobody_uses_takes_no_room(self):
+        n = self.lay([node("gw", "gw", None), node("sw", "sw", "gw"), node("pc", "dev", "sw")])
+        self.assertEqual([s["k"] for s in self.stages], ["gw", "sw", "dev"])
+        self.assertEqual(n["pc"]["y"] - n["sw"]["y"], n["sw"]["y"] - n["gw"]["y"])
+
+    def test_odd_chains_stay_apart(self):
+        n = self.lay(net(node("mesh", "ap", "ap"), node("box", "guess", "ap"), node("x", "dev", "box"), node("y", "dev", "mesh"),
+                         node("host", "dev", "sw"), node("vm", "dev", "host"), node("vsw", "sw", "host2"), node("host2", "dev", "sw"), node("z", "dev", "vsw")))
+        self.assertGreater(n["mesh"]["y"], n["ap"]["y"]); self.assertGreater(n["vm"]["y"], n["host"]["y"]); self.assertGreater(n["vsw"]["y"], n["host2"]["y"])
+        self.assertEqual(n["x"]["y"], n["host"]["y"]); self.apart(n)
+
+    def test_devices_follow_the_real_port_or_the_band(self):
+        n = self.lay([node("sw", "sw", None), *[node(f"p{p}", "dev", "sw", port=p) for p in (10, 2, None, 1)], node("ap", "ap", "sw"),
+                      *[node(i, "dev", "ap", link={"wifi": True, "band": b}) for i, b in (("a", "2.4"), ("b", "5"), ("c", "6"), ("d", "5"))]])
+        self.assertEqual(sorted((i for i in n if i[0] == "p"), key=lambda i: n[i]["y"]), ["p1", "p2", "p10", "pNone"])
+        self.assertEqual(sorted("abcd", key=lambda i: n[i]["y"]), ["c", "b", "d", "a"])
 
     def test_fold_counts_what_it_hides(self):
         n = self.lay(net(), ["sw"])

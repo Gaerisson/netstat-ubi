@@ -32,7 +32,7 @@ from .apps import APPS, TALKS, app_of
 from .actions import OPEN, Actions, Gate, Lock, Refus, dhcp_view, motif, ports_view
 from .config import SCHEMA, Bad, Config, Tries, _page, _url, check
 from .images import Images
-from .kinds import kind
+from .kinds import doubt, kind
 from .plan import review
 from .modules.detect import Detect, address
 from .modules.frp import Frp
@@ -71,7 +71,7 @@ MODULES = ("kuma", "npm", "frp", "portainer", "outages", "intel", "mqtt")       
 SECRET = {"unifi": "key", "adguard": "password", "ha": "token", "kuma": "key", "proxmox": "token", "npm": "password", "frp": "password", "portainer": "key"}
 LABEL = {"unifi": "UniFi", "adguard": "AdGuard Home", "ha": "Home Assistant", "kuma": "Uptime Kuma", "proxmox": "Proxmox", "npm": "Nginx Proxy Manager", "frp": "FRP", "portainer": "Portainer", "outages": "Pages d'état / Status pages", "mqtt": "Home Assistant (MQTT)", "intel": "Listes de réputation / Reputation lists"}
 GEO, GEO_MAX = "dbip-country-lite.csv.gz", 30 << 20
-EMPTY = {"gateway": None, "wans": [], "aps": [], "switches": [], "clients": [], "wifi": {}, "vpn": None, "health": {}}
+EMPTY = {"gateway": None, "wans": [], "aps": [], "near": None, "switches": [], "clients": [], "wifi": {}, "vpn": None, "health": {}}
 CSV = (("t", "time"), ("k", "source"), ("s", "direction"), ("b", "blocked"), ("src", "from"), ("sp", "from_port"), ("dst", "to"), ("p", "to_port"),
        ("pr", "protocol"), ("dom", "domain"), ("cc", "country"), ("rule", "rule"), ("w", "interface"), ("n", "count"), ("x", "risk"))
 dumps = lambda x: json.dumps(x, ensure_ascii=False, separators=(",", ":"))
@@ -737,6 +737,7 @@ class App:
             name, src = origin(d, c, c["ip"])
             clients.append({**c, "name": name, "from": src, "note": d.get("note") or c.get("note") or "", "note_ucg": c.get("note") or "", "hidden": d.get("hidden", False), "quiet": d.get("quiet", False), "lan": d.get("lan", False), "nocheck": d.get("nocheck", False), "on": True})
             clients[-1]["type"], clients[-1]["kind"] = kind(clients[-1], d.get("type"))
+            clients[-1]["ask"], clients[-1]["also"] = doubt(clients[-1], d.get("type"))
             self.known[c["id"]] = clients[-1]["name"], c["ip"]
         used = {c["ip"] for c in clients}
         for i, d in devs.items():       # appareils réglés mais absents en ce moment
@@ -745,6 +746,7 @@ class App:
                 name, src = origin(d, {}, ip)
                 clients.append({"id": i, "ip": "" if ip in used else ip, "name": name, "from": src, "note": d.get("note") or "", "note_ucg": "", "hidden": d.get("hidden", False), "quiet": d.get("quiet", False), "lan": d.get("lan", False), "nocheck": d.get("nocheck", False), "on": False})
                 clients[-1]["type"], clients[-1]["kind"] = kind(clients[-1], d.get("type"))
+                clients[-1]["ask"], clients[-1]["also"] = doubt(clients[-1], d.get("type"))
         used = {c["ip"] for c in clients}
         wans, ifaces = [], {}
         known = {w["id"] for w in n["wans"]}

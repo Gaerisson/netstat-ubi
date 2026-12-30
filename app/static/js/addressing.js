@@ -26,10 +26,15 @@ function edit(n, r) {
 }
 
 /** Plages d'un réseau, avec leur occupation. */
+/** Une plage survolée ressort dans la grille des adresses du même réseau. */
+function light(e, i) {
+  for (const c of e.currentTarget.closest(".panel")?.querySelectorAll(".agrid > *") || []) c.classList.toggle("dim", i !== null && +c.dataset.z !== i);
+}
+
 export const ranges = n => h("section.plan",
   h("header.nhead", h("h3", L("Plan d'adressage", "Address plan")), h("button", { type: "button", onclick: () => edit(n) }, icon("plus"), L("Ajouter une plage", "Add a range"))),
-  n.ranges.length ? h("ul", n.ranges.map(r => h("li", h("button", { type: "button", onclick: () => edit(n, r) },
-    h("b", r.name), h("span.num", `${r.from} – ${r.to}`), h("small", r.types.length ? r.types.map(typeName).join(", ") : L("Tous les types", "All types")),
+  n.ranges.length ? h("ul", n.ranges.map((r, i) => h("li" + (i < 8 ? ".z" + i : ".zx"), { onpointerenter: e => light(e, i), onpointerleave: e => light(e, null) }, h("button", { type: "button", onclick: () => edit(n, r) },
+    h("b.zd", r.name), h("span.num", `${r.from} – ${r.to}`), h("small", r.types.length ? r.types.map(typeName).join(", ") : L("Tous les types", "All types")),
     h("small" + (r.left ? "" : ".full"), r.left ? L(`${num(r.dev)} appareil(s), ${num(r.left)} adresse(s) libre(s)`, `${num(r.dev)} device(s), ${num(r.left)} free address(es)`) : L("Plage pleine", "Range full")),
     r.free.length > 0 && h("small.num", L("Prochaines libres : ", "Next free: ") + r.free.slice(0, 3).join(", "))))))
     : h("p.about", L("Donnez un nom à des plages (serveurs, caméras…) pour voir les appareils qui ne sont pas à leur place.", "Name ranges (servers, cameras…) to see which devices are out of place.")));

@@ -7,6 +7,7 @@ import { WIDGETS } from "../widgets.js";
 import { device } from "../table.js";
 import { audit } from "../wifi-audit.js";
 import { share } from "../wifi-qr.js";
+import { spectrum } from "../spectrum.js";
 
 const COLOR = { "2.4": "var(--w2)", "5": "var(--w1)", "6": "var(--ink2)" };
 const many = l => l.length < 2 ? l.join("") : l.slice(0, -1).join(", ") + L(" et ", " and ") + l.at(-1);
@@ -28,11 +29,13 @@ const SEV = { bad: () => L("À corriger", "Fix"), warn: () => L("À surveiller",
 const METRICS = () => [["apu", L("Occupation", "Airtime use")], ["api", L("Interférences", "Interference")], ["apr", L("Réémissions", "Retries")], ["apn", L("Appareils", "Devices")]];
 
 export default function (root) {
-  const sub = h("p.count"), list = h("ul.wfind"), cards = h("div.pb"), apw = WIDGETS.aps.make(cards, null, {}), plots = h("div.wplots"), charts = new Map();
-  let s = 86400, m = "apu", timer, ids = "", sig = "", dead = false;
+  const sub = h("p.count"), list = h("ul.wfind"), cards = h("div.pb"), apw = WIDGETS.aps.make(cards, null, {}), plots = h("div.wplots"), charts = new Map(), chans = h("div.spec");
+  let air = "", s = 86400, m = "apu", timer, ids = "", sig = "", dead = false;
   const sec = (t, ...k) => h("section.panel.z-x", h("h2", t), k);
   const graphs = sec(L("Dans le temps", "Over time"), h("div.phead", seg(METRICS(), m, v => { m = v; more(); }), seg(RANGES(), s, v => { s = v; more(); })), plots, h("p.legend", Object.entries(COLOR).map(([b, c]) => key(c, b + " GHz" + (b === "6" ? L(" (pointillés)", " (dashed)") : "")))));
-  fill(root, h("header.head", h("h1", "Wi-Fi"), sub), h("div.board", sec(L("Audit", "Audit"), list), sec(L("Bornes", "Access points"), cards), graphs, share()));
+  const channels = sec(L("Canaux", "Channels"), chans, h("ul.sleg", h("li.ow", L("Votre trafic", "Your traffic")), h("li.it", L("Interférences", "Interference")), h("li.ne", L("Réseaux voisins sur ce canal", "Neighbouring networks on this channel"))),
+    h("p.about", L("La hauteur dit la part du temps où le canal est pris, la largeur les canaux couverts. Deux bornes l'une sous l'autre se partagent le temps d'antenne.", "Height shows how much of the time the channel is busy, width the channels covered. Two access points above one another share the air.")));
+  fill(root, h("header.head", h("h1", "Wi-Fi"), sub), h("div.board", sec(L("Audit", "Audit"), list), sec(L("Bornes", "Access points"), cards), channels, graphs, share()));
   const draw = () => {
     const aps = S.net?.aps || [], found = audit(aps, S.net?.clients || []), k = JSON.stringify(found);
     apw.draw(); graphs.hidden = !aps.some(a => a.radios.length);
@@ -43,9 +46,23 @@ export default function (root) {
       fill(list, !aps.length ? h("li.none", L("Rien à examiner tant qu'aucune borne n'est connue.", "Nothing to check until an access point is known.")) : !found.length ? h("li.none", icon("check"), L("Aucun défaut relevé sur les canaux, les liens et les signaux.", "No fault found in channels, links and signals."))
         : found.map(f => { const [t, todo] = SAY[f.k](f); return h("li." + f.sev, h("span.st." + (f.sev === "info" ? "idle" : f.sev), icon(f.sev === "info" ? "info" : "warn"), SEV[f.sev]()), h("div", f.ip ? h("button.lk", { type: "button", onclick: () => device(f.ip) }, t) : h("b", t), h("p", todo))); }));
     }
+    const sp = spectrum(aps, S.net?.near), a2 = JSON.stringify(sp);
+    channels.hidden = !sp.length;
+    if (a2 !== air) { air = a2; fill(chans, sp.map(plot)); }
     const w = aps.map(a => a.id + a.name + a.radios.map(r => r.band)).join();
     if (w !== ids) { ids = w; build(aps.filter(a => a.radios.length)); more(); }
   };
+  /** Une bande : une ligne par borne, sur la même échelle de canaux. */
+  function plot(b) {
+    const pc = v => (v * 100).toFixed(2) + "%", few = b.ticks.length > 13, most = Math.max(1, ...(b.near || []).map(n => n.n));
+    const wide = r => r.lo === r.hi ? L("canal ", "channel ") + r.ch : L(`canal ${r.ch}, couvre ${r.lo} à ${r.hi}`, `channel ${r.ch}, covers ${r.lo} to ${r.hi}`);
+    return h("figure", h("figcaption", b.band.replace(".", L(",", ".")) + " GHz"),
+      b.rows.map(r => h("div.lane", h("b", r.name), h("div.sl", r.x0 === null ? h("p.none", L("Canal inconnu", "Unknown channel"))
+        : h("div.sb", { css: { left: pc(r.x0), width: pc(r.x1 - r.x0) }, title: `${r.name}, ${wide(r)}${r.bw ? `, ${r.bw} MHz` : ""}${r.util === null ? "" : L(`, pris à ${num(r.util)} % dont ${num(r.interf)} % d'interférences`, `, ${num(r.util)}% busy including ${num(r.interf)}% interference`)}` },
+          h("i.ow", { css: { height: (r.own || 0) + "%" } }), h("i.it", { css: { height: (r.interf || 0) + "%" } }), h("span", r.util === null ? "–" : num(r.util) + " %"))))),
+      b.near && h("div.lane.nb", h("b", L("Voisins", "Neighbours")), h("div.sl", b.near.length ? b.near.map(n => h("i.ne", { css: { left: pc(n.x), height: (n.n / most * 100).toFixed(0) + "%" }, title: L(`Canal ${n.ch} : ${num(n.n)} réseau(x) voisin(s)`, `Channel ${n.ch}: ${num(n.n)} neighbouring network(s)`) + (n.sig === null ? "" : L(`, le plus fort à ${n.sig} dBm`, `, strongest at ${n.sig} dBm`)) }, h("span", num(n.n)))) : h("p.none", L("Aucun réseau voisin entendu.", "No neighbouring network heard.")))),
+      h("div.lane.ax", h("b", L("Canal", "Channel")), h("div.sl", b.ticks.map((t, i) => h("span" + (few && i % 2 ? ".od" : "") + (i % (few ? 4 : 5) ? ".fo" : ""), { css: { left: pc(t.x) } }, t.ch)))));
+  }
   function build(aps) {
     charts.forEach(c => c.stop()); charts.clear();
     fill(plots, aps.map(a => { const p = h("div.plot"); charts.set(a.id, lines(p, 150)); return h("figure", h("figcaption", a.name), p); }));

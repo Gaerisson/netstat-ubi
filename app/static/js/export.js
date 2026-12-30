@@ -25,7 +25,7 @@ export function toSvg(stage, area, title) {
     const make = (tag, at, ...kids) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(at)) e.setAttribute(k, v); e.append(...kids); return e; };
     const copy = e => {
       const st = getComputedStyle(e), cls = e.classList;
-      if (st.display === "none" || cls.contains("fd") || cls.contains("fu")) return null;                     // tirets animés : sans objet sur une image fixe
+      if (st.display === "none") return null;
       if (cls.contains("fo") && e.textContent === "−") return null;                                           // bouton de repli
       const at = {};
       for (const { name, value } of e.attributes) if (["d", "x", "y", "width", "height", "rx", "r", "cx", "cy", "viewBox", "transform"].includes(name) && e !== stage) at[name] = value;

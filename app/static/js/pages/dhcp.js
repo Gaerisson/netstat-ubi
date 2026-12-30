@@ -5,6 +5,7 @@ import { devIcon } from "../marks.js";
 import { device } from "../table.js";
 import { A, page, plan, run, guard } from "../actions.js";
 import { ranges, state } from "../addressing.js";
+import { grid } from "../cells.js";
 import { sortable } from "../sortable.js";
 
 const low = v => String(v || "").toLowerCase(), whole = ip => String(ip || "").split(".").reduce((n, x) => n * 256 + +x, 0);
@@ -26,12 +27,18 @@ export async function reserve(mac, name, ip, free = [], want = "") {
   });
 }
 
-/** Plage en bandes : chaque trait est une adresse, sa couleur dit ce qu'elle porte. */
-function strip(n) {
-  const a = whole(n.start), b = whole(n.stop), W = b - a + 1; if (!n.on || !(W > 0) || W > 1024) return false;
-  const at = new Map(); for (const r of n.rows) for (const x of [r.fixed, r.ip]) if (x) { const k = whole(x) - a; if (k >= 0 && k < W && !(at.get(k)?.fixed)) at.set(k, r); }
-  const cells = Array.from({ length: W }, (_, i) => { const r = at.get(i); return h("i" + (r ? r.fixed ? r.online ? ".fx.on" : ".fx" : ".us" : ""), r && { title: `${r.fixed || r.ip} ${r.name}` }); });
-  return h("div.range", h("div.cells", { "aria-hidden": "true" }, cells), h("div.ends", h("span", n.start), h("ul.rleg", h("li.us", L("Bail automatique", "Automatic lease")), h("li.fx", L("Réservée", "Reserved")), h("li", L("Libre", "Free"))), h("span", n.stop)));
+const STATE = { net: () => L("Adresse du réseau, non attribuable", "Network address, cannot be assigned"), gw: () => L("Passerelle", "Gateway"), fixed: () => L("Réservée", "Reserved"), lease: () => L("Automatique", "Automatic"), free: () => L("Libre", "Free") };
+
+/** Une case par adresse : la teinte dit la zone du plan, le remplissage ce que porte l'adresse. */
+function map(n) {
+  const g = grid(n); if (!g.blocks.length) return false;
+  const say = c => [c.ip, c.who.map(r => r.name || r.mac).join(", "), STATE[c.st](), c.who.length > 0 && !c.on && L("hors ligne", "offline"), c.out && L("hors plan", "off plan"), n.ranges[c.zone]?.name, c.st === "free" && c.auto && L("distribuée par le DHCP", "handed out by DHCP")].filter(Boolean).join(", ");
+  const cell = c => { const r = c.who[0], cls = "." + c.st + (c.on ? ".on" : "") + (c.out ? ".out" : "") + (c.zone >= 0 ? c.zone < 8 ? ".z" + c.zone : ".zx" : "") + (c.auto ? ".au" : ""), last = c.ip.split(".")[3];
+    return r ? h("button" + cls, { type: "button", title: say(c), "aria-label": say(c), "data-z": c.zone, onclick: () => device(r.ip || r.mac, { id: r.mac, name: r.name, ip: c.ip, fixed: !!r.fixed, on: r.online, net: n.name }) }, last) : h("i" + cls, { title: say(c), "data-z": c.zone }, last); };
+  return h("div.amap", g.blocks.map(b => h("div", g.blocks.length > 1 && h("p.num", b.from.replace(/\d+$/, "x")), h("div.agrid", { role: "group", "aria-label": L("Adresses de ", "Addresses of ") + n.name }, b.cells.map(cell)))),
+    h("ul.alg", h("li.on", L("Connecté", "Connected")), h("li.of", L("Hors ligne", "Offline")), h("li.fx", L("Réservée", "Reserved")), h("li.ou", L("Hors plan", "Off plan")), n.on && h("li.au", L("Distribuée par le DHCP", "Handed out by DHCP")), h("li.fr", L("Libre", "Free"))),
+    g.more > 0 && h("p.about", L(`${num(g.more)} bloc(s) de 256 adresses sans rien à montrer.`, `${num(g.more)} block(s) of 256 addresses with nothing to show.`)),
+    g.off.length > 0 && h("p.about", L("Hors de ce réseau : ", "Outside this network: ") + g.off.map(r => `${r.name || r.mac} (${r.ip || r.fixed})`).join(", ")));
 }
 
 export default function (root, q) {
@@ -53,7 +60,7 @@ export default function (root, q) {
       h("header.nhead", h("h2", n.name), h("span.count", [n.subnet, n.vlan && "VLAN " + n.vlan, L("passerelle ", "gateway ") + n.gw].filter(Boolean).join(", "))),
       n.on ? h("dl.nfacts", [[L("Adresses de la plage", "Addresses in the range"), num(n.size)], [L("Utilisées", "In use"), `${num(n.used)} (${num(pct)} %)`], [L("Réservées", "Reserved"), num(n.fixed)], [L("Libres", "Free"), num(n.left)], [L("Durée du bail", "Lease time"), n.lease ? num(n.lease / 3600, n.lease % 3600 ? 1 : 0) + " h" : "–"]].map(([k, v]) => h("div" + (pct > 90 && k === L("Libres", "Free") ? ".low" : ""), h("dt", k), h("dd", v))))
         : h("p.about", L("Le service DHCP de la passerelle est éteint sur ce réseau.", "The gateway's DHCP service is off on this network.")),
-      strip(n), ranges(n), rows.length ? h("div.tw", sortable("dhcp" + n.id, h("table.dh", h("thead", h("tr", [L("Appareil", "Device"), L("Adresse", "Address"), L("Attribution", "Assignment"), L("État", "State"), n.ranges.length > 0 && L("Plan", "Plan"), ""].filter(t => t !== false).map(t => h("th", t)))), h("tbody", rows.map(r => line(r, n)))))) : h("p.empty", n.rows.length ? L("Aucun appareil ne correspond.", "No matching device.") : L("Aucun appareil sur ce réseau.", "No device on this network."))); }));
+      map(n), ranges(n), rows.length ? h("div.tw", sortable("dhcp" + n.id, h("table.dh", h("thead", h("tr", [L("Appareil", "Device"), L("Adresse", "Address"), L("Attribution", "Assignment"), L("État", "State"), n.ranges.length > 0 && L("Plan", "Plan"), ""].filter(t => t !== false).map(t => h("th", t)))), h("tbody", rows.map(r => line(r, n)))))) : h("p.empty", n.rows.length ? L("Aucun appareil ne correspond.", "No matching device.") : L("Aucun appareil sur ce réseau.", "No device on this network."))); }));
     if (scrollY !== top) scrollTo(0, top);
   }
   return page(root, L("Adresses et DHCP", "Addresses and DHCP"), h("div.afilt", search, kind), h("div.dnets", warn, shut, nets), draw, ["dhcp", "name", "block", "unblock"]);
