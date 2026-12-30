@@ -223,6 +223,8 @@ export function log(only) {
   const un = watch(draw); draw();
   return { el: box, off: un };
 }
+/** Une action du journal en clair : ce qui a été fait, puis sur quoi. */
+export const actionText = e => [KIND[e.kind]?.() || e.kind, about(e.about || {}, e.kind)];
 /** Page commune : bandeau, contenu, rafraîchissement ; rend la fonction de départ. */
 export function page(root, title, head, body, draw, logs) {
   const b = bar(), l = log(logs), err = h("p.warn", { hidden: true });

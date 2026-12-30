@@ -30,8 +30,9 @@ from .alerts import RULES, Alerts, Notifier, text
 from .audit import STATE, WEEK, accept, doors, findings, local, mixed, score, shipped
 from .apps import APPS, TALKS, app_of
 from .actions import OPEN, Actions, Gate, Lock, Refus, dhcp_view, motif, ports_view
-from .config import SCHEMA, Bad, Config, Tries, _page, _url, check
+from .config import DEFAULT, SCHEMA, Bad, Config, Tries, _page, _url, check
 from .images import Images
+from .diary import Diary
 from .journal import Deeds
 from .kinds import agree, doubt, kind, sound
 from .plan import review
@@ -71,6 +72,7 @@ SAMPLE, MAX_STREAMS, SESSION, BODY, EVENTS = 40, 20, 7 * 86400, 65536, 1 << 20
 SPEED = 256 << 20        # plus gros envoi d'un essai de débit
 SOURCES = ("unifi", "adguard", "ha")
 MODULES = ("kuma", "npm", "frp", "portainer", "outages", "intel", "mqtt")            # facultatifs, éteints par défaut
+TASTE = ("setup", "services", "lang", "theme", "overview", "views", "topo")          # préférences d'affichage : rien à consigner
 MULTI = ("proxmox", "machines")         # plusieurs de chaque, désignés par « sorte:nom »
 SECRET = {"unifi": "key", "adguard": "password", "ha": "token", "kuma": "key", "proxmox": "token", "npm": "password", "frp": "password", "portainer": "key"}
 LABEL = {"unifi": "UniFi", "adguard": "AdGuard Home", "ha": "Home Assistant", "kuma": "Uptime Kuma", "proxmox": "Proxmox", "npm": "Nginx Proxy Manager", "frp": "FRP", "portainer": "Portainer", "outages": "Pages d'état / Status pages", "mqtt": "Home Assistant (MQTT)", "intel": "Listes de réputation / Reputation lists"}
@@ -156,6 +158,7 @@ class App:
         self.unlock, self.every = Lock(self.conf), 2
         self.actions = Actions(os.path.join(data, "actions.json"), self._gate, self._vital, geo=lambda ip: self.geo.get(ip))
         self.deeds = Deeds(os.path.join(data, "services.json"))
+        self.diary, self.was = Diary(os.path.join(data, "diary.json")), {}
         self.capture = Capture(os.path.join(data, "captures"))
         self.tables, self.tables_lock, self.rights, self.pause = None, threading.Lock(), None, .4
         self.traps, self.traps_lock = (None, 0, [], ""), threading.Lock()
@@ -195,6 +198,7 @@ class App:
     # --- vie du service ---
     def start(self):
         self.started = True
+        self.diary.add("system", "info", "start", {"v": VERSION})
         for f in (lambda: self.syslog.listen(self.sysport, self.stop), lambda: self.syslog.loop(self.stop), lambda: self.notifier.loop(self.stop), lambda: self.auditor.loop(self.stop),
                   self._writer, self._watcher, self._slower, self._closer, self._namer):
             threading.Thread(target=f, daemon=True).start()
@@ -205,6 +209,7 @@ class App:
     def close(self):
         self.stop.set()
         self.wake.set()
+        self.diary.save()
         self.scan.stop()
         self.detect.stop()
         self.auditor.checks.stop()
@@ -228,10 +233,38 @@ class App:
             f()
         except Exception as x:          # une erreur ponctuelle (base occupée…) ne doit pas arrêter la surveillance
             print(f"{f.__name__} : {type(x).__name__} {str(x)[:120]}", flush=True)
+            why = {"why": str(x)[:120]} if isinstance(x, (sqlite3.Error, OSError)) else {}      # les autres messages peuvent citer une donnée privée
+            self.diary.add("system", "bad", "error", {"where": f.__name__, "what": type(x).__name__, **why})
+
+    def noted(self):
+        """Porte au journal ce qui a changé depuis le dernier passage : sources perdues ou revenues, envois refusés."""
+        now = {k: s[1].retry.error for k, s in list(self.run.items())}
+        for k, err in now.items():
+            if err == self.was.get(k):
+                continue
+            if err:
+                self.diary.add("source", "info" if k.startswith("machines:") else "bad", "down", {"name": self._label(k), "err": err})
+            else:
+                self.diary.add("source", "good", "up", {"name": self._label(k)})
+        n, was = self.syslog.rejected, self.was.get("", 0)
+        if n > was:
+            self.diary.add("gateway", "warn", "sender", {"ip": self.syslog.rejected_from})
+        self.was = {**now, "": n}
+
+    def timeline(self, n=1000):
+        """Le journal de l'outil, les ordres envoyés et les alertes, du plus récent au plus ancien."""
+        state = lambda s: "info" if s in ("ok", "pending") else "warn" if s == "unknown" else "bad"
+        row = lambda at, src, lvl, kind, d: {"at": int(at), "first": int(at), "src": src, "lvl": lvl, "kind": kind, "d": d, "n": 1}
+        l = self.diary.list(n)
+        l += [row(e["at"] * 1000, "service", "info" if e["ok"] else "bad", "deed", e) for e in self.deeds.list(n)]
+        l += [row(e["at"] * 1000, "action", state(e["state"]), "action", {k: e.get(k) for k in ("kind", "who", "about", "state", "why", "auto")}) for e in self.actions.log()]
+        l += [row(a["t"], "alert", a["sev"], a["kind"], {"kind": a["kind"], "sev": a["sev"], "dev": a["dev"], "data": a["data"], "end": a["end"]}) for a in self.store.alerts(300)]
+        return sorted(l, key=lambda e: -e["at"])[:n]
 
     def _watcher(self):
         while not self.stop.wait(5):
             self._guard(self.watch)
+            self._guard(self.noted)
             self._guard(self.auditor.weekly)
 
     def _closer(self):
@@ -1241,6 +1274,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "invalid", "field": "s" if s not in SPANS else "cc"})
             r = app.country(cc, s)
             return self._send(200, r) if r else self._send(503, {"error": "slow"})
+        if u.path == "/api/diary":
+            if p.get("raw", [""])[0] != "1":
+                return self._send(200, {"rows": app.timeline()})
+            s = app.syslog
+            return self._send(200, {"lines": s.lines(), "gateway": {k: getattr(s, k) for k in ("received", "unknown", "rejected", "rejected_from", "dropped", "last")}})
         if u.path == "/api/alerts":
             return self._send(200, {"rows": app.alerts.incidents()})
         if u.path == "/api/threats":
@@ -1560,6 +1598,7 @@ class Handler(BaseHTTPRequestHandler):
         text = lambda k: b[k] if isinstance(b.get(k), str) and len(b[k]) <= 200 else self._bad(k)
         if what == "unlock":
             s, t = app.unlock.unlock(ip, text("code"))
+            app.diary.add("access", *{200: ("info", "unlock"), 403: ("warn", "code")}.get(s, ("bad", "locked")), {"ip": ip})
             return self._send(s, {"ok": True, "left": OPEN} if s == 200 else {"error": "code", "field": "code"} if s == 403 else {"error": "attempts"}, head=opened(t) if s == 200 else ())
         if what == "code":
             with app.setup_lock:            # le premier code se choisit librement, les suivants demandent l'ancien
@@ -1670,6 +1709,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(b.get("password"), str):
                 return self._send(400, {"error": "invalid"})
             s = app.auth.attempt(ip, b["password"])
+            app.diary.add("access", *{200: ("info", "login"), 403: ("warn", "refused")}.get(s, ("bad", "locked")), {"ip": ip})
             return self._send(s, {"ok": s == 200} if s == 200 else {"error": "password" if s == 403 else "attempts"}, head=self._cookie(app.auth.token()) if s == 200 else ())
         if path == "/api/setup":
             with app.setup_lock:
@@ -1700,7 +1740,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"token": tok} if tok else {"ok": True})
         if path == "/api/settings":
             app.protect(b, self._read("netstat_act"))
+            was = {k: dumps(app.conf[k]) for k in b if k in DEFAULT}
             app.update(b)
+            what = sorted(k for k in was if k not in TASTE and dumps(app.conf[k]) != was[k])
+            if what:
+                app.diary.add("settings", "info", "changed", {"what": what, "ip": ip})
             return self._send(200, {"ok": True, "conf": app.conf.public()})
         if path == "/api/threat":
             l = b.get("i") if isinstance(b.get("i"), list) else [b.get("i")]

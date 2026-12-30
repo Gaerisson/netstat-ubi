@@ -40,7 +40,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--ac); margi
 .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1rem; } .count { color: var(--ink2); }
 .say { font-size: 1.18rem; line-height: 1.4; display: flex; flex-wrap: wrap; gap: .1rem .6rem; align-items: center; } .say b { font-weight: 640; } .say span { color: var(--ink2); font-size: 1rem; } .say .ic { width: 24px; height: 24px; color: var(--ok); } .say.warn .ic { color: var(--warn); } .say.crit .ic { color: var(--no); }
 .tools { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; } .search { flex: 1 1 240px; max-width: 420px; }
-.chips { display: flex; flex-wrap: wrap; gap: .45rem; } .chip { min-height: 34px; border-radius: 17px; background: transparent; text-decoration: none; } .chip[aria-pressed=true] { background: var(--ac); border-color: var(--ac); color: var(--on); } .chip.saved { border-style: dashed; }
+.chips { display: flex; flex-wrap: wrap; gap: .45rem; } .chip { min-height: 34px; border-radius: 17px; background: transparent; text-decoration: none; } .chip[aria-pressed=true] { background: var(--ac); border-color: var(--ac); color: var(--on); } .chip[aria-pressed=true] small { color: inherit; } .chip.saved { border-style: dashed; }
 .seg { display: inline-flex; padding: 3px; border-radius: var(--r2); background: var(--deep); border: 1px solid var(--ln); max-width: 100%; overflow-x: auto; } .seg button { min-height: 30px; border: 0; background: none; color: var(--ink2); padding: 0 .75rem; font-size: .88rem; } .seg button[aria-pressed=true] { background: var(--sf2); color: var(--ink); box-shadow: 0 0 0 1px var(--ln); }
 .acts { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
 

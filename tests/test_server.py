@@ -66,7 +66,7 @@ class WithPassword(Web):
         return s.split(";")[0]
 
     def test_nothing_without_password(self):
-        for p in ("/api/stream", "/api/search?q=a", "/api/settings", "/api/export.csv", "/api/series?k=cpu", "/api/alerts", "/api/hours", "/api/device?ip=192.168.1.2"):
+        for p in ("/api/stream", "/api/search?q=a", "/api/settings", "/api/export.csv", "/api/series?k=cpu", "/api/diary", "/api/alerts", "/api/hours", "/api/device?ip=192.168.1.2"):
             self.assertEqual(self.req("GET", p)[0].status, 401, p)
             self.assertEqual(self.req("GET", p, Cookie="netstat=9999999999.a.b")[0].status, 401)
         for p in ("/api/settings", "/api/test", "/api/access", "/api/trust", "/api/seen", "/api/alert", "/api/chats"): self.assertEqual(self.req("POST", p, {})[0].status, 401, p)

@@ -10,7 +10,7 @@ import threading
 import time
 from array import array
 from bisect import bisect_right
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from datetime import datetime
 from functools import lru_cache
 from urllib.parse import urlencode
@@ -274,6 +274,10 @@ class Syslog:
         self.rejected_from = self.last = self.last_event = None
         self.delay, self.skew = 0, False
         self.api = {"n": 0, "refused": 0, "last": None}
+        self.raw = deque(maxlen=500)     # dernières lignes brutes, en mémoire seulement
+
+    def lines(self):
+        return [{"at": int(t * 1000), "text": l, "tag": k} for t, l, k in reversed(list(self.raw))]
 
     def receive(self, raw, sender):
         if sender not in self.senders:
@@ -330,8 +334,9 @@ class Syslog:
             return self._keep(raw) if raw.get("k") != "ips" else self.threats and self.threats.add(raw)
         line = raw.decode("utf8", "replace").strip("\r\n\0 ")
         e = parse(line, now)
+        own = threat(line) if e is None and self.threats else None
+        self.raw.append((now, line[:600], "threat" if own else "unknown" if e is None else "other" if e == "ignore" else "firewall"))
         if e is None:
-            own = self.threats and threat(line)
             if own:
                 return self.threats.add(own)
             self.unknown += 1

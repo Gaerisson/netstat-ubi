@@ -91,7 +91,8 @@ export function hostActions(key, kind, x, name) {
   return x.on ? small("pause", T.stop, name, () => order(key, o, "stop", name, (here ? L("Vous consultez NetStat Ubi par ce nom : la page va cesser de répondre. ", "You are viewing NetStat Ubi through this name: the page will stop answering. ") : "") + L("Nginx Proxy Manager cesse de servir cette adresse. Sa configuration est gardée.", "Nginx Proxy Manager stops serving this address. Its configuration is kept."))) : small("play", T.start, name, () => order(key, o, "start", name));
 }
 
-async function logs(env, c) {
+/** Lecteur du journal d'un conteneur, derrière le code d'action. */
+export async function logs(env, c) {
   if (!await unlocked()) return;
   const find = h("input", { type: "search", placeholder: L("Chercher dans le journal", "Search the log"), "aria-label": L("Chercher dans le journal", "Search the log"), oninput: () => draw() }), pre = h("div.slog", { tabindex: 0 }), info = h("small.hint");
   let list = [];
@@ -106,5 +107,7 @@ async function logs(env, c) {
   read();
 }
 
+/** Un ordre passé depuis l'outil, en clair. */
+export const deedText = e => `${VERB(e.src === "npm")[e.verb] || e.verb} ${e.name}`;
 /** Ordres passés depuis l'outil, le plus récent en premier. */
 export const deeds = l => h("ul.deeds", l.map(e => h("li", h("time", date(e.at * 1000)), h("span", `${VERB(e.src === "npm")[e.verb] || e.verb} `, h("b", e.name)), h("small" + (e.ok ? ".goodt" : ".warnt"), e.ok ? L("fait", "done") : fault(e.why)), h("small.hint", e.who || ""))));

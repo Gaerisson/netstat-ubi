@@ -18,14 +18,15 @@ import packets from "./pages/packets.js";
 import tools from "./pages/tools.js";
 import threats from "./pages/threats.js";
 import alerts from "./pages/alerts.js";
+import logs from "./pages/logs.js";
 import settings from "./pages/settings.js";
 import security from "./pages/security.js";
 import view from "./pages/view.js";
 
-const app = document.getElementById("app"), PAGES = { overview, live, map, usage, devices, topology, network, wifi, dhcp, ports, monitors, services, packets, tools, security, threats, alerts, settings };
+const app = document.getElementById("app"), PAGES = { overview, live, map, usage, devices, topology, network, wifi, dhcp, ports, monitors, services, packets, tools, security, threats, alerts, logs, settings };
 /** Nom court pour la barre du bas, sur téléphone. */
 const brief = k => ({ overview: L("Accueil", "Home"), usage: L("Conso", "Usage"), map: L("Carte", "World"), topology: L("Plan", "Map"), dhcp: "DHCP", ports: "Ports", monitors: L("Sondes", "Checks"), settings: L("Réglages", "Setup") })[k] || label(k);
-const label = k => ({ security: L("Sécurité", "Security"), threats: L("Menaces", "Threats"), overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), map: L("Carte", "Map"), usage: L("Consommation", "Usage"), devices: L("Appareils", "Devices"), topology: L("Topologie", "Topology"), network: L("Réseau", "Network"), wifi: "Wi-Fi", dhcp: L("Adresses DHCP", "DHCP addresses"), ports: L("Ouvertures de ports", "Port openings"), monitors: L("Surveillance", "Monitoring"), services: "Services", packets: L("Paquets", "Packets"), tools: L("Outils", "Tools"), alerts: L("Alertes", "Alerts"), settings: L("Réglages", "Settings") })[k];
+const label = k => ({ security: L("Sécurité", "Security"), threats: L("Menaces", "Threats"), overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), map: L("Carte", "Map"), usage: L("Consommation", "Usage"), devices: L("Appareils", "Devices"), topology: L("Topologie", "Topology"), network: L("Réseau", "Network"), wifi: "Wi-Fi", dhcp: L("Adresses DHCP", "DHCP addresses"), ports: L("Ouvertures de ports", "Port openings"), monitors: L("Surveillance", "Monitoring"), services: "Services", packets: L("Paquets", "Packets"), tools: L("Outils", "Tools"), alerts: L("Alertes", "Alerts"), logs: "Logs", settings: L("Réglages", "Settings") })[k];
 let leave, gate, shell, seen, known;
 
 function frame() {
