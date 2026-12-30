@@ -334,6 +334,26 @@ class TestNpm(Base):
         self.assertEqual((n.net["hosts"][0]["list"], n.net["miss"]), ("Famille", {}))
         self.assertNotIn("secret", json.dumps(n.net)); self.assertNotIn("alice", json.dumps(n.net))
 
+    def test_a_domain_is_suspended_and_resumed(self):
+        got, tok = [], ["jeton"]
+        def f(m, p, h, b):
+            if p == "/api/tokens":
+                tok.append("jeton%d" % len(tok)); return 200, {"token": tok[-1]}, []
+            if h.get("Authorization") != "Bearer " + tok[-1]:
+                return 401, {}, []
+            if m == "POST":
+                got.append(p); return 200, True, []
+            return (200, HOSTS, []) if "proxy-hosts" in p else (200, self.MORE.get(p, []), [])
+        n = self.close(Npm(self.web(f), "a@site.example", "secret", port=1, probe=lambda *a: 3)); n.poll()
+        i = HOSTS[0]["id"]
+        self.assertEqual(n.act("hosts", i, "stop"), n.net["hosts"][0]["domains"][0])
+        tok.append("perime")                                                    # session finie entre-temps
+        self.assertEqual((n.act("streams", 2, "stop"), n.act("dead", 3, "start"), n.act("redirects", 1, "stop")), (":25565", "rien.example", "vieux.example"))
+        self.assertEqual(got, [f"/api/nginx/proxy-hosts/{i}/disable", "/api/nginx/streams/2/disable", "/api/nginx/dead-hosts/3/enable", "/api/nginx/redirection-hosts/1/disable"])
+        for a in (("hosts", 999, "stop"), ("lists", 4, "stop"), ("certs", 7, "stop"), ("hosts", i, "restart"), ("hosts", "1/../2", "stop")):
+            with self.assertRaises(KeyError): n.act(*a)
+        self.assertEqual(len(got), 4)
+
     def test_a_restricted_account_still_shows_what_it_may_see(self):
         n = self.npm(lambda: (200, {"token": "jeton"}, []), more={**self.MORE, "/api/nginx/streams": (403, {}), "/api/nginx/certificates": (200, {"pas": "une liste"})})
         n.poll()

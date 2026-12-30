@@ -45,9 +45,16 @@ def _in(days):
     return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
 
 
+OFF, BOX = set(), {}         # domaines suspendus et conteneurs changés d'état pendant la démonstration
+
+
 def npm(method, path, body):
     if path.startswith("/api/tokens"):
         return 200, {"token": "jeton-de-demonstration", "expires": "2099-01-01T00:00:00.000Z"}
+    if method == "POST" and path.endswith(("/enable", "/disable")):
+        kind, i, verb = path.rsplit("/", 3)[1:]
+        (OFF.discard if verb == "enable" else OFF.add)((kind, int(i)))
+        return 200, True
     cert = lambda n, d: {"nice_name": n, "provider": "letsencrypt", "expires_on": _in(d)}
     now = lambda n, d, i, l="letsencrypt": {"id": i, "nice_name": n, "provider": l, "domain_names": [n], "expires_on": _in(d), "meta": {}}
     up = {"enabled": 1, "meta": {"nginx_online": True}}
@@ -57,11 +64,11 @@ def npm(method, path, body):
             "access-lists": [{"id": 1, "name": "Famille", "satisfy_any": 1, "pass_auth": 0}],
             "certificates": [now("maison.example.org", 62, 1), now("fichiers.example.org", 62, 2), now("photos.example.org", 9, 3), now("supervision.example.org", 62, 4), now("ancien.example.org", -3, 6), now("boutique.example.org", 40, 9, "other")]}
     if (k := path.split("?")[0].rsplit("/", 1)[-1]) in more:
-        return 200, more[k]
+        return 200, [{**x, "enabled": 0} if (k, x["id"]) in OFF else x for x in more[k]]
     rows = [("maison.example.org", "http", IP(8), 8123, 1, True, "", 62, 0), ("fichiers.example.org", "https", IP(1), 5001, 1, True, "", 62, 0), ("photos.example.org", "http", IP(1), 2283, 1, True, "", 9, 0),
             ("supervision.example.org", "http", "192.0.2.204", 3001, 1, True, "", 62, 1), ("essais.example.org", "http", "192.0.2.205", 8080, 0, None, "", None, 0),
             ("ancien.example.org", "http", "192.0.2.240", 80, 1, False, "host not found in upstream", -3, 0)]
-    return 200, [{"id": i + 1, "domain_names": [d, "www." + d] if d.startswith("maison") else [d], "forward_scheme": s, "forward_host": h, "forward_port": p, "enabled": on, "ssl_forced": c is not None,
+    return 200, [{"id": i + 1, "domain_names": [d, "www." + d] if d.startswith("maison") else [d], "forward_scheme": s, "forward_host": h, "forward_port": p, "enabled": 0 if ("proxy-hosts", i + 1) in OFF else on, "ssl_forced": c is not None,
                   "access_list_id": a, "certificate_id": i + 1 if c is not None else 0, "certificate": cert(d, c) if c is not None else None, "meta": {"nginx_online": ok, "nginx_err": e or None}}
                  for i, (d, s, h, p, on, ok, e, c, a) in enumerate(rows)]
 
@@ -74,16 +81,33 @@ def frp(path):
                         "https": [p("galerie", 1, 2, 12_000_000, 740_000_000, customDomains=["galerie.example.org"])]}.get(path.rsplit("/", 1)[-1], [])}
 
 
-def portainer(path):
+def portainer(method, path, body):
+    p, now = path.split("?")[0].split("/"), int(time.time())
+    if "containers" in p and method == "POST":
+        BOX[p[-2][:12]] = (p[-1] != "stop", now)
+        return 204, ""
+    if p[-1] == "logs":
+        say = ["GET /api/health 200", "tâche planifiée terminée en 42 ms", "GET / 200", "client reconnecté", "cache vidé : 118 entrées"]
+        return 200, "".join(f"{datetime.datetime.fromtimestamp(now - 37 * k, datetime.timezone.utc):%Y-%m-%dT%H:%M:%S}Z {say[k % 5]}\n" for k in range(60, 0, -1))
+    if p[-1] == "json" and "distribution" in p:
+        return 200, {"Descriptor": {"digest": "sha256:" + ("neuve" if "photos" in path or "synchro" in path else "actuelle")}}
+    return 200, _portainer(path)
+
+
+def _portainer(path):
     if path == "/api/status":
         return {"Version": "2.21.4"}
     if path == "/api/endpoints":
         return [{"Id": 1, "Name": "serveur-maison", "Type": 1, "Status": 1, "PublicURL": IP(8), "URL": "unix:///var/run/docker.sock"}, {"Id": 2, "Name": "nas", "Type": 2, "Status": 1, "PublicURL": "", "URL": f"tcp://{IP(1)}:9001"},
                 {"Id": 3, "Name": "vps", "Type": 4, "Status": 2, "PublicURL": "", "URL": "tcp://203.0.113.250:9001"}]
     def box(i, name, image, stack, *ports, state="running", since="Up 12 days"):
-        return {"Id": f"{i:064x}", "Names": ["/" + name], "Image": image, "State": state, "Status": since, "Labels": {"com.docker.compose.project": stack} if stack else {},
+        if (o := BOX.get(f"{i:012x}")):       # un clic de la démonstration l'emporte
+            state, since = ("running", f"Up {int(time.time()) - o[1]} seconds") if o[0] else ("exited", "Exited (0) 1 second ago")
+        return {"Id": f"{i:012x}" + "0" * 52, "ImageID": f"sha256:{i}", "Names": ["/" + name], "Image": image, "State": state, "Status": since, "Labels": {"com.docker.compose.project": stack} if stack else {},
                 "Ports": [{"IP": ip, "PrivatePort": to, "PublicPort": p, "Type": t} for ip, p, to, t in ports]}
     every = "0.0.0.0"
+    if "/images/json" in path:
+        return [{"Id": f"sha256:{i}", "RepoDigests": ["exemple@sha256:actuelle"]} for i in range(1, 7)]
     return {"1": [box(1, "domotique", "exemple/domotique:2026.12", "maison", (every, 8123, 8123, "tcp"), since="Up 12 days (healthy)"), box(2, "base", "postgres:17", "maison", ("127.0.0.1", 5432, 5432, "tcp")),
                   box(3, "photos", "exemple/photos:1.9", "photos", (every, 2283, 2283, "tcp"), since="Up 3 hours (unhealthy)"), box(4, "essai", "nginx:1.27", "", state="exited", since="Exited (0) 5 days ago")],
             "2": [box(5, "sauvegarde", "exemple/sauvegarde:3", "outils", (every, 9443, 9443, "tcp")), box(6, "synchro", "exemple/synchro:1", "outils", (every, 22000, 22000, "udp"))]}.get(path.split("/")[3], [])

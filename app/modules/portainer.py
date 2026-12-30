@@ -1,14 +1,49 @@
-"""Portainer : conteneurs de chaque environnement, leur état et leurs ports. Lecture seule."""
+"""Portainer : conteneurs de chaque environnement, leur état et leurs ports ; démarrer, arrêter, redémarrer et journaux sur demande."""
+import calendar
 import re
-from urllib.parse import urlsplit
+import socket
+import time
+from urllib.parse import quote, urlsplit
+
+from ..gate import Refus
 from ..net import Client, HttpError, Motif, code
 from ..sources import Poller
 
 DOCKER, EDGE = (1, 2, 4), (4, 7)
+VERBS = {"start": "start", "stop": "stop?t=10", "restart": "restart?t=10"}
+EVERY, BUDGET = 12 * 3600, 10          # une image est redemandée à son registre deux fois par jour, sans retenir une lecture plus de dix secondes
 
 
 def _s(v, n=200):
     return v[:n] if isinstance(v, str) else ""
+
+
+def _own(c, me):
+    """Conteneur dont l'arrêt couperait l'outil lui-même, ou Portainer, seul moyen de le relancer."""
+    img = _s(c.get("Image"))
+    if "netstat-ubi" in img or me and _s(c.get("Id")).startswith(me):
+        return "netstat"
+    return "portainer" if re.search(r"(^|/)portainer/(portainer|agent)", img) else ""
+
+
+def lines(raw):
+    """Journal Docker : trames de huit octets d'en-tête, ou texte brut quand le conteneur a un terminal."""
+    out, parts = [], []
+    if re.match(rb"[\0-\2]\0\0\0", raw):
+        while len(raw) > 8:
+            n = int.from_bytes(raw[4:8], "big")
+            parts.append((raw[0] == 2, raw[8:8 + n]))
+            raw = raw[8 + n:]
+    elif raw:
+        parts = [(False, raw)]
+    for err, x in parts:
+        for l in x.decode("utf8", "replace").splitlines():
+            l = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x08\x0b-\x1f]", "", l)
+            m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)[.\d]*Z ?", l)
+            text = l[m.end():] if m else l
+            if text.strip():
+                out.append({"at": calendar.timegm(time.strptime(m[1], "%Y-%m-%dT%H:%M:%S")) if m else None, "err": err, "text": text[:2000]})
+    return out
 
 
 def _box(c):
@@ -41,16 +76,88 @@ def _host(*urls):
 class Portainer(Poller):
     period = 60
 
-    def __init__(self, url, key, fetch=None, period=None, pin="", on_pin=None):
+    def __init__(self, url, key, fetch=None, period=None, pin="", on_pin=None, updates=True, me=None):
         super().__init__(period)
-        self.url = url
+        self.url, self.key, self.on_pin, self.updates = url, key, on_pin, updates
+        me = socket.gethostname() if me is None else me
+        self.me = me if re.fullmatch(r"[0-9a-f]{12}", me) else ""        # Docker donne au conteneur le début de son identifiant pour nom
+        self.local, self.remote = {}, {}
         self.fetch, self.net = fetch or Client(url, {"X-API-Key": key}, pin=pin, on_pin=on_pin), None
+
+    def _ask(self, method, env, path):
+        """À part de la lecture régulière : un arrêt peut prendre dix secondes et ne doit pas la retenir."""
+        c = Client(self.url, {"X-API-Key": self.key}, timeout=30, pin=getattr(self.fetch, "pin", ""), on_pin=self.on_pin)
+        try:
+            return c.send(method, f"/api/endpoints/{env}/docker/containers/{path}")
+        finally:
+            c.close()
+
+    def _known(self, env, i):
+        for e in (self.net or {}).get("envs", ()):
+            for c in e["containers"] if type(env) is int and e["id"] == env else ():
+                if c["id"] == i and re.fullmatch(r"[0-9a-f]{12}", i):
+                    return c
+        raise KeyError(i)
+
+    def act(self, env, i, verb):
+        c, what = self._known(env, i), VERBS[verb]
+        if c["own"] and verb != "start":
+            raise Refus("self")
+        try:
+            self._ask("POST", env, f"{i}/{what}")
+        except HttpError as x:
+            if x.status != 304:                 # 304 : déjà dans l'état demandé
+                raise
+        self._again()
+        return c["name"]
+
+    def logs(self, env, i, n=300):
+        c = self._known(env, i)
+        return {"name": c["name"], "lines": lines(self._ask("GET", env, f"{i}/logs?stdout=1&stderr=1&timestamps=1&tail={n}"))}
+
+    def _again(self):
+        try:
+            self.poll()
+        except Exception:                       # l'ordre est passé ; la prochaine lecture dira le reste
+            pass
+
+    def again(self):
+        """Oublie ce que les registres ont répondu : tout sera redemandé."""
+        self.remote = {}
+
+    def _news(self, envs):
+        """Dit pour chaque conteneur si son registre propose une image plus récente ; rien quand on ne peut pas savoir."""
+        left, end = 0, time.monotonic() + BUDGET
+        for v, rows in envs:
+            if any((v["id"], r.get("ImageID")) not in self.local for r in rows):
+                try:
+                    had = {_s(x.get("Id")): {_s(d).rpartition("@")[2] for d in x.get("RepoDigests") or []} for x in self.fetch(f"/api/endpoints/{v['id']}/docker/images/json") if isinstance(x, dict)}
+                except Exception:
+                    continue
+                self.local = {k: d for k, d in self.local.items() if k[0] != v["id"]} | {(v["id"], r.get("ImageID")): had.get(r.get("ImageID"), set()) for r in rows}
+            for r, c in zip(rows, v["containers"]):
+                name, mine = _s(r.get("Image")), self.local.get((v["id"], r.get("ImageID")))
+                if not mine or "@" in name or name.startswith("sha256:"):
+                    continue                    # construite sur place, ou figée exprès sur une empreinte
+                k, now = (v["id"], name), time.monotonic()
+                if now >= self.remote.get(k, ("", 0))[1]:
+                    if now > end:
+                        left += 1
+                        continue
+                    try:
+                        got = _s(self.fetch(f"/api/endpoints/{v['id']}/docker/distribution/{quote(name, safe='/:')}/json")["Descriptor"]["digest"])
+                    except Exception:
+                        got = ""
+                    self.remote = {**self.remote, k: (got, now + EVERY)}
+                got = self.remote[k][0]
+                c["new"] = got not in mine if got else None
+        return left
 
     def poll(self):
         rows = self.fetch("/api/endpoints")
         if not isinstance(rows, list):
             raise Motif("parse")
-        envs = []
+        envs, raw = [], []
         for e in rows[:50]:
             if not isinstance(e, dict) or not isinstance(e.get("Id"), int):
                 continue
@@ -59,7 +166,10 @@ class Portainer(Poller):
                  "error": "", "containers": [], "host": _host(e.get("PublicURL"), e.get("URL"), self.url)}
             if docker and v["on"]:
                 try:
-                    v["containers"] = sorted((_box(c) for c in self.fetch(f"/api/endpoints/{e['Id']}/docker/containers/json?all=1")[:1000] if isinstance(c, dict)), key=lambda c: c["name"].lower())
+                    got = [(c, {**_box(c), "own": _own(c, self.me), "new": None}) for c in self.fetch(f"/api/endpoints/{e['Id']}/docker/containers/json?all=1")[:1000] if isinstance(c, dict)]
+                    got.sort(key=lambda c: c[1]["name"].lower())
+                    v["containers"] = [c for _, c in got]
+                    raw.append((v, [c for c, _ in got]))
                 except Exception as x:
                     v["error"] = code(x)
             envs.append(v)
@@ -67,4 +177,5 @@ class Portainer(Poller):
             s = self.fetch("/api/status")
         except HttpError:
             s = None
-        self.net = {"version": _s(s.get("Version"), 30) if isinstance(s, dict) else "", "envs": envs}
+        left = self._news(raw) if self.updates else 0
+        self.net = {"left": left, "updates": self.updates, "version": _s(s.get("Version"), 30) if isinstance(s, dict) else "", "envs": envs}

@@ -1,8 +1,10 @@
-"""FRP et Portainer : lecture seule, sans jamais garder un secret."""
+"""FRP et Portainer : lecture, ordres sur clic, sans jamais garder un secret."""
 import base64, json, unittest
 from app.net import code
 from app.modules.frp import Frp
-from app.modules.portainer import Portainer
+from app.actions import Refus
+from app.journal import Deeds
+from app.modules.portainer import Portainer, lines
 from tests.test_modules import Base
 from tests import test_server
 
@@ -94,6 +96,65 @@ class TestPortainer(Base):
                                          env(4, URL="", PublicURL="192.0.2.12")]}); x.poll()
         self.assertEqual([e["host"] for e in x.net["envs"]], ["127.0.0.1", "192.0.2.9", "nas.lan", "192.0.2.12"])
 
+    def acting(self, answers=None, boxes=BOXES, **k):
+        """Portainer qui accepte les ordres : (méthode, chemin) reçus dans self.asked."""
+        self.asked = []
+        def f(m, p, h, b):
+            self.asked.append((m, p))
+            if (m, p) in (answers or {}):
+                return (*answers[m, p], [])
+            return (200, ENVS if p == "/api/endpoints" else boxes, []) if p in ("/api/endpoints", "/api/endpoints/1/docker/containers/json?all=1") else (404, {}, [])
+        x = self.close(Portainer(self.web(f), "ptr_cle", **k)); x.poll()
+        return x
+
+    def test_start_stop_and_restart(self):
+        at = "/api/endpoints/1/docker/containers/"
+        x = self.acting({("POST", at + "a" * 12 + "/restart?t=10"): (204, ""), ("POST", at + "b" * 12 + "/start"): (304, ""), ("POST", at + "a" * 12 + "/stop?t=10"): (403, {})})
+        self.assertEqual(x.act(1, "a" * 12, "restart"), "web")
+        self.assertEqual(x.act(1, "b" * 12, "start"), "base")                      # déjà démarré : rien à dire
+        with self.assertRaises(Exception) as e: x.act(1, "a" * 12, "stop")
+        self.assertEqual(code(e.exception), "auth")                                # clé en lecture seule
+
+    def test_only_a_known_container_and_a_known_order(self):
+        x = self.acting(); self.asked.clear()
+        for a in ((1, "f" * 12, "stop"), (2, "a" * 12, "stop"), (1, "a" * 12, "kill"), (1, "../../x", "stop"), ("1", "a" * 12, "stop")):
+            with self.assertRaises(KeyError): x.act(*a)
+        self.assertEqual(self.asked, [])
+
+    def test_neither_this_tool_nor_portainer_can_be_cut_off(self):
+        boxes = [{**BOXES[0], "Image": "ghcr.io/gaerisson/netstat-ubi:stable"}, {**BOXES[2], "Image": "portainer/portainer-ce:lts"}, {**BOXES[1], "Id": "e" * 64}]
+        x = self.acting(boxes=boxes, me="e" * 12); self.asked.clear()
+        for i, v in (("a", "stop"), ("a", "restart"), ("d", "stop"), ("e", "stop")):
+            with self.assertRaises(Refus) as e: x.act(1, i * 12, v)
+            self.assertEqual(str(e.exception), "self")
+        self.assertEqual(self.asked, [])
+        self.assertEqual([c["own"] for c in x.net["envs"][0]["containers"]], ["netstat", "portainer", "netstat"])
+
+    def test_logs_of_a_container(self):
+        frame = lambda k, s: bytes([k, 0, 0, 0]) + len(s).to_bytes(4, "big") + s
+        raw = frame(1, b"2026-01-02T03:04:05.123456789Z \x1b[32mpret\x1b[0m\n") + frame(2, "2026-01-02T03:04:06.5Z erreur é\n".encode())
+        self.assertEqual(lines(raw), [{"at": 1767323045, "err": False, "text": "pret"}, {"at": 1767323046, "err": True, "text": "erreur é"}])
+        self.assertEqual(lines(b"2026-01-02T03:04:05Z tty\r\nsans date\r\n"), [{"at": 1767323045, "err": False, "text": "tty"}, {"at": None, "err": False, "text": "sans date"}])
+        self.assertEqual((lines(b""), lines(b"\x01\x00\x00\x00\x00\x00\x00\xffcoupe")), ([], [{"at": None, "err": False, "text": "coupe"}]))
+        x = self.acting({("GET", "/api/endpoints/1/docker/containers/" + "a" * 12 + "/logs?stdout=1&stderr=1&timestamps=1&tail=300"): (200, "2026-01-02T03:04:05Z bonjour\n")})
+        self.assertEqual(x.logs(1, "a" * 12)["lines"][0]["text"], "bonjour")
+        with self.assertRaises(KeyError): x.logs(1, "f" * 12)
+
+    def test_an_image_newer_in_its_registry_is_reported(self):
+        sha, at = (lambda c: "sha256:" + c * 64), "/api/endpoints/1/docker/"
+        boxes = [{**BOXES[0], "ImageID": sha("1")}, {**BOXES[2], "Image": "ghcr.io/x/y:2", "ImageID": sha("2")}, {**BOXES[1], "ImageID": sha("3")},
+                 {**BOXES[1], "Id": "e" * 64, "Names": ["/local"], "Image": "maison:1", "ImageID": sha("4")}, {**BOXES[1], "Id": "f" * 64, "Names": ["/fixe"], "Image": "z@" + sha("5"), "ImageID": sha("5")}]
+        got = {("GET", at + "images/json"): (200, [{"Id": sha("1"), "RepoDigests": ["nginx@" + sha("a")]}, {"Id": sha("2"), "RepoDigests": ["ghcr.io/x/y@" + sha("b")]}, {"Id": sha("4"), "RepoDigests": None}]),
+               ("GET", at + "distribution/nginx:1/json"): (200, {"Descriptor": {"digest": sha("9")}}), ("GET", at + "distribution/ghcr.io/x/y:2/json"): (200, {"Descriptor": {"digest": sha("b")}})}
+        x = self.acting(got, boxes)
+        self.assertEqual({c["name"]: c["new"] for c in x.net["envs"][0]["containers"]}, {"web": True, "malade": False, "base": None, "local": None, "fixe": None})
+        n = sum("distribution" in p for _, p in self.asked); x.poll()
+        self.assertEqual((n, sum("distribution" in p for _, p in self.asked)), (2, 2))         # pas redemandé à chaque lecture
+        x.again(); x.poll()
+        self.assertEqual(sum("distribution" in p for _, p in self.asked), 4)
+        off = self.acting(got, boxes, updates=False)
+        self.assertEqual((sum("distribution" in p for _, p in self.asked), off.net["envs"][0]["containers"][0]["new"]), (0, None))
+
     def test_wrong_key(self):
         with self.assertRaises(Exception) as e: self.make({"/api/endpoints": (401, {})}).poll()
         self.assertEqual(code(e.exception), "auth")
@@ -117,3 +178,38 @@ class Settings(test_server.Web):
         with self.assertRaises(Exception): self.app.conf.update({"portainer": {"url": "http://192.0.2.7:9000"}})
         self.app.reload()
         self.assertTrue(self.until(lambda: all((self.js("GET", "/api/modules")[1].get(k) or {}).get("net") for k in ("frp", "portainer"))))
+
+    def test_orders_need_the_code_and_leave_a_trace(self):
+        t = Base(); self.addCleanup(t.doCleanups); got = []
+        def f(m, p, h, b):
+            if m == "POST": got.append(p)
+            return (204, "", []) if m == "POST" else (404, {}, []) if p == "/api/status" else (200, ENVS[:1] if p == "/api/endpoints" else [] if "images" in p else BOXES, []) if "json" in p or p == "/api/endpoints" else (200, "2026-01-02T03:04:05Z bonjour\n", [])
+        self.app.conf.update({"portainer": {"enabled": True, "url": t.web(f), "key": "cle"}}); self.app.reload()
+        self.assertTrue(self.until(lambda: (self.js("GET", "/api/modules")[1].get("portainer") or {}).get("net")))
+        o = {"src": "portainer", "env": 1, "id": "a" * 12}
+        for path, b in (("do", {**o, "verb": "stop"}), ("logs", o), ("check", {})):
+            self.assertEqual(self.js("POST", "/api/host/" + path, b), (403, {"error": "locked"}), path)
+        self.assertEqual(got, [])
+        r, _ = self.req("POST", "/api/act/code", {"code": "code-de-test-1"}); ck = r.getheader("Set-Cookie").split(";")[0]
+        ask = lambda path, b: self.js("POST", "/api/host/" + path, b, Cookie=ck)
+        self.assertEqual(ask("do", {**o, "verb": "stop"})[0], 200)
+        self.assertEqual(got, ["/api/endpoints/1/docker/containers/" + "a" * 12 + "/stop?t=10"])
+        self.assertEqual(ask("logs", o)[1]["lines"][0]["text"], "bonjour")
+        self.assertEqual(ask("check", {})[0], 200)
+        self.assertEqual(ask("do", {**o, "verb": "kill"})[0], 400)
+        self.assertEqual(ask("do", {**o, "id": 4, "verb": "stop"})[0], 400)
+        self.assertEqual(ask("do", {"src": "npm", "kind": "hosts", "id": 1, "verb": "stop"}), (409, {"error": "off"}))
+        self.assertEqual(ask("rien", {})[0], 404)
+        log = self.js("GET", "/api/modules")[1]["deeds"]
+        self.assertEqual([(e["src"], e["verb"], e["name"], e["ok"]) for e in log], [("portainer", "stop", "web", True)])
+        self.assertEqual(Deeds(self.app.deeds.path).list()[0]["name"], "web")          # gardé après un redémarrage
+
+    def test_each_service_is_named_hidden_and_sorted_by_hand(self):
+        c = self.app.conf
+        c.update({"services": {"items": {"c:1:web": {"name": "Site", "icon": "globe", "hidden": True}}, "order": ["npm", "portainer"], "folded": ["proxmox:pve"]}})
+        s = c.public()["services"]
+        self.assertEqual((s["items"]["c:1:web"], s["order"], s["folded"]), ({"name": "Site", "icon": "globe", "hidden": True}, ["npm", "portainer"], ["proxmox:pve"]))
+        c.update({"services": {"items": {"c:1:web": None}}})
+        self.assertEqual(c.public()["services"]["items"], {})
+        for bad in ({"items": {"c:1:web": {"icon": "<svg>"}}}, {"order": ["a b\n"]}):
+            with self.assertRaises(Exception): c.update({"services": bad})

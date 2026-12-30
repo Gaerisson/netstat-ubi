@@ -1,6 +1,6 @@
 import pathlib
 import unittest
-from app.kinds import TYPES, doubt, kind, sound
+from app.kinds import TYPES, agree, doubt, kind, sound
 
 
 class Kinds(unittest.TestCase):
@@ -76,6 +76,17 @@ class Kinds(unittest.TestCase):
         tv = {"family": "Smart TV", "model": "Samsung TV", "dev": 9, "name": "Zorglub"}
         self.assertIs(sound(tv), tv)
         self.assertEqual(sound({**ring, "picked": True})["model"], "Ring Doorbell")      # choisi à la main dans UniFi : on le croit
+
+    def test_a_model_that_contradicts_the_type_is_dropped(self):
+        """Une machine virtuelle restait affichée « Ring Doorbell » : type juste, modèle faux."""
+        ring = {"family": "Doorbell", "model": "Ring Doorbell", "brand": "Ring", "dev": 4405}
+        for t in ("vm", "nas"):
+            got = agree({**ring, "type": t, "kind": "guess"})
+            self.assertEqual([got[k] for k in ("model", "family", "brand", "dev", "type")], ["", "", "", None, t])
+        for c in ({"type": "camera", "kind": "unifi"}, {"type": "vm", "kind": "guess", "picked": True}, {"type": "camera", "kind": "guess"}):
+            self.assertEqual(agree({**ring, **c}), {**ring, **c})
+        odd = {"model": "Machin 3000", "type": "vm", "kind": "guess"}
+        self.assertEqual(agree(odd), odd)                    # modèle qui ne dit aucun type : rien ne le contredit
 
     def test_more_everyday_gear(self):
         for c, want in (({"model": "EcoFlow Powerstream", "family": "Network & Peripheral"}, "iot"), ({"host": "lwip0"}, "iot"), ({"name": "Det Fumée"}, "iot"), ({"name": "Smoke alarm"}, "iot"),

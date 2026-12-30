@@ -81,6 +81,14 @@ def sound(c):
     return {**c, "model": "", "family": "", "brand": "", "dev": None}
 
 
+def agree(c):
+    """L'appareil sans son modèle quand celui-ci dit autre chose que le type retenu d'après le nom ou la carte réseau."""
+    said = match(c.get("model"))
+    if c.get("kind") != "guess" or c.get("picked") or not said or said == c["type"]:
+        return c
+    return {**c, "model": "", "family": "", "brand": "", "dev": None}
+
+
 def kind(c, forced="", ports=()):
     """(type, source) ; source : manual, unifi, guess ou "" quand rien ne permet de le dire."""
     if forced in TYPES:

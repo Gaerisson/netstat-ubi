@@ -32,7 +32,8 @@ from .apps import APPS, TALKS, app_of
 from .actions import OPEN, Actions, Gate, Lock, Refus, dhcp_view, motif, ports_view
 from .config import SCHEMA, Bad, Config, Tries, _page, _url, check
 from .images import Images
-from .kinds import doubt, kind, sound
+from .journal import Deeds
+from .kinds import agree, doubt, kind, sound
 from .plan import review
 from .modules.detect import Detect, address
 from .modules.frp import Frp
@@ -152,6 +153,7 @@ class App:
         self.monitors = Monitors(self.store, self.conf, avoid=lambda: self.honeypots()[0])
         self.unlock, self.every = Lock(self.conf), 2
         self.actions = Actions(os.path.join(data, "actions.json"), self._gate, self._vital, geo=lambda ip: self.geo.get(ip))
+        self.deeds = Deeds(os.path.join(data, "services.json"))
         self.capture = Capture(os.path.join(data, "captures"))
         self.tables, self.tables_lock, self.rights, self.pause = None, threading.Lock(), None, .4
         self.traps, self.traps_lock = (None, 0, [], ""), threading.Lock()
@@ -287,7 +289,7 @@ class App:
         if name == "frp":
             return Frp(c["url"], c["user"], c["password"], **k)
         if name == "portainer":
-            return Portainer(c["url"], c["key"], **k)
+            return Portainer(c["url"], c["key"], updates=c["updates"], **k)
         return HomeAssistant(c["url"], c["token"], c["gateway"], c["aps"], c["wifi"], **k)
 
     def reload(self, force=()):
@@ -742,6 +744,7 @@ class App:
             c = clients[-1] = sound(clients[-1])
             ports = doors.get(c["id"], ())
             c["type"], c["kind"] = kind(c, d.get("type"), ports)
+            c = clients[-1] = agree(c)
             c["ask"], c["also"] = doubt(c, d.get("type"), ports)
         for c in n["clients"]:
             d = devs.get(c["id"]) or devs.get(c["ip"]) or {}
@@ -1239,7 +1242,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/check":
             return self._send(200, {"run": app.auditor.checks.state(), "check": app.store.checks().get(p.get("id", [""])[0])})
         if u.path == "/api/modules":
-            return self._send(200, app.modules())
+            deeds = app.deeds.list()
+            return self._send(200, {**app.modules(), **({"deeds": deeds} if deeds else {})})
         if u.path == "/api/capture" or u.path.startswith("/api/capture/"):
             return self._capture(u.path[13:], p, num)
         if u.path == "/api/monitors":
@@ -1584,6 +1588,46 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(502, {"error": motif(x)})
         self._send(200, r)
 
+    def _hosting(self, what, b, ip):
+        """Portainer et NPM : ordres et journaux, derrière le code des actions."""
+        app = self.app
+        if what not in ("do", "logs", "check"):
+            return self._send(404, {"error": "unknown"})
+        if not app.unlock.left(self._read("netstat_act")):
+            raise Refus("locked")
+        src = b.get("src") if what == "do" else "portainer"
+        if src not in ("portainer", "npm"):
+            self._bad("src")
+        x, i, verb = app.source(src), b.get("id"), b.get("verb")
+        if not x:
+            raise Refus("off")
+        if what != "check" and type(i) is not (str if src == "portainer" else int):
+            self._bad("id")
+        if what == "do" and verb not in (("start", "stop", "restart") if src == "portainer" else ("start", "stop")):
+            self._bad("verb")
+        try:
+            if what == "check":
+                x.again()
+                x.poll()
+                return self._send(200, {"left": x.net["left"]})
+            if what == "logs":
+                return self._send(200, x.logs(b.get("env"), i))
+            try:
+                name = x.act(b.get("env") if src == "portainer" else str(b.get("kind")), i, verb)
+            except (Refus, KeyError):
+                raise
+            except Exception as e:
+                app.deeds.add(ip, src, verb, str(b.get("name") or i)[:100], motif(e))
+                raise
+            app.deeds.add(ip, src, verb, name)
+        except KeyError:
+            raise Refus("gone") from None
+        except Refus:
+            raise
+        except Exception as e:
+            return self._send(502, {"error": motif(e)})
+        self._send(200, {"name": name})
+
     @staticmethod
     def _bad(field):
         raise Bad("invalid", field)
@@ -1626,6 +1670,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "login"})
         if path.startswith("/api/act/"):
             return self._act(path[9:], b, ip)
+        if path.startswith("/api/host/"):
+            return self._hosting(path[10:], b, ip)
         if path.startswith("/api/capture/"):
             self._may()
             what = path[13:]

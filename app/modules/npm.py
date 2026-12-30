@@ -1,4 +1,4 @@
-"""Nginx Proxy Manager et NPMplus : domaines publiés, destination, certificat. Seule la session est ouverte, rien n'est modifié."""
+"""Nginx Proxy Manager et NPMplus : domaines publiés, destination, certificat. Seul un domaine peut être suspendu ou réactivé, sur demande."""
 import json, socket, ssl, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -91,6 +91,30 @@ class Npm(Poller):
                 _, gap, life = self.known[c["id"]]
                 c["end"] -= gap
                 c["start"] = c["end"] - life
+
+    def act(self, kind, i, verb):
+        """Suspend ou réactive un domaine, une redirection, un flux ou une page d'erreur déjà lus."""
+        path, on = {**MORE, "hosts": "proxy-hosts"}[kind] if kind in ("hosts", "redirects", "streams", "dead") else "", {"stop": "disable", "start": "enable"}[verb]
+        row = next((h for h in (self.net or {}).get(kind, ()) if path and h["id"] == i), None)
+        if not row:
+            raise KeyError(i)
+        path = f"/api/nginx/{path}/{row['id']}/{on}"
+        for again in (True, False):
+            if not self.head:
+                self._login()
+                again = False
+            try:
+                self.fetch.send("POST", path, None, self.head)
+                break
+            except HttpError as x:
+                if x.status not in (401, 403) or not again:
+                    raise
+                self.head = None
+        try:
+            self.poll()
+        except Exception:                       # l'ordre est passé ; la prochaine lecture dira le reste
+            pass
+        return (row.get("domains") or [f":{row.get('port') or ''}"])[0]
 
     def poll(self):
         fresh = not self.head
