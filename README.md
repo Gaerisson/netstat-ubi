@@ -26,7 +26,7 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 | Sécurité | Une note, les points à corriger du plus grave au simple conseil avec un lien vers la correction, et l'explication des entrées depuis Internet : acceptées, bloquées, pays. Aucun mot de passe n'est essayé |
 | Services | Machines, stockages et sauvegardes de un ou plusieurs serveurs Proxmox ; domaines, destinations et certificats de NPM ou NPMplus |
 | Alertes | Coupure Internet, latence, nouvel appareil, rafale de blocages, service injoignable, certificat à renouveler, etc. En plein écran sur les vues d'affichage, selon la gravité, le type et la durée choisis |
-| Logs | Journal de l'outil (sources perdues ou revenues, connexions, réglages changés, ordres, alertes), lignes brutes de la passerelle et journaux des conteneurs ; recherche, filtres, export en texte |
+| Logs | Journal de l'outil (sources perdues ou revenues, connexions, réglages changés, ordres, alertes), lignes brutes de la passerelle, journaux des conteneurs et décomposition du temps de réponse DNS ; recherche, filtres, export en texte |
 | Réglages | Tout se règle dans la page, sans fichier à modifier |
 
 - Français et anglais, six thèmes (quatre sombres, deux clairs), écran de téléphone compris. Chaque thème a sa forme de courbes (lissée, droite, escalier, barres), modifiable dans les réglages.

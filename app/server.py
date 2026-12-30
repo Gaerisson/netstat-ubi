@@ -51,6 +51,7 @@ from .modules.scan import Scan, subnet
 from .modules.snmp import Agent, Switch
 from .modules.webswitch import WebSwitch
 from .modules.tools import HOME, Stop, Toolbox
+from .dnstime import reach
 from .names import Names
 from .net import Client, HttpError, code
 from .packets.capture import Capture, No
@@ -1274,6 +1275,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "invalid", "field": "s" if s not in SPANS else "cc"})
             r = app.country(cc, s)
             return self._send(200, r) if r else self._send(503, {"error": "slow"})
+        if u.path == "/api/dns":
+            src, net = app.run.get("adguard"), app.net()
+            if not src:
+                return self._send(200, {"on": False})
+            hide = {c["ip"] for c in net["clients"] if (c["hidden"] or c["quiet"]) and c["ip"]}     # comme la carte
+            return self._send(200, {"on": True, **src[1].times.report(hide), "about": src[1].about(), "reach": reach(app.conf["adguard"]["url"])})
         if u.path == "/api/diary":
             if p.get("raw", [""])[0] != "1":
                 return self._send(200, {"rows": app.timeline()})

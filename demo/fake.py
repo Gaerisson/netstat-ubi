@@ -199,16 +199,25 @@ class Dns:
     def __init__(self):
         self.log, self.lock = deque(maxlen=2000), threading.Lock()
 
+    UP = (("https://dns.quad9.net:443/dns-query", 14, 46), ("tls://one.one.one.one:853", 9, 28))
+
     def add(self, client, name, ip, blocked):
+        cached = not blocked and R.random() < .68
+        up, a, b = R.choice(self.UP)
+        ms = R.uniform(.03, .4) if blocked or cached else R.uniform(120, 420) if R.random() < .02 else R.uniform(a, b)
         now = datetime.now(timezone.utc)
         with self.lock:
-            self.log.appendleft({"time": now.strftime("%Y-%m-%dT%H:%M:%S.%f") + "000Z", "client": client, "elapsedMs": f"{R.uniform(.2, 28):.2f}", "reason": "FilteredBlackList" if blocked else "NotFilteredNotFound",
+            self.log.appendleft({"time": now.strftime("%Y-%m-%dT%H:%M:%S.%f") + "000Z", "client": client, "elapsedMs": f"{ms:.4f}", "cached": cached, "upstream": "" if blocked else up, "reason": "FilteredBlackList" if blocked else "NotFilteredNotFound",
                                  "question": {"name": name, "type": "A", "class": "IN"}, "answer": [{"type": "A", "value": ip, "ttl": 60}], "rules": [{"text": f"||{name}^"}] if blocked else []})
 
     def reply(self, url):
         u = urlsplit(url)
         if u.path.endswith("/status"):
             return {"version": "v0.0-demo", "running": True, "protection_enabled": True}
+        if u.path.endswith("/stats"):
+            return {"avg_processing_time": .0098, "time_units": "hours", "dns_queries": [0] * 24}
+        if u.path.endswith("/dns_info"):
+            return {"cache_enabled": True, "cache_size": 4194304, "cache_optimistic": False, "upstream_mode": "load_balance"}
         old = parse_qs(u.query).get("older_than", ["~"])[0]
         with self.lock:
             l = [x for x in self.log if x["time"] < old][:100]

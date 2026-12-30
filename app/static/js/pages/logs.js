@@ -5,6 +5,7 @@ import { L, num, hm, date, alertText, fault } from "../i18n.js";
 import { seg } from "../panels.js";
 import { deedText, logs as container } from "../shelf.js";
 import { actionText } from "../actions.js";
+import { dnsview } from "../dnsview.js";
 
 const LVL = () => ({ bad: L("Erreur", "Error"), warn: L("Attention", "Warning"), info: L("Information", "Information"), good: L("Rétabli", "Recovered") });
 const SRC = () => ({ source: L("Sources", "Sources"), alert: L("Alertes", "Alerts"), action: L("Passerelle", "Gateway"), service: "Services", access: L("Accès", "Access"), settings: L("Réglages", "Settings"), system: "NetStat Ubi", gateway: "Syslog" });
@@ -39,13 +40,13 @@ function save(name, lines) {
   a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000);
 }
 
-export default function (root) {
-  let tab = "own", rows = null, raw = null, envs = null, lvl = "", src = "", tag = "", find = "", live = true, gone = false, err = "", more = 200;
+export default function (root, _, sub) {
+  let tab = sub === "dns" ? "dns" : "own", dns = null, rows = null, raw = null, envs = null, lvl = "", src = "", tag = "", find = "", live = true, gone = false, err = "", more = 200;
   const field = h("input", { type: "search", placeholder: L("Chercher", "Search"), "aria-label": L("Chercher dans les logs", "Search the logs"), oninput: e => { find = e.target.value.trim().toLowerCase(); more = 200; draw(); } });
   const hold = h("button", { type: "button", onclick: () => { live = !live; face(); if (live) pull(); } }), out = h("button", { type: "button", onclick: () => dump() }, icon("save"), L("Enregistrer en texte", "Save as text"));
   const face = () => fill(hold, icon(live ? "pause" : "play"), live ? L("Figer", "Freeze") : L("Reprendre", "Resume"));
   const chips = h("div.chips"), info = h("p.hint"), warn = h("p.warn", { hidden: true }), box = h("div"), grow = h("button", { type: "button", hidden: true, onclick: () => { more += 200; draw(); } }, L("Afficher la suite", "Show more"));
-  const tabs = seg([["own", "NetStat Ubi"], ["raw", L("Lignes de la passerelle", "Gateway lines")], ["ct", L("Conteneurs", "Containers")]], tab, v => { tab = v; more = 200; err = ""; box._ul = null; fill(box); draw(); pull(); });
+  const tabs = seg([["own", "NetStat Ubi"], ["raw", L("Lignes de la passerelle", "Gateway lines")], ["ct", L("Conteneurs", "Containers")], ["dns", L("Temps DNS", "DNS time")]], tab, v => { tab = v; more = 200; err = ""; box._ul = null; fill(box); draw(); pull(); });
   const has = t => !find || t.toLowerCase().includes(find);
   const mine = () => (rows || []).map(e => ({ e, t: say(e).filter(Boolean) })).filter(({ e, t }) => has(t.join(" ") + " " + SRC()[e.src]));
   const theirs = () => (raw?.lines || []).filter(x => has(x.text));
@@ -60,8 +61,8 @@ export default function (root) {
   const draw = () => {
     if (gone) return;
     warn.hidden = !err; if (err) fill(warn, icon("warn"), h("span", err));
-    hold.hidden = out.hidden = tab === "ct"; grow.hidden = true;
-    ({ own, raw: lines, ct })[tab]();
+    out.hidden = tab === "ct" || tab === "dns"; hold.hidden = tab === "ct"; look.hidden = info.hidden = tab === "dns"; grow.hidden = true;
+    ({ own, raw: lines, ct, dns: time })[tab]();
   };
   const own = () => {
     if (!rows) return fill(chips), fill(info, L("Lecture…", "Reading…"));
@@ -90,6 +91,10 @@ export default function (root) {
     box.firstChild.scrollTop = top;
     grow.hidden = l.length <= more;
   };
+  const time = () => {
+    fill(chips); box._ul = null;
+    if (dns) dnsview(box, dns); else fill(box, h("p.empty", err ? L("Lecture impossible.", "Cannot read.") : L("Lecture…", "Reading…")));
+  };
   const ct = () => {
     fill(chips); box._ul = null;
     if (!envs) return fill(info, L("Lecture…", "Reading…"));
@@ -106,13 +111,14 @@ export default function (root) {
   const pull = async () => {
     const t = tab;
     try {
-      if (t === "own") rows = (await api("diary")).rows; else if (t === "raw") raw = await api("diary?raw=1"); else envs = (await api("modules")).portainer?.net?.envs || [];
+      if (t === "own") rows = (await api("diary")).rows; else if (t === "raw") raw = await api("diary?raw=1"); else if (t === "dns") dns = await api("dns"); else envs = (await api("modules")).portainer?.net?.envs || [];
       err = "";
     } catch (x) { err = fault(x.code); }
     if (t === tab) draw();
   };
+  const look = h("label.search", icon("search"), field);
   face(); draw(); pull();
   const clock = setInterval(() => { if (live && !document.hidden && tab !== "ct" && !getSelection()?.toString()) pull(); }, 5000);
-  fill(root, h("header.head", h("h1", "Logs"), h("span.grow"), tabs), h("section.panel.lpage", h("div.tools.svc", h("label.search", icon("search"), field), hold, out), chips, info, warn, box, grow));
+  fill(root, h("header.head", h("h1", "Logs"), h("span.grow"), tabs), h("section.panel.lpage", h("div.tools.svc", look, hold, out), chips, info, warn, box, grow));
   return () => { gone = true; clearInterval(clock); };
 }

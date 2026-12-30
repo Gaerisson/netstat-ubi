@@ -15,6 +15,7 @@ from datetime import datetime
 from functools import lru_cache
 from urllib.parse import urlencode
 
+from .dnstime import DnsTimes, about, spent
 from .net import Client, code
 from .parse import parse, threat
 
@@ -108,7 +109,13 @@ class AdGuard(Poller):
         self.fetch = fetch or Client(url, {"Authorization": "Basic " + auth} if user else {}, pin=pin, on_pin=on_pin)
         self.store, self.domains, self.seen, self.missed = store, domains, OrderedDict(), 0
         self.start = max(store.last_dns() / 1000, time.time() - 900)
-        self.first, self.threats = True, threats
+        self.first, self.threats, self.times, self.told = True, threats, DnsTimes(), (0, None)
+
+    def about(self):
+        """Réglages du serveur, relus toutes les cinq minutes au plus."""
+        if not self.told[1] or time.monotonic() - self.told[0] > 300:
+            self.told = (time.monotonic(), about(self.fetch))
+        return self.told[1]
 
     def poll(self):
         new, older, joined = [], None, False
@@ -127,6 +134,7 @@ class AdGuard(Poller):
                 if self.first and t <= self.start:
                     joined = True
                 self.seen[key] = None
+                self.times.add(t, it)
                 if t > self.start:
                     new.append((t, it))
             older = page.get("oldest")
@@ -145,10 +153,8 @@ class AdGuard(Poller):
         q, reason, client = it["question"], str(it.get("reason") or ""), str(it["client"])[:64]
         b = int(reason.startswith("Filtered") and reason != "FilteredSafeSearch")
         dom = str(q["name"]).rstrip(".").lower()[:253]
-        try:
-            ms = round(float(it.get("elapsedMs") or 0), 1)
-        except ValueError:
-            ms = None
+        ms = spent(it)
+        ms = None if ms is None else round(ms, 2)
         z = str(q["type"])[:10]
         rules = it.get("rules") or []
         if b and rules:

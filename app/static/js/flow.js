@@ -125,7 +125,7 @@ export function flow(box, { filter, onpick } = {}) {
       c.globalAlpha = 1; c.fillStyle = col.sf; c.strokeStyle = col.dns; c.lineWidth = 2; c.beginPath(); c.arc(dns.x, dns.y, dns.r, 0, 7); c.fill(); c.stroke();
       c.fillStyle = col.ink; c.textAlign = "center"; c.textBaseline = "middle"; c.font = `600 11.5px ${col.font}`; c.fillText("DNS", dns.x, dns.y + .5);
       const ms = S.panels?.dns?.ms;
-      if (ms != null) { c.fillStyle = col.ink2; c.font = `400 11.5px ${col.font}`; c.fillText(L("moyenne ", "average ") + num(ms, ms < 10 ? 1 : 0) + " ms", dns.x, dns.y - dns.r - 11); }
+      if (ms != null) { c.fillStyle = col.ink2; c.font = `400 11.5px ${col.font}`; c.fillText("~ " + num(ms, ms < 10 ? 1 : 0) + " ms", dns.x, dns.y - dns.r - 11); }
     }
     const live = [];
     for (const d of dots) {
@@ -189,7 +189,8 @@ export function flow(box, { filter, onpick } = {}) {
   box.append(h("div.wzoom.flat", zin, zout, zero)); see(v);
   wheelZoom(cv, () => v.z > 1, zoom);
   const hitAt = e => { const r = cv.getBoundingClientRect(), [x, y] = under(v, e.clientX - r.left, e.clientY - r.top); return nodes.find(n => !n.rest && x < n.x + 14 && Math.abs(y - n.y) < 13); };
-  cv.addEventListener("dblclick", e => { if (!hitAt(e)) { const r = cv.getBoundingClientRect(); zoom(2, e.clientX - r.left, e.clientY - r.top); } });
+  const onDns = e => { const r = cv.getBoundingClientRect(), [x, y] = under(v, e.clientX - r.left, e.clientY - r.top); return !!dns && Math.hypot(x - dns.x, y - dns.y) < dns.r + 5; };
+  cv.addEventListener("dblclick", e => { if (!hitAt(e) && !onDns(e)) { const r = cv.getBoundingClientRect(); zoom(2, e.clientX - r.left, e.clientY - r.top); } });
   cv.addEventListener("pointerdown", e => { held = { x: e.clientX, y: e.clientY, vx: v.x, vy: v.y, moved: false }; });
   cv.addEventListener("pointermove", e => {
     if (held && e.buttons && v.z > 1) {
@@ -197,9 +198,9 @@ export function flow(box, { filter, onpick } = {}) {
       if (!held.moved && Math.hypot(dx, dy) > 4) { held.moved = true; cv.setPointerCapture(e.pointerId); }
       if (held.moved) { cv.style.cursor = "grabbing"; return see(slide(v, held.vx + dx, held.vy + dy, W, H)); }
     }
-    const n = hitAt(e); if (n !== hover) { hover = n; cv.style.cursor = n ? "pointer" : ""; kick(); } });
+    const n = hitAt(e); cv.style.cursor = n || onDns(e) ? "pointer" : ""; if (n !== hover) { hover = n; kick(); } });
   cv.addEventListener("pointerleave", () => { hover = null; kick(); });
-  cv.addEventListener("click", e => { const drag = held?.moved; held = null; if (drag) { cv.style.cursor = ""; return; } const n = hitAt(e); if (n && onpick) onpick(n.ip); });
+  cv.addEventListener("click", e => { const drag = held?.moved; held = null; if (drag) { cv.style.cursor = ""; return; } const n = hitAt(e); if (n) onpick?.(n.ip); else if (onDns(e)) location.hash = "#/logs/dns"; });
   document.addEventListener("visibilitychange", kick);
   ro.observe(box); io.observe(box); addEventListener("theme", css); addEventListener("look", relook); css();
   const geo = () => JSON.stringify([look().dns, rank, wans.map(w => w.id), !!dns, nodes.length]);
