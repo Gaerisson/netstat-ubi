@@ -470,9 +470,11 @@ class Actions(Logs):
         if a.get("wan", "wan") not in WANS:
             raise Refus("wan", "wan")
         x, y = ports(port), ports(to_port)
-        if not x or len(x) > 1:
+        if not x or len(x) > 15 or any(a <= d and c <= b for i, (a, b) in enumerate(x) for c, d in x[i + 1:]):      # UniFi : quinze ports au plus par règle
             raise Refus("port", "port")
-        if not y or len(y) > 1 or y[0][1] - y[0][0] not in (0, x[0][1] - x[0][0]) or x[0][0] != x[0][1] and y[0][0] == y[0][1]:
+        if len(x) > 1 and to_port != port:      # plusieurs ports : chacun garde son numéro
+            raise Refus("port", "to_port")
+        if not y or len(x) == 1 and len(y) > 1 or y[0][1] - y[0][0] not in (0, x[0][1] - x[0][0]) or x[0][0] != x[0][1] and y[0][0] == y[0][1]:
             raise Refus("port", "to_port")
         if type(mins) is not int or not 0 <= mins <= 43200:
             raise Refus("minutes", "minutes")

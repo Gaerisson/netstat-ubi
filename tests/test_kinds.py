@@ -38,9 +38,19 @@ class Kinds(unittest.TestCase):
 
     def test_server_software_in_the_name_beats_a_wrong_fingerprint(self):
         ring = {"model": "Ring Doorbell", "family": "Smart Device"}
-        self.assertEqual(kind({**ring, "name": "AdGuard"}), ("server", "guess"))
-        self.assertEqual(kind({**ring, "name": "AdGuard", "oui": "Proxmox Server Solutions GmbH"}), ("vm", "guess"))
+        self.assertEqual(kind({**ring, "name": "AdGuard"}), ("dns", "guess"))
+        self.assertEqual(kind({**ring, "name": "Portainer"}), ("server", "guess"))
+        self.assertEqual(kind({**ring, "name": "AdGuard", "oui": "Proxmox Server Solutions GmbH"}), ("dns", "guess"))
         self.assertEqual(kind({"model": "Samsung TV", "name": "Plex salon"}), ("tv", "unifi"))
+
+    def test_dns_servers_and_proxies_have_their_own_type(self):
+        for name, want in (("AdGuard", "dns"), ("adguard-home", "dns"), ("Pi-hole", "dns"), ("pihole", "dns"), ("Unbound", "dns"), ("Technitium", "dns"), ("Serveur DNS", "dns"), ("Nginx Proxy Manager", "proxy"),
+                           ("nginx", "proxy"), ("npm", "proxy"), ("Traefik", "proxy"), ("caddy", "proxy"), ("HAProxy", "proxy"), ("Reverse proxy", "proxy"), ("Squid", "proxy"),
+                           ("Portainer", "server"), ("Proxmox", "hypervisor"), ("Home Assistant", "server"), ("Cadden's phone", "phone")):
+            self.assertEqual(kind({"name": name})[0], want, name)
+        self.assertEqual(kind({"name": "AdGuard", "oui": "Proxmox Server Solutions GmbH"}), ("dns", "guess"))
+        self.assertEqual(kind({"name": "Zorglub"}, "proxy"), ("proxy", "manual"))
+        self.assertEqual(doubt({"name": "AdGuard"}), ("", ""))
 
     def test_doubt_is_raised_with_the_other_reading(self):
         self.assertEqual(doubt({"name": "Zorglub"}), ("none", ""))

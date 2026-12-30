@@ -4,7 +4,7 @@ import { S, api, now } from "./state.js";
 import { L, num, bytes, ago } from "./i18n.js";
 import { behind, same, meter } from "./pages/services.js";
 
-const PC = new Set(["laptop", "desktop", "nas", "server", "vm", "hypervisor"]);
+const PC = new Set(["laptop", "desktop", "nas", "server", "dns", "proxy", "vm", "hypervisor"]);
 const any = o => Object.values(o || {}).some(x => x.enabled);
 const host = u => { try { return new URL(u).hostname; } catch { return ""; } };
 const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ""));

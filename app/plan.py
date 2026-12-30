@@ -37,6 +37,8 @@ def _room(n, r, taken):
 
 def _state(ip, mac, kind, ranges, ok):
     here = next((r for r in ranges if number(r["from"]) <= ip <= number(r["to"])), None)
+    if kind in ("dns", "proxy") and not any(kind in r["types"] for r in ranges):
+        kind = "server"  # sans plage à lui, un DNS ou un proxy se range avec les serveurs
     want = next((r for r in ranges if kind and kind in r["types"]), None)
     at = here["id"] if here else ""
     fits = here and (not here["types"] or kind in here["types"])

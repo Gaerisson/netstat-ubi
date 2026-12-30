@@ -1,7 +1,7 @@
 """Type d'un appareil : choix manuel, puis empreinte UniFi, puis nom et marque. Une déduction est toujours signalée comme telle."""
 import re
 
-TYPES = ("phone", "tablet", "laptop", "desktop", "tv", "box", "speaker", "camera", "printer", "console", "nas", "server", "vm", "hypervisor", "network", "router",
+TYPES = ("phone", "tablet", "laptop", "desktop", "tv", "box", "speaker", "camera", "printer", "console", "nas", "server", "dns", "proxy", "vm", "hypervisor", "network", "router",
          "hub", "iot", "light", "plug", "appliance", "watch", "vacuum", "car", "voip")
 
 # du plus précis au plus général : la première ligne reconnue l'emporte
@@ -20,7 +20,9 @@ _RULES = [(t, re.compile(p, re.I)) for t, p in (
     ("router", r"\b(freebox ?(server|serveur|ultra|r[ée]volution|delta)|livebox(?! ?tv)|box internet|pfsense|opnsense|openwrt)"),
     ("iot", r"\b(ecoflow|powerstream|power ?station|solaire?s?\b|solar|inverter|lwip\w*|d[ée]t(ecteur|\.)? ?(de )?(fum[ée]e|co2?\b|mouvement)|smoke|volets?\b|shutter|wlan0$|tuya)"),
     ("network", r"^(sw|switch)[-_ ]*(\d|-|$)|^sw[-_ ]"),
-    ("server", r"\b(server|serveur|srv\d*\b|docker|portainer|homeassistant|home[ -]assistant|haos|adguard|pihole|pi-hole|frigate|raspberry|rasp\w*|raspi\w*|debian|ubuntu|linux server|plex|jellyfin|supermicro|idrac|ilo\b)"),
+    ("dns", r"\b(adguard\w*|pi-?hole|unbound|technitium|blocky|dnsmasq|dns)\b"),
+    ("proxy", r"\b((nginx|npm|traefik|caddy|haproxy|squid|swag|envoy)\b|(reverse[ -]?)?proxy\b)"),
+    ("server", r"\b(server|serveur|srv\d*\b|docker|portainer|homeassistant|home[ -]assistant|haos|frigate|raspberry|rasp\w*|raspi\w*|debian|ubuntu|linux server|plex|jellyfin|supermicro|idrac|ilo\b)"),
     ("voip", r"\b(voip|ip phone|yealink|grandstream|polycom|snom|dect|gigaset)"),
     ("tablet", r"\bsm-[tx]\d{3}"),
     ("phone", r"\b(iphone|sm-[agsfmn]\d{3}\w*|smart ?phone|phone|t[ée]l[ée]phone|android phone|mobile|pixel|galaxy[ -]?[asz]\d*|oneplus|xiaomi phone|redmi|huawei p\d+|oppo|honor)"),
@@ -39,7 +41,8 @@ _RULES = [(t, re.compile(p, re.I)) for t, p in (
 
 # preuves qui priment sur l'empreinte UniFi, souvent fausse pour ces machines : le nom choisi, ou une carte réseau de cette marque
 _SURE = {"vm", "hypervisor", "nas"}
-_SOFTWARE = re.compile(r"\b(adguard|pi-?hole|portainer|nginx|home[ -]?assistant|frigate|srv\d*)\b", re.I)      # jamais le nom d'un objet du commerce
+_ROLES = {"dns", "proxy"}                                        # un rôle écrit dans le nom dit plus que la machine qui le porte
+_SOFTWARE = re.compile(r"\b(portainer|home[ -]?assistant|frigate|srv\d*)\b", re.I)      # jamais le nom d'un objet du commerce
 
 _PLUG = re.compile(r"\b(smart )?(plug|outlet|socket)\b", re.I)      # famille précise : elle passe avant une marque qui vend de tout
 _AMAZON = re.compile(r"^amazon tech", re.I)
@@ -94,6 +97,8 @@ def kind(c, forced="", ports=()):
     if forced in TYPES:
         return forced, "manual"
     c = sound(c)
+    if (t := match(c.get("name"))) in _ROLES and match(c.get("oui")) != "nas":      # un NAS reste un NAS, une machine virtuelle devient ce qu'elle fait
+        return t, "guess"
     for text in (c.get("name"), c.get("oui")):
         if (t := match(text)) in _SURE:
             return t, "guess"
@@ -111,7 +116,7 @@ def kind(c, forced="", ports=()):
 
 
 # types qu'un nom et une empreinte peuvent se partager sans se contredire
-_NEAR = ({"server", "vm", "hypervisor", "nas", "desktop"}, {"laptop", "desktop"}, {"phone", "tablet", "voip"}, {"tv", "box", "speaker", "console"},
+_NEAR = ({"server", "dns", "proxy", "vm", "hypervisor", "nas", "desktop"}, {"laptop", "desktop"}, {"phone", "tablet", "voip"}, {"tv", "box", "speaker", "console"},
          {"router", "network", "hub"}, {"iot", "hub", "light", "plug", "appliance", "vacuum", "car"})
 
 

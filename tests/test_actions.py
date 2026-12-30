@@ -399,12 +399,19 @@ class Ports(Pass):
         self.assertIsNone(self.rule("27000"))
 
     def test_saisies_refusees(self):
-        for motif, d in (("port", {"port": "0"}), ("port", {"port": "70000"}), ("port", {"port": "9-3"}), ("port", {"port": "80,90"}), ("port", {"port": "10-20", "to_port": "30-35"}), ("ip", {"to": "abc"}),
+        for motif, d in (("port", {"port": "0"}), ("port", {"port": "70000"}), ("port", {"port": "9-3"}), ("port", {"port": "80,80"}), ("port", {"port": "80,90,"}), ("port", {"port": "80,90", "to_port": "81,91"}), ("port", {"port": "80,90", "to_port": "80"}), ("port", {"port": "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"}), ("port", {"port": "10-20", "to_port": "30-35"}), ("ip", {"to": "abc"}),
                          ("net", {"to": "198.51.100.9"}), ("net", {"to": "192.0.2.127"}), ("source", {"source": "2001:db8::1"}), ("source", {"source": "0.0.0.0/0"}), ("proto", {"proto": "icmp"}),
                          ("name", {"name": ""}), ("minutes", {"minutes": -1}), ("minutes", {"minutes": 10 ** 9}), ("minutes", {"minutes": "x"}), ("wan", {"wan": "lan"})):
             with self.subTest(d):
                 self.no(motif, "port.open", **OPEN | d)
         self.no("taken", "port.open", **OPEN | {"proto": "tcp_udp", "port": "400-500"})
+
+    def test_plusieurs_ports_dans_une_seule_ouverture(self):
+        e = self.do("port.open", word="8080,8443", **OPEN | {"proto": "tcp", "port": "8080, 8443"})
+        self.assertEqual(e["state"], "ok")
+        self.assertEqual(self.rule("8080,8443")["fwd_port"], "8080,8443")
+        self.no("taken", "port.open", **OPEN | {"proto": "tcp", "port": "8443"})
+        self.assertEqual(self.act.plan("port.open", OPEN | {"proto": "tcp", "port": "9000,22"}, "")["warn"][0][0], "admin")
 
     def test_administration_et_passerelle_se_confirment(self):
         for d, why in (({"port": "22"}, "admin"), ({"port": "20-25"}, "admin"), ({"port": "50022", "to_port": "22"}, "admin"), ({"to": "192.0.2.1"}, "gateway"), ({"to": "192.0.2.5"}, "gateway")):

@@ -15,7 +15,7 @@ STALE = WEEK + DAY // 2        # un passage par semaine, plus le temps de le fin
 WORSE = 4       # le deuxième appareil dans le même cas pèse quatre fois moins que le premier
 LOCAL = {"telnet", "web", "tls", "late", "desk", "base", "newport", "factory"}
 STATE = {"nolog", "wait", "threat"}     # se règlent ailleurs : ni acceptés, ni comptés dans le délai de correction
-PC = {"laptop", "desktop", "nas", "server", "vm", "hypervisor"}
+PC = {"laptop", "desktop", "nas", "server", "dns", "proxy", "vm", "hypervisor"}
 THING = {"iot", "camera", "light", "plug", "appliance", "vacuum", "hub"}
 
 

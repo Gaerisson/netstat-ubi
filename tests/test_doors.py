@@ -21,6 +21,23 @@ class Doors(unittest.TestCase):
     def test_port_written_with_its_usual_name(self):
         self.assertEqual(self.js("[port(443), port(51111), port(0), port(null)]"), ["HTTPS 443", "51111", "", ""])
 
+    def test_a_known_port_gives_its_usual_protocol(self):
+        self.assertEqual(self.js("[443, 51820, 53, 25565, 19132, 123, 51111].map(proto)"), ["tcp", "udp", "tcp_udp", "tcp", "udp", "udp", ""])
+
+    def test_what_is_typed_in_the_form_proposes_a_name_and_a_protocol(self):
+        got = self.js("['443', ' 51820 ', '80,443', '53, 443', '51111', '27015-27020', '', '99999', 'abc'].map(guess)")
+        self.assertEqual(got[0], {"name": "HTTPS", "proto": "tcp"})
+        self.assertEqual(got[1], {"name": "WireGuard", "proto": "udp"})
+        self.assertEqual(got[2], {"name": "HTTP, HTTPS", "proto": "tcp"})
+        self.assertEqual(got[3], {"name": "DNS, HTTPS", "proto": "tcp_udp"})      # l'un des deux a besoin de l'UDP
+        self.assertEqual(got[4], None)
+        self.assertEqual(got[5], {"name": "Steam", "proto": "tcp_udp"})
+        self.assertEqual(got[6:], [None, None, None])
+
+    def test_devices_are_grouped_by_port(self):
+        got = self.js("group([{id: 'a', open: [443, 22], fresh: [22]}, {id: 'b', open: [443]}, {id: 'c', open: []}, {id: 'd', open: [51111, 443, 443]}])")
+        self.assertEqual(got, [{"p": 443, "ids": ["a", "b", "d"], "fresh": []}, {"p": 22, "ids": ["a"], "fresh": ["a"]}, {"p": 51111, "ids": ["d"], "fresh": []}])
+
     def test_each_port_has_its_family(self):
         got = self.js("[80, 443, 22, 3389, 23, 445, 2049, 3306, 6379, 554, 32400, 1883, 8123, 51111].map(family)")
         self.assertEqual(got, ["web", "web", "admin", "admin", "admin", "files", "files", "base", "base", "media", "media", "other", "web", "other"])

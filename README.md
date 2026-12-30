@@ -19,7 +19,7 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 | Wi-Fi | Audit des bornes en phrases claires avec un conseil par constat (canaux partagés, occupation, puissance, câble lent, appareils mal captés), fiche et courbes par borne et par bande |
 | Topologie | Plan du réseau dessiné tout seul : accès, passerelle, switchs, bornes, appareils, avec débit, port, vitesse et PoE ; tout se déplace, se renomme, se regroupe ou se masque. Vue simple ou avancée (réseau virtuel, signal), export en SVG, PNG ou JSON |
 | DHCP | Plages, baux, adresses libres et conflits ; réserver, modifier ou libérer une adresse, renommer ou bloquer un appareil. Plan d'adressage : plages nommées, types d'appareils attendus, validation en un clic |
-| Ports | Ouvertures de la passerelle et leur trafic réel ; ouvrir, suspendre ou fermer, avec source et durée limitées |
+| Ports | Ouvertures de la passerelle et leur trafic réel ; ouvrir (un ou plusieurs ports, protocole proposé pour les ports connus), suspendre ou fermer, avec source et durée limitées ; ports ouverts de vos appareils, avec leur usage et un lien vers leur page web |
 | Réseau | Accès ISP 1 et ISP 2, débit et latence sur 7 jours, bornes, switchs |
 | Surveillance | Sondes ping, TCP, page web, DNS et certificat : barres de disponibilité, temps de réponse, incidents, maintenance ; états d'Uptime Kuma, avec ses groupes et son historique si vous indiquez sa page de statut publique ; pannes officielles des services vus sur votre réseau |
 | Outils | Ping, itinéraire, DNS, ports ouverts, réveil par le réseau, débit depuis le navigateur ou vers un serveur iperf3, et commandes à copier pour simuler perte et latence sur sa propre machine |

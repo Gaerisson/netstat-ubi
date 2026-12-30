@@ -2,12 +2,12 @@
 export const NAMES = {
   20: "FTP", 21: "FTP", 22: "SSH", 23: "Telnet", 25: "SMTP", 53: "DNS", 80: "HTTP", 81: "HTTP", 110: "POP3", 111: "RPC", 123: "NTP", 135: "RPC", 139: "NetBIOS", 143: "IMAP", 161: "SNMP",
   389: "LDAP", 443: "HTTPS", 445: "SMB", 465: "SMTPS", 548: "AFP", 554: "RTSP", 587: "SMTP", 636: "LDAPS", 853: "DNS TLS", 873: "rsync", 990: "FTPS", 993: "IMAPS", 995: "POP3S",
-  1194: "OpenVPN", 1400: "Sonos", 1433: "SQL Server", 1880: "Node-RED", 1883: "MQTT", 1900: "UPnP", 1984: "go2rtc", 2049: "NFS", 2222: "SSH", 2323: "Telnet", 2375: "Docker",
-  3000: "Web", 3001: "Web", 3260: "iSCSI", 3306: "MySQL", 3389: "RDP", 3478: "STUN", 3493: "NUT", 5000: "Web", 5001: "Web", 5060: "SIP", 5201: "iPerf", 5223: "Apple Push", 5228: "Google Push",
+  500: "IPsec", 1194: "OpenVPN", 1400: "Sonos", 1433: "SQL Server", 1880: "Node-RED", 1883: "MQTT", 1900: "UPnP", 1984: "go2rtc", 2049: "NFS", 2222: "SSH", 2323: "Telnet", 2375: "Docker", 2456: "Valheim",
+  3000: "Web", 3001: "Web", 3260: "iSCSI", 3306: "MySQL", 3389: "RDP", 3478: "STUN", 3493: "NUT", 4500: "IPsec", 5000: "Web", 5001: "Web", 5060: "SIP", 5201: "iPerf", 5223: "Apple Push", 5228: "Google Push",
   5353: "mDNS", 5357: "WSD", 5432: "PostgreSQL", 5672: "AMQP", 5900: "VNC", 5901: "VNC", 5984: "CouchDB", 5985: "WinRM", 6379: "Redis", 6443: "Kubernetes", 6789: "UniFi", 6881: "BitTorrent",
   7000: "AirPlay", 7547: "TR-069", 7878: "Radarr", 8000: "HTTP", 8006: "Proxmox", 8007: "Proxmox Backup", 8009: "Cast", 8080: "HTTP", 8081: "HTTP", 8086: "InfluxDB", 8096: "Jellyfin", 8112: "Deluge",
-  8123: "Home Assistant", 8181: "HTTP", 8291: "Winbox", 8443: "HTTPS", 8554: "RTSP", 8728: "MikroTik", 8883: "MQTT TLS", 8888: "HTTP", 8920: "Jellyfin", 8989: "Sonarr", 9000: "Portainer", 9090: "Web",
-  9091: "Transmission", 9200: "Elasticsearch", 9443: "Portainer", 10000: "Webmin", 11211: "Memcached", 15672: "RabbitMQ", 27015: "Steam", 27017: "MongoDB", 32400: "Plex", 51413: "BitTorrent", 51820: "WireGuard",
+  8123: "Home Assistant", 8181: "HTTP", 8211: "Palworld", 8291: "Winbox", 8443: "HTTPS", 8554: "RTSP", 8728: "MikroTik", 8883: "MQTT TLS", 8888: "HTTP", 8920: "Jellyfin", 8989: "Sonarr", 9000: "Portainer", 9090: "Web",
+  9091: "Transmission", 9200: "Elasticsearch", 9443: "Portainer", 9987: "TeamSpeak", 10000: "Webmin", 11211: "Memcached", 15672: "RabbitMQ", 19132: "Minecraft Bedrock", 25565: "Minecraft", 27015: "Steam", 27017: "MongoDB", 32400: "Plex", 51413: "BitTorrent", 51820: "WireGuard",
 };
 /** Nom et numéro, comme « HTTPS 443 ». */
 export const port = p => p ? NAMES[p] ? `${NAMES[p]} ${p}` : String(p) : "";
@@ -23,6 +23,25 @@ const OF = new Map(Object.entries(KIN).flatMap(([k, l]) => l.map(p => [p, k])));
 export const family = p => OF.get(+p) || "other";
 
 export const order = l => [...new Set((l || []).filter(p => Number.isInteger(p) && p > 0 && p < 65536))].sort((a, b) => KINDS.indexOf(family(a)) - KINDS.indexOf(family(b)) || a - b);
+/* Protocole d'usage : celui à choisir pour une ouverture, "" quand le port n'est pas connu. */
+const UDP = new Set([123, 161, 500, 1194, 1900, 2456, 3478, 4500, 5353, 8211, 9987, 19132, 51820]), BOTH = new Set([53, 6881, 27015, 51413]);
+export const proto = p => UDP.has(+p) ? "udp" : BOTH.has(+p) ? "tcp_udp" : NAMES[p] ? "tcp" : "";
+/** Nom et protocole proposés pour les ports tapés (« 443 », « 80,443 », « 27015-27020 »), sinon null. */
+export const guess = t => {
+  const l = String(t || "").split(",").map(x => /^\s*(\d{1,5})\s*(-\s*\d{1,5}\s*)?$/.exec(x)?.[1]);
+  if (l.some(p => !NAMES[p])) return null;
+  const k = new Set(l.map(proto));
+  return { name: [...new Set(l.map(p => NAMES[p]))].join(", "), proto: k.size > 1 ? "tcp_udp" : [...k][0] };
+};
+/** Appareils réunis par port, les ports les plus répandus d'abord. */
+export const group = rows => {
+  const m = new Map();
+  for (const r of rows) for (const p of order(r.open)) {
+    if (!m.has(p)) m.set(p, { p, ids: [], fresh: [] });
+    m.get(p).ids.push(r.id); if (r.fresh?.includes(p)) m.get(p).fresh.push(r.id);
+  }
+  return [...m.values()].sort((a, b) => b.ids.length - a.ids.length || a.p - b.p);
+};
 /* Un nombre vise le port exact ; un mot, le nom du service. */
 export const has = (l, q) => !!q && (l || []).some(p => /^\d+$/.test(q) ? p === +q : (NAMES[p] || "").toLowerCase().includes(q.toLowerCase()));
 

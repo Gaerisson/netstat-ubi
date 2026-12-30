@@ -47,6 +47,13 @@ class Etats(unittest.TestCase):
     def test_plage_sans_type_accepte_tout(self):
         self.assertEqual(self.one(row(A, "192.0.2.60"), {}, plan(div={"name": "Divers", "from": "192.0.2.60", "to": "192.0.2.69", "types": []}))["st"], "ok")
 
+    def test_dns_et_proxy_vont_avec_les_serveurs_sauf_plage_a_eux(self):
+        for k in ("dns", "proxy"):
+            self.assertEqual(self.one(row(A, "192.0.2.10"), {A: k})["st"], "ok")
+        p = plan(dns={"name": "DNS", "from": "192.0.2.40", "to": "192.0.2.41", "types": ["dns"]})
+        got = self.one(row(A, "192.0.2.10"), {A: "dns"}, p)
+        self.assertEqual((got["st"], got["to"]), ("out", "dns"))
+
     def test_validation_limitee_a_la_plage(self):
         ok = plan({A: {"in": "srv"}, B: {"in": "-"}})
         self.assertEqual(self.one(row(A, "192.0.2.11"), {A: "camera"}, ok), {"st": "ok", "in": "srv", "to": "", "free": "", "hand": True})
