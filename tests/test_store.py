@@ -226,6 +226,23 @@ class World(Base):
         self.assertEqual(sorted(self.st.panels(hide=["192.168.1.9"])["world"]), [["CN", 0, 1, 0, 0], ["US", 0, 0, 1, 0]])
         self.now += 3600; self.assertEqual(self.st.panels()["world"], [])
 
+    def test_a_port_forward_trace_is_never_an_accepted_country(self):
+        """La passerelle écrit cette ligne avant de décider : elle ne prouve pas que la connexion est entrée."""
+        t = dict(s="in", redir=1, dst="192.168.1.2")
+        for cc, src in (("US", "203.0.113.7"), ("FR", "203.0.113.8")):
+            self.st.add(ev(self.now, cc=cc, src=src, **t))
+        self.st.add(ev(self.now, cc="FR", src="203.0.113.9", b=1, **t)); self.st.flush(True)
+        p = self.st.panels()
+        self.assertEqual((p["world"], p["geo"], p["att"]), ([["FR", 0, 1, 0, 0]], [["FR", 0, 1]], [["203.0.113.9", 0, 1]]))
+        self.assertEqual([x[:3] for x in self.st.tops("c", 3600)], [["iFR", 0, 1]])
+        # pays acceptés connus : ceux-là sont montrés comme reçus, les autres jamais
+        only = {"allow": True, "countries": ["FR", "BE"]}
+        self.assertEqual(self.st.panels(limit=only)["world"], [["FR", 1, 1, 0, 0]])
+        self.assertCountEqual(self.st.panels(limit={"allow": False, "countries": ["FR"]})["world"], [["FR", 0, 1, 0, 0], ["US", 1, 0, 0, 0]])
+        self.assertEqual(self.st.panels(hide=["192.168.1.2"], limit=only)["world"], [])
+        d = self.st.country("US", 3600); self.assertEqual((d["in"], d["seen"], d["src"]), ([0, 0], 1, []))
+        d = self.st.country("FR", 3600); self.assertEqual((d["in"], d["seen"]), ([0, 1], 1))
+
     def test_inbound_keeps_redirections_apart(self):
         k = dict(s="in", src="198.51.100.7", p=22)
         self.st.add(ev(self.now, redir=1, dst="203.0.113.9", **k)); self.st.add(ev(self.now, redir=0, dst="192.168.1.2", **k)); self.st.flush(True)

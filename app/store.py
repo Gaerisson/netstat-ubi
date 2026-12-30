@@ -86,9 +86,14 @@ class Store:
         e["y"] = "dns" if e["k"] == "dns" else talk(e["p"], e["pr"], e["a"])
         e["x"] = risk_of(e)
 
+    @staticmethod
+    def _trace(e):
+        """Trace d'une ouverture de port : écrite avant la décision du pare-feu, elle ne prouve pas que la connexion est entrée."""
+        return e["s"] == "in" and not e["b"] and bool(e.get("redir")) and e["k"] != "dns"
+
     def _roll(self, e, n):
         h, b, dev = e["t"] // 3600000, 1 if e["b"] else 0, e["dst"] if e["s"] == "in" else e["src"]
-        for k, key in (("a", e["a"]), ("y", e["y"] if e["k"] == "fw" else ""), ("c", ("i" if e["s"] == "in" else "o") + e["cc"] if e["cc"] else ""),
+        for k, key in (("a", e["a"]), ("y", e["y"] if e["k"] == "fw" else ""), ("c", ("i" if e["s"] == "in" else "o") + e["cc"] if e["cc"] and not self._trace(e) else ""),
                        ("d", (e["dom"] or e["dst"]) if e["k"] == "fw" and e["s"] == "out" else "")):
             if key:
                 i = (h, dev, k, key, b)
@@ -112,9 +117,12 @@ class Store:
     @staticmethod
     def _keys(e):
         b, dev = e["b"], e["dst"] if e["s"] == "in" else e["src"]
+        trace = Store._trace(e)
         if e["cc"]:
-            yield "world", ("i" if e["s"] == "in" else "o") + e["cc"], dev
-        if e["s"] == "in":
+            yield "world", ("t" if trace else "i" if e["s"] == "in" else "o") + e["cc"], dev
+        if trace:
+            pass        # ni autorisée ni bloquée : absente des classements
+        elif e["s"] == "in":
             yield "att", e["src"], dev
             if e["cc"]:
                 yield "geo", e["cc"], dev
@@ -161,8 +169,8 @@ class Store:
         for key in self._keys(e):
             self._bump(m, key, 1 if e["b"] else 0, n, e["ms"] if key[0] == "dns" else None)
 
-    def panels(self, hide=(), top=8):
-        """Classements des 15 dernières minutes : [clé, autorisés, bloqués]."""
+    def panels(self, hide=(), top=8, limit=None):
+        """Classements des 15 dernières minutes : [clé, autorisés, bloqués]. limit : pays acceptés en entrée, None si on l'ignore."""
         with self.lock:
             now = int(self.clock() // 60)
             self._expire(now)
@@ -179,8 +187,11 @@ class Store:
         best = lambda d: [[k, c[0], c[1]] for k, c in heapq.nlargest(top, d.items(), key=lambda x: x[1][0] + x[1][1]) if c[0] + c[1] > 0]
         world = {}
         for k, c in out.get("world", {}).items():
-            at = 0 if k[0] == "i" else 2
-            world.setdefault(k[1:], [0, 0, 0, 0])[at:at + 2] = c[:2]
+            if k[0] == "t" and (not limit or (k[1:] in limit["countries"]) != limit["allow"]):
+                continue        # pays refusé, ou restriction inconnue : rien ne dit que la connexion est entrée
+            w, at = world.setdefault(k[1:], [0, 0, 0, 0]), 2 if k[0] == "o" else 0
+            w[at] += c[0]
+            w[at + 1] += c[1]
         return {"min": max(1, now - first), "world": [[k, *c] for k, c in world.items() if sum(c) > 0], **{k: best(out.get(k, {})) for k in ("dst", "why", "geo", "ads", "att", "dev", "port")},
                 "dns": {"a": dns[0], "b": dns[1], "ms": round(dns[2] / dns[3], 1) if dns[3] else None, "last": last}}
 
@@ -493,18 +504,20 @@ class Store:
         return None if m is None else m * 3600000
 
     def country(self, cc, seconds, hide=(), top=12):
-        """Détail d'un pays sur la période : [autorisés, bloqués] par sens, puis classements. None si la lecture est trop longue."""
+        """Détail d'un pays sur la période : [autorisés, bloqués] par sens, traces d'ouverture de port (seen), puis classements. None si la lecture est trop longue."""
         hide = list(hide)[:300]
         w, a = "cc=? and t>?", [cc, int((self.clock() - min(seconds, self.keep)) * 1000)]
         if hide:
             m = ",".join("?" * len(hide))
             w, a = f"{w} and src not in ({m}) and dst not in ({m})", a + hide * 2
         try:
-            rows = self._read(f"select s='in' i,b,src,dst,dom,a,p,pr,sum(n) n,max(t) t from ev where {w} group by 1,2,3,4,5,6,7,8", a, BUDGET)
+            rows = self._read(f"select s='in' i,b,src,dst,dom,a,p,pr,s='in' and not b and redir and k<>'dns' tr,sum(n) n,max(t) t from ev where {w} group by 1,2,3,4,5,6,7,8,9", a, BUDGET)
         except sqlite3.OperationalError:
             return None
-        out, lists = {"in": [0, 0], "out": [0, 0], "last": max((r["t"] for r in rows), default=None)}, {k: {} for k in ("devices", "apps", "dst", "src", "port")}
+        out, lists = {"in": [0, 0], "out": [0, 0], "seen": sum(r["n"] for r in rows if r["tr"]), "last": max((r["t"] for r in rows), default=None)}, {k: {} for k in ("devices", "apps", "dst", "src", "port")}
         for r in rows:
+            if r["tr"]:
+                continue
             out["in" if r["i"] else "out"][r["b"]] += r["n"]
             for k, key in (("devices", r["dst"] if r["i"] else r["src"]), ("apps", r["a"]), ("src", r["src"] if r["i"] else ""), ("dst", "" if r["i"] else r["dom"] or r["dst"]), ("port", f"{r['p']}/{r['pr']}" if r["p"] else "")):
                 if key:

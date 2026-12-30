@@ -5,7 +5,7 @@ import { S, isp, nameOf, wanColor, client, api } from "./state.js";
 import { L, num, rate, bytes, date, ago, country, rule, port, hm, fault, way } from "./i18n.js";
 import { PANELS, seg } from "./panels.js";
 import { events, ownCols, device, received } from "./table.js";
-import { traced } from "./look.js";
+import { counted, traced } from "./look.js";
 import { boom } from "./boom.js";
 import { roll, stream } from "./canvas.js";
 import { world } from "./world.js";
@@ -101,7 +101,7 @@ const worldWidget = {
       try {
         const d = await api("search?" + new URLSearchParams({ since: 900, limit: 1000, ...(by.dev && { dev: by.dev }), ...(by.app && { app: by.app }) })), sum = {};
         if (stopped || n !== asked) return;
-        for (const r of d.rows) if (r.cc && (r.s === "in" || r.s === "out")) (sum[r.cc] ||= [r.cc, 0, 0, 0, 0])[(r.s === "in" ? 1 : 3) + (r.b ? 1 : 0)] += r.n || 1;
+        for (const r of d.rows) if (r.cc && (r.s === "in" || r.s === "out") && counted(r, S.slow?.geo)) (sum[r.cc] ||= [r.cc, 0, 0, 0, 0])[(r.s === "in" ? 1 : 3) + (r.b ? 1 : 0)] += r.n || 1;
         some = Object.values(sum); text(say, !some.length ? L("Aucun pays sur les 15 dernières minutes", "No country in the last 15 minutes") : d.total > d.rows.length ? L("Calculé sur les 1 000 connexions les plus récentes", "Based on the 1,000 most recent connections") : ""); list();
       } catch (x) { if (n === asked) text(say, fault(x.code)); }
     };
@@ -148,7 +148,7 @@ const inbound = {
     fill(el, sum, none, tw);
     const tile = (n, t, c) => h("div.sum" + (c || ""), h("b", num(n)), h("span", t));
     return { on: "slow", draw() {
-      const all = S.slow?.inbound, r = (all || []).filter(x => !o.b || String(+!!x.b) === o.b);
+      const all = S.slow?.inbound, r = (all || []).filter(x => !o.b || String(+!!x.b) === o.b && !traced(x));
       none.hidden = !!r.length; tw.hidden = sum.hidden = !r.length;
       text(none, all ? L("Aucune connexion entrante sur les dernières 24 heures.", "No inbound connection in the last 24 hours.") : L("Lecture des connexions entrantes…", "Reading inbound connections…"));
       if (!r.length) return;

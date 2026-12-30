@@ -824,7 +824,7 @@ class App:
             if now - self.cache_t >= .9 or not self.cache:
                 net = self.net()
                 hide = {c["ip"] for c in net["clients"] if (c["hidden"] or c["quiet"]) and c["ip"]}
-                pan = self.store.panels(hide)
+                pan = self.store.panels(hide, limit=self.limits_v)
                 pan["cc"] = {i: c for k in ("att", "dst") for i, *_ in pan[k] if (c := self.geo.get(i))}
                 for k, v in (("net", net), ("isp", self.isp), ("panels", pan), ("status", self.status()), ("slow", self.slow_data), ("topo", self.topo(net))):
                     s = dumps(v)
@@ -839,8 +839,8 @@ class App:
         if now >= self.limits_t:
             self.limits_t = now + 60        # échec : nouvel essai dans une minute
             try:
-                g = self.actions.geo()
-                self.limits_v = {k: g[k] for k in ("allow", "countries")} if g and g["on"] and g["in"] else None
+                g = self.actions.region()
+                self.limits_v = {k: g[k] for k in ("allow", "countries")} if g["on"] and g["in"] else {"allow": False, "countries": []}      # rien n'est restreint, ce n'est pas « inconnu »
                 self.limits_t = now + 600
             except Exception:
                 pass        # sans clé d'écriture ou si la passerelle ne répond pas : la page n'affirme rien de plus
@@ -914,9 +914,9 @@ class App:
         net, c, rows = self.net(), self.conf, self.store.threats()
         names, act = self.names(), c["actions"]
         try:
-            geo = self.actions.geo()
-        except Exception:
-            geo = None      # sans clé d'écriture ou si la passerelle ne répond pas : le bilan reste lisible sans elle
+            geo, why = self.actions.region(), ""
+        except Exception as x:
+            geo, why = None, x.motif if isinstance(x, Refus) else "error"      # le bilan reste lisible sans elle, et dit pourquoi
         now, checks, l = time.time(), self.store.checks(), net["clients"]
         gate = checks.get(GATE) or {}
         wall = bool(self.syslog.firewall) or any(r["k"] == "fw" and r["h"] >= now // 3600 - 1 for r in self.store.hours())      # le compteur repart de zéro à chaque démarrage
@@ -929,7 +929,7 @@ class App:
                       + [s["name"] or s["host"] for s in c["switches"].values() if s["enabled"] and s["version"] == "web"],
              "community": [s["name"] or s["host"] for s in c["switches"].values() if s["enabled"] and s["version"] == "2c"]}
         l, inb = accept(findings(f), self.store.findings()), [{**r, "cc": r["cc"] or self.geo.get(r["src"]) or ""} for r in self.store.inbound(5000)]
-        return {"find": l, "score": score(l, f), "kpi": self.auditor.kpi(l, checks, net["clients"], rows), "run": self.auditor.state(checks), "doors": doors(inb, geo, f["firewall"]), "geo": geo, "hosts": self.hosts({i for x in l for i in (x.get("ip"), x.get("peer")) if i}, names)}
+        return {"find": l, "score": score(l, f), "kpi": self.auditor.kpi(l, checks, net["clients"], rows), "run": self.auditor.state(checks), "doors": doors(inb, geo, f["firewall"]), "geo": geo, "geo_why": why, "hosts": self.hosts({i for x in l for i in (x.get("ip"), x.get("peer")) if i}, names)}
 
     def threat_rows(self):
         names, rows = self.names(), self.store.threats()

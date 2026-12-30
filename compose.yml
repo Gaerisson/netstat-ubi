@@ -2,7 +2,7 @@ services:
   netstat-ubi:
     build: .
     pull_policy: build
-    image: netstat-ubi:1.24.0
+    image: netstat-ubi:1.24.1
     container_name: netstat-ubi
     restart: unless-stopped
     ports:

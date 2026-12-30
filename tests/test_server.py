@@ -310,13 +310,19 @@ class Open(Web):
             asked.append(1)
             if isinstance(answer, Exception): raise answer
             return answer
-        self.app.actions.geo, self.app.limits_t = geo, 0; self.app.slow(); self.app.slow()
+        self.app.actions.region, self.app.limits_t = geo, 0; self.app.slow(); self.app.slow()
         self.assertEqual((self.app.slow_data["geo"], len(asked)), ({"allow": True, "countries": ["BE", "FR"]}, 1))
         self.app.limits_t = 0; answer = OSError("coupure"); self.app.slow(); self.app.slow()
         self.assertEqual((self.app.slow_data["geo"]["countries"], len(asked)), (["BE", "FR"], 2))      # la dernière valeur connue reste
         for off in ({"on": False}, {"in": False}):
             self.app.limits_t = 0; answer = {"on": True, "allow": True, "in": True, "out": True, "countries": ["FR"], **off}; self.app.slow()
-            self.assertIsNone(self.app.slow_data["geo"])
+            self.assertEqual(self.app.slow_data["geo"], {"allow": False, "countries": []})
+
+    def test_audit_says_why_the_country_restriction_is_unknown(self):
+        self.assertEqual((self.app.audit()["geo"], self.app.audit()["geo_why"]), (None, "off"))
+        def geo(): raise OSError("coupure")
+        self.app.actions.region = geo; self.assertEqual(self.app.audit()["geo_why"], "error")
+        self.app.actions.region = lambda: {"on": False, "allow": True, "in": True, "out": True, "countries": []}; self.assertEqual(self.app.audit()["geo_why"], "")
 
     def test_country_file_only_on_request_and_checked(self):
         asked = []

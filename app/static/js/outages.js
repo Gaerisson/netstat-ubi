@@ -3,6 +3,7 @@ import { h, icon, fill, toast } from "./dom.js";
 import { S, api } from "./state.js";
 import { L, num, ago, fault } from "./i18n.js";
 import { appIcon, appName } from "./marks.js";
+import { down } from "./look.js";
 import { field, form } from "./pages/settings.js";
 
 const SAY = () => ({ ok: [L("Tout fonctionne", "All working"), "ok"], maintenance: [L("Maintenance en cours", "Maintenance in progress"), "none"], minor: [L("Perturbation légère", "Minor disruption"), "warn"], major: [L("Panne importante", "Major outage"), "no"], critical: [L("Panne générale", "Critical outage"), "no"] });
@@ -18,14 +19,15 @@ const bad = r => h("li.outage", mark(r), h("div",
   r.parts.length > 0 && h("p.oparts", L("Touché : ", "Affected: "), r.parts.join(", "), r.more > 0 && L(` et ${num(r.more)} autre(s)`, ` and ${num(r.more)} more`)),
   r.err && h("p.oparts", L("Dernière lecture impossible : ", "Last reading failed: ") + fault(r.err)),
   h("p.olinks", out(r.url, L("Page d'état", "Status page")), out("https://downdetector.com/search/?q=" + encodeURIComponent(r.name), L("Chercher sur Downdetector", "Search on Downdetector")))));
-const fine = r => h("li", spot(r), h("span", h("b", r.name), h("small", r.state ? from(r) : fault(r.err))), h("span.r", out(r.url, r.state ? SAY()[r.state][0] : L("Page illisible", "Unreadable page"))));
 
+/** Seulement les pannes : un service qui marche ou une simple perturbation n'apprend rien ici. */
 export function outagesPanel(o) {
-  const rows = o.net?.rows, hot = (rows || []).filter(r => r.level || r.state === "maintenance"), rest = (rows || []).filter(r => !hot.includes(r)), off = rows?.filter(r => r.level).length;
-  return h("section.panel", h("div.shead", h("h2", L("Services en ligne", "Online services")), rows?.length > 0 && h("span.pill" + (off ? ".obad" : ""), off ? L(`${num(off)} en panne`, `${num(off)} failing`) : L("Aucune panne signalée", "No outage reported")), h("span.grow"), h("a.btn", { href: "#/settings/outages" }, icon("settings"), L("Choisir les services", "Choose services"))),
+  const rows = o.net?.rows, hot = (rows || []).filter(down), blind = (rows || []).filter(r => !r.state).length, seen = (rows || []).length - blind;
+  return h("section.panel", h("div.shead", h("h2", L("Services en ligne", "Online services")), hot.length > 0 && h("span.pill.obad", L(`${num(hot.length)} en panne`, `${num(hot.length)} down`)), h("span.grow"), h("a.btn", { href: "#/settings/outages" }, icon("settings"), L("Choisir les services", "Choose services"))),
     o.error && h("p.warn", icon("warn"), h("span", fault(o.error))),
     !rows ? !o.error && h("p.empty", L("Première lecture…", "First reading…")) : !rows.length ? h("p.empty", L("Aucun des services connus n'a été vu sur le réseau depuis 24 h. Vous pouvez en forcer l'affichage dans les réglages.", "None of the known services was seen on the network over 24 h. You can force one to show in the settings."))
-      : [hot.length > 0 && h("ul.outages", hot.map(bad)), rest.length > 0 && h("ul.klist", rest.map(fine))]);
+      : hot.length ? h("ul.outages", hot.map(bad)) : seen > 0 && h("p.muted", L(`Aucune panne importante parmi ${num(seen)} service(s) suivi(s).`, `No major outage among ${num(seen)} service(s) followed.`)),
+    blind > 0 && h("p.muted", L(`${num(blind)} page(s) d'état illisible(s) pour l'instant.`, `${num(blind)} status page(s) unreadable for now.`)));
 }
 
 /** Réglages : marche ou arrêt, choix service par service, pages d'état ajoutées à la main. */

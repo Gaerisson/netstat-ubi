@@ -27,7 +27,15 @@ class Look(unittest.TestCase):
 
     def test_keeps_valid_choices(self):
         mine = {"dns": "mid", "hue": "verdict", "size": "same", "link": False, "pace": 0.5, "fun": True}
-        self.assertEqual(self.js(f"read({json.dumps(json.dumps(mine))})"), mine)
+        self.assertEqual(self.js(f"read({json.dumps(json.dumps(mine))})"), {**mine, "fun": False})      # le mode Fun se relance à chaque visite
+
+    def test_country_totals_leave_undecided_traces_out(self):
+        rows = "[{cc:'US',redir:1},{cc:'FR',redir:1},{cc:'US',redir:1,b:1},{cc:'US'}]"
+        self.assertEqual(self.js(f"{rows}.map(r => counted(r, null))"), [False, False, True, True])
+        self.assertEqual(self.js(f"{rows}.map(r => counted(r, {{allow:true,countries:['FR']}}))"), [False, True, True, True])
+
+    def test_only_real_outages_are_down(self):
+        self.assertEqual(self.js("['ok','maintenance','minor','major','critical',null].map(state => down({state}))"), [False, False, False, True, True, False])
 
     def test_hue_tells_directions_apart(self):
         rows = "[{s:'in'},{s:'out'},{s:'lan'},{s:'dns'},{s:'in',b:1},{s:'dns',b:1}]"

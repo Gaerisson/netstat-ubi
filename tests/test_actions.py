@@ -666,6 +666,25 @@ class Regles(Pass):
         self.gw.settings[-1]["geo_ip_filtering_traffic_direction"] = "ingress"
         self.assertNotIn("country-blocked", warn())
 
+    def test_restriction_par_pays_lisible_sans_les_actions(self):
+        self.gw.settings.append({"_id": "u", "key": "usg", "geo_ip_filtering_enabled": True, "geo_ip_filtering_block": "allow", "geo_ip_filtering_countries": "FR,BE", "geo_ip_filtering_traffic_direction": "inbound"})
+        self.on = False
+        self.assertEqual(self.act.region(), {"on": True, "allow": True, "in": True, "out": False, "countries": ["BE", "FR"]})
+
+    def test_restriction_par_pays_dans_son_propre_reglage(self):
+        self.gw.settings += [{"_id": "u", "key": "usg", "geo_ip_filtering_enabled": False}, {"_id": "g", "key": "usg_geo", "ip_filtering": {"enabled": True, "action": "allow", "countries": "fr, BE", "traffic_direction": "ingress"}}]
+        want = {"on": True, "allow": True, "in": True, "out": False, "countries": ["BE", "FR"]}
+        self.assertEqual(self.act.region(), want)          # le réglage récent l'emporte sur l'ancien
+        f = self.gw.settings[-1]["ip_filtering"]
+        f["countries"] = ["FR", "BE"]; self.assertEqual(self.act.region(), want)
+        f.update(traffic_direction="outbound", action="block"); self.assertEqual(self.act.region(), {**want, "allow": False, "in": False, "out": True})
+        self.gw.settings[-1].update(enabled=False, ip_filtering=None); self.assertFalse(self.act.region()["on"])
+
+    def test_restriction_par_pays_introuvable(self):
+        with self.assertRaises(Refus) as x:
+            self.act.region()
+        self.assertEqual(x.exception.motif, "nogeo")
+
     def test_mal_placee_elle_est_reprise(self):
         self.gw.order["z-in", "z-out"] = ["ancienne"]
         self.gw.ignore = ("order",)

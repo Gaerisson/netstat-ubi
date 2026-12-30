@@ -54,6 +54,7 @@ export default function map(root, q) {
     const part = (name, rows, o) => { if (!rows?.length) return null; const box = h("div"); bars(box, rows, o); return h("section", h("h3", name), box); };
     fill(el,
       h("table.mapsum", h("thead", h("tr", h("th", L("Sens", "Direction")), h("th.r", L("Autorisées", "Allowed")), h("th.r", L("Bloquées", "Blocked")))), h("tbody", line("out", d.out), line("in", d.in))),
+      d.seen > 0 && h("p.muted", L(`${num(d.seen)} essai(s) sur un port ouvert, notés avant la décision du pare-feu : non comptés comme autorisés.`, `${num(d.seen)} attempt(s) on an open port, logged before the firewall decides: not counted as allowed.`)),
       h("p.muted", L("Dernière connexion : ", "Last connection: "), date(d.last)),
       part(L("Appareils", "Devices"), d.devices, { icon: i => devIcon(client(i), true), label: i => nameOf(i) || i, title: i => i, onpick: device }),
       part(L("Applications", "Apps"), d.apps, { icon: appIcon, label: appName, onpick: app => go({ ...since, app }) }),

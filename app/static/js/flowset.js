@@ -34,6 +34,6 @@ export const settings = () => {
     row(L("Épaisseur des lignes", "Line width"), "link", [[true, L("Vitesse du lien", "Link speed")], [false, L("Identique", "Same")]], L("De 100 Mb/s à 10 Gb/s. Ligne fine : Wi-Fi ou vitesse inconnue.", "From 100 Mb/s to 10 Gb/s. Thin line: Wi-Fi or unknown speed.")),
     row(L("Vitesse de l'animation", "Animation speed"), "pace", [[.5, L("Lente", "Slow")], [1, L("Normale", "Normal")], [2, L("Rapide", "Fast")]]),
     row(L("Mode Fun", "Fun mode"), "fun", [[false, L("Non", "Off")], [true, L("Oui", "On")]], L("Explosions, traînées et compteur quand une connexion est bloquée. Vaut aussi pour la carte du monde et les tableaux.", "Explosions, trails and a counter when a connection is blocked. Also applies to the world map and tables.")),
-    h("p.hint", L("Ces choix restent dans ce navigateur.", "These choices stay in this browser."))));
+    h("p.hint", L("Ces choix restent dans ce navigateur, sauf le mode Fun, à relancer à chaque visite.", "These choices stay in this browser, except Fun mode, to turn on at each visit."))));
 };
 export const gear = () => h("button.icon", { type: "button", "aria-label": L("Aspect de la carte", "Map appearance"), title: L("Aspect de la carte", "Map appearance"), onclick: settings }, icon("settings"));

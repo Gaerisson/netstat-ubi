@@ -6,7 +6,7 @@ import { canvas, colors, calm, wheelZoom } from "./canvas.js";
 import { tip } from "./charts.js";
 import { blaster, mix } from "./blast.js";
 import { look } from "./flowset.js";
-import { traced } from "./look.js";
+import { counted, traced } from "./look.js";
 
 // Contours volontairement simplifiés (longitude, latitude), tracés pour ce projet.
 const LAND = [
@@ -174,7 +174,7 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
     only(s, test, who) { way = s; want = test; dev = who; shots.length = 0; fx.clear(); place(); cv.kick(); },
     rows() {
       if (calm.matches || document.hidden) return;
-      const all = S.fresh.filter(r => r.cc && AT[r.cc] && r.cc !== home && (!way || r.s === way) && !muted(r, dev) && (!want || want(r))), f = mix(all.filter(r => r.s !== "in"), all.filter(r => r.s === "in"), 14);
+      const all = S.fresh.filter(r => r.cc && AT[r.cc] && r.cc !== home && counted(r, S.slow?.geo) && (!way || r.s === way) && !muted(r, dev) && (!want || want(r))), f = mix(all.filter(r => r.s !== "in"), all.filter(r => r.s === "in"), 14);
       f.forEach((r, i) => { if (shots.length < 60) shots.push({ cc: r.cc, b: r.b, tr: traced(r), inb: r.s === "in", t: -i / f.length * .7, d: 1500 }); });
     },
     stop() { clearTimeout(late); cv.stop(); },

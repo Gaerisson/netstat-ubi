@@ -40,7 +40,7 @@ const told = (x, who) => ({
 const list = l => l.slice(0, 8).map(([cc, n]) => h("span.pill", flag(cc), ` ${country(cc)} ${num(n)}`));
 
 /** Ce que disent les entrées des dernières 24 h, en clair. */
-function doors(d, geo) {
+function doors(d, geo, why) {
   const q = [], add = (t, ...p) => q.push(h("h3", t), ...p.map(x => typeof x === "string" ? h("p", x) : x));
   const only = geo?.on && geo.in && geo.allow, names = (geo?.countries || []).slice(0, 6).map(country).join(", ");
   if (d.log === "none") add(L("Rien à dire pour l'instant", "Nothing to say yet"), L("Aucune ligne de pare-feu n'est arrivée.", "No firewall line has come in."));
@@ -50,7 +50,11 @@ function doors(d, geo) {
     L("Causes possibles : une réponse à une connexion partie de chez vous, une règle placée avant la restriction, ou un pays mal attribué à l'adresse. Ouvrez une de ces lignes dans Direct pour voir sa règle.", "Possible causes: a reply to a connection started from your side, a rule placed before the restriction, or an address assigned to the wrong country. Open one of these lines in Live to see its rule."));
   if (d.knocking.length) add(L("Pays bloqués à l'entrée", "Countries blocked at the door"), L("Ils frappent, la porte reste fermée : voir un pays ici ne veut pas dire qu'il est entré.", "They knock, the door stays shut: seeing a country here does not mean it got in."), h("div.chips", list(d.knocking)));
   if (d.traces) add(L("Redirections de port", "Port forwards"), L(`${num(d.traces)} lignes sont des traces de redirection. La passerelle les écrit avant de décider : un pays étranger peut donc y figurer et être bloqué juste après.`, `${num(d.traces)} lines are port-forward traces. The gateway writes them before deciding: a foreign country can appear there and be blocked right after.`));
-  if (!geo) add(L("Restriction par pays inconnue", "Country restriction unknown"), L("NetStat ne peut pas lire ce réglage de la passerelle : il faut la clé des actions.", "NetStat cannot read this gateway setting: the actions key is needed."));
+  if (!geo) add(L("Restriction par pays inconnue", "Country restriction unknown"), ({
+    off: L("NetStat ne peut pas lire ce réglage de la passerelle : il faut la clé des actions.", "NetStat cannot read this gateway setting: the actions key is needed."),
+    cert: L("Le certificat de la passerelle a changé : validez-le dans les réglages.", "The gateway certificate changed: trust it in the settings."),
+    nogeo: L("La passerelle répond, mais ne donne aucun réglage de restriction par pays.", "The gateway answers, but gives no country restriction setting."),
+  })[why] || L("La passerelle n'a pas répondu comme prévu. NetStat réessaiera.", "The gateway did not answer as expected. NetStat will try again."));
   return q;
 }
 
@@ -78,7 +82,7 @@ export default function (root) {
       h("p.hint", L("Calculée sur ce que NetStat reçoit et sur la vérification de vos appareils. Aucun mot de passe n'est essayé.", "Computed from what NetStat receives and from checking your devices. No password is tried.")));
     kpis(ind, d); run.show(d.run); fill(okd, accepted(d.find.filter(x => x.ok), x => told(x, label(x, d.hosts))[0], () => load(true)));
     fill(box, todo.length ? h("ul.thrs", todo.map(x => card(x, d.hosts))) : h("p.empty", L("Rien à corriger parmi les points vérifiés.", "Nothing to fix among the points checked.")));
-    fill(inb, h("h2", L("Entrées depuis Internet, sur 24 heures", "Inbound from the Internet, 24 hours")), h("dl.facts", h("dt", L("Acceptées", "Accepted")), h("dd", num(d.doors.passed)), h("dt", L("Bloquées", "Blocked")), h("dd", num(d.doors.blocked)), h("dt", L("Traces de redirection", "Forward traces")), h("dd", num(d.doors.traces))), h("div.secwhy", doors(d.doors, d.geo)));
+    fill(inb, h("h2", L("Entrées depuis Internet, sur 24 heures", "Inbound from the Internet, 24 hours")), h("dl.facts", h("dt", L("Acceptées", "Accepted")), h("dd", num(d.doors.passed)), h("dt", L("Bloquées", "Blocked")), h("dd", num(d.doors.blocked)), h("dt", L("Traces de redirection", "Forward traces")), h("dd", num(d.doors.traces))), h("div.secwhy", doors(d.doors, d.geo, d.geo_why)));
   };
   fill(root, h("header.head", h("h1", L("Sécurité", "Security")), h("span.grow"), h("a.btn", { href: "/#/wifi" }, icon("wifi"), L("Audit du Wi-Fi", "Wi-Fi audit"))),
     h("div.board", ind, note, auto, h("section.panel.z-x", h("h2", L("À faire, du plus urgent au moins urgent", "To do, most urgent first")), box, okd), inb));

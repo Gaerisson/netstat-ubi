@@ -96,16 +96,26 @@ class Rules:
 
     @staticmethod
     def _geo(g):
-        s = next((s for s in g.read("get/setting") if "geo_ip_filtering_enabled" in s), None)
-        if not s:
-            return None
-        l, side = s.get("geo_ip_filtering_countries"), s.get("geo_ip_filtering_traffic_direction") or "both"
-        return {"on": bool(s["geo_ip_filtering_enabled"]), "allow": s.get("geo_ip_filtering_block") == "allow", "in": side in ("both", "ingress"), "out": side in ("both", "egress"),
-                "countries": sorted({x.strip().upper() for x in (l if isinstance(l, list) else str(l or "").split(","))} - {""})}
+        """Restriction par pays : réglage « usg_geo » des versions récentes, sinon champs « geo_ip_filtering_* » d'avant. None si aucun des deux."""
+        l = g.read("get/setting")
+        new = next((s for s in l if s.get("key") == "usg_geo"), None)
+        if new:
+            f = new.get("ip_filtering") or {}
+            on, act, names, side = f.get("enabled", new.get("enabled", True)) and bool(f), f.get("action"), f.get("countries"), f.get("traffic_direction")
+        else:
+            s = next((s for s in l if "geo_ip_filtering_enabled" in s), None)
+            if not s:
+                return None
+            on, act, names, side = (s.get("geo_ip_filtering_" + k) for k in ("enabled", "block", "countries", "traffic_direction"))
+        return {"on": bool(on), "allow": act == "allow", "in": side not in ("egress", "outbound"), "out": side not in ("ingress", "inbound"),
+                "countries": sorted({str(x).strip().upper() for x in (names if isinstance(names, list) else str(names or "").split(","))} - {""})}
 
-    def geo(self):
-        """Restriction par pays de la passerelle, pour l'expliquer ; lecture seule."""
-        return self._geo(self.gate())
+    def region(self):
+        """Restriction par pays de la passerelle, pour l'expliquer ; lecture seule, donc possible sans activer les actions."""
+        s = self._geo(self.gate(force=True))
+        if not s:
+            raise Refus("nogeo")
+        return s
 
     def _rule_add(self, g, a, who, kind):
         s = lambda k: a[k].strip() if isinstance(a.get(k), str) else ""
