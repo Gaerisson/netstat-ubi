@@ -304,6 +304,20 @@ class Open(Web):
         m = self.msg(self.stream())[1]
         self.assertEqual(m["panels"]["cc"], {"5.39.0.7": "FR", "5.39.0.9": "FR"}); self.assertEqual(m["slow"]["inbound"][0]["cc"], "FR"); self.assertIn("volume", m["slow"])
 
+    def test_country_restriction_reaches_the_page_without_hammering_the_gateway(self):
+        asked, answer = [], {"on": True, "allow": True, "in": True, "out": False, "countries": ["BE", "FR"]}
+        def geo():
+            asked.append(1)
+            if isinstance(answer, Exception): raise answer
+            return answer
+        self.app.actions.geo, self.app.limits_t = geo, 0; self.app.slow(); self.app.slow()
+        self.assertEqual((self.app.slow_data["geo"], len(asked)), ({"allow": True, "countries": ["BE", "FR"]}, 1))
+        self.app.limits_t = 0; answer = OSError("coupure"); self.app.slow(); self.app.slow()
+        self.assertEqual((self.app.slow_data["geo"]["countries"], len(asked)), (["BE", "FR"], 2))      # la dernière valeur connue reste
+        for off in ({"on": False}, {"in": False}):
+            self.app.limits_t = 0; answer = {"on": True, "allow": True, "in": True, "out": True, "countries": ["FR"], **off}; self.app.slow()
+            self.assertIsNone(self.app.slow_data["geo"])
+
     def test_country_file_only_on_request_and_checked(self):
         asked = []
         def get(url): asked.append(url); return gzip.compress(b"5.39.0.0,5.39.0.255,FR\n")

@@ -6,6 +6,7 @@ import { canvas, colors, calm, wheelZoom } from "./canvas.js";
 import { tip } from "./charts.js";
 import { blaster, mix } from "./blast.js";
 import { look } from "./flowset.js";
+import { traced } from "./look.js";
 
 // Contours volontairement simplifiés (longitude, latitude), tracés pour ce projet.
 const LAND = [
@@ -28,7 +29,7 @@ const lonAt = u => u * 360 - 170, latAt = v => (Math.atan(Math.exp((yT - v * (yT
 
 const ZOOM = 10, SHOWN = 40;
 export function world(box, { home = homeCountry(), onpick } = {}) {
-  const HOME = AT[home] || AT.FR, land = document.createElement("canvas"), note = h("p.wnote", { hidden: true }), shots = [], fx = blaster(), lit = new Map();
+  const HOME = AT[home] || AT.FR, land = document.createElement("canvas"), note = h("p.wnote", { hidden: true }), shots = [], fx = blaster(Math.random, L(false, true)), lit = new Map();
   // B : la carte entière ; M : la carte telle qu'affichée ; D : celle pour laquelle les continents ont été dessinés
   let B = { x: 0, y: 0, w: 1, h: 1 }, M = B, D = B, z = 1, rows = [], way = "", want = null, theme = "", hot = null, marks = [], late = 0, held = null, last = [1, 1];
   const pos = ([lon, lat]) => [M.x + ((lon + 170 + 360) % 360) / 360 * M.w, M.y + (yT - miller(lat)) / (yT - yB) * M.h];
@@ -92,12 +93,12 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
     for (let i = shots.length - 1; i >= 0; i--) {
       const o = shots[i]; o.t += dt / o.d;
       if (o.t < 0) continue;
-      const far = pos(AT[o.cc]), a = o.inb ? far : H0, b = o.inb ? H0 : far, m = arc(a, b, o.inb), k = o.inb ? "in" : "out";
+      const far = pos(AT[o.cc]), a = o.inb ? far : H0, b = o.inb ? H0 : far, m = arc(a, b, o.inb), k = o.tr ? "warn" : o.inb ? "in" : "out";
       // la passerelle arrête tout près de la maison : une entrée juste avant d'arriver, une sortie juste après son départ
-      const near = Math.min(.3, 20 / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1)), end = !o.b ? 1 : o.inb ? 1 - near : near;
+      const near = Math.min(.3, 20 / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1)), end = !o.b && !o.tr ? 1 : o.inb ? 1 - near : near;
       if (o.t >= end) {
         const p = at(a, m, b, end), q = at(a, m, b, Math.max(0, end - .02));
-        if (o.b) fx.block(...p, { fun, back: Math.atan2(q[1] - p[1], q[0] - p[0]) }); else { fx.arrive(...p, "ok", { fun }); if (!o.inb) lit.set(o.cc, t); }
+        if (o.b) fx.block(...p, { fun, back: Math.atan2(q[1] - p[1], q[0] - p[0]) }); else { fx.arrive(...p, o.tr ? "warn" : "ok", { fun }); if (!o.inb) lit.set(o.cc, t); }
         shots.splice(i, 1); continue;
       }
       x.strokeStyle = x.fillStyle = C[k]; x.lineCap = "round";
@@ -161,8 +162,8 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
     }
     hot = near(e); cv.c.style.cursor = hot ? "pointer" : ""; cv.kick();
     if (!hot) return tip.hide();
-    const [, ia, ib, oa, ob] = hot.r, line = (n, a, b) => a + b > 0 && h("div.tk", h("span", n), h("b", L(`${num(a)} autorisées, ${num(b)} bloquées`, `${num(a)} allowed, ${num(b)} blocked`)));
-    tip.show(e, h("strong", country(hot.cc)), way !== "in" && line(L("Vers ce pays", "To this country"), oa, ob), way !== "out" && line(L("Venues de ce pays", "From this country"), ia, ib));
+    const [, ia, ib, oa, ob] = hot.r, line = (n, a, b, inb) => a + b > 0 && h("div.tk", h("span", n), h("b", inb ? L(`${num(a)} reçues, ${num(b)} bloquées`, `${num(a)} received, ${num(b)} blocked`) : L(`${num(a)} autorisées, ${num(b)} bloquées`, `${num(a)} allowed, ${num(b)} blocked`)));
+    tip.show(e, h("strong", country(hot.cc)), way !== "in" && line(L("Vers ce pays", "To this country"), oa, ob), way !== "out" && line(L("Venues de ce pays", "From this country"), ia, ib, true));
   });
   cv.c.addEventListener("pointerleave", () => { hot = null; tip.hide(); cv.kick(); });
   cv.c.addEventListener("click", e => { cv.c.style.cursor = ""; if (held?.moved) { held = null; return; } held = null; const m = near(e); if (m) { tip.hide(); onpick?.(m.cc); } });
@@ -174,7 +175,7 @@ export function world(box, { home = homeCountry(), onpick } = {}) {
     rows() {
       if (calm.matches || document.hidden) return;
       const all = S.fresh.filter(r => r.cc && AT[r.cc] && r.cc !== home && (!way || r.s === way) && !muted(r, dev) && (!want || want(r))), f = mix(all.filter(r => r.s !== "in"), all.filter(r => r.s === "in"), 14);
-      f.forEach((r, i) => { if (shots.length < 60) shots.push({ cc: r.cc, b: r.b, inb: r.s === "in", t: -i / f.length * .7, d: 1500 }); });
+      f.forEach((r, i) => { if (shots.length < 60) shots.push({ cc: r.cc, b: r.b, tr: traced(r), inb: r.s === "in", t: -i / f.length * .7, d: 1500 }); });
     },
     stop() { clearTimeout(late); cv.stop(); },
   };

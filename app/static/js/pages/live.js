@@ -6,6 +6,7 @@ import { COUNTRIES } from "../world.js";
 import { events, ownCols, RISKS } from "../table.js";
 import { WIDGETS } from "../widgets.js";
 import { arrange } from "../board.js";
+import { funny } from "../flowset.js";
 
 export const presets = () => [
   [L("Tout", "Everything"), {}], [L("Bloqué", "Blocked"), { b: 1 }], [L("Pare-feu", "Firewall"), { s: "fw" }], [L("Entrant", "Inbound"), { s: "in" }], [L("Entrant non bloqué", "Inbound not blocked"), { s: "in", b: 0 }], [L("DNS refusé", "DNS refused"), { s: "dns", b: 1 }], [L("Entre appareils", "Between devices"), { s: "lan" }],
@@ -38,6 +39,7 @@ export default function (root, p) {
   const prt = h("input", { type: "number", min: 1, max: 65535, inputmode: "numeric", placeholder: "443" }); prt._k = "port"; prt._l = "Port"; prt.value = f.port || "";
   prt.addEventListener("change", () => put("port", prt.checkValidity() ? prt.value : "")); sels.push(prt);
   const hid = h("input", { type: "checkbox", checked: !!f.hidden, onchange: () => put("hidden", hid.checked ? 1 : "") });
+  const fun = funny();
   const pause = h("button", { "aria-pressed": "false", onclick: () => { S.frozen = !S.frozen; pause.setAttribute("aria-pressed", S.frozen); fill(pause, icon(S.frozen ? "play" : "pause"), S.frozen ? L("Reprendre", "Resume") : L("Figer", "Freeze")); t.pause(S.frozen); } }, icon("pause"), L("Figer", "Freeze"));
   const csv = h("a.btn", { download: "netstat-ubi.csv" }, icon("table"), "CSV");
   const t = events(box, { filter: () => f, cols: ownCols, onfilter: (k, v) => put(k, v) });
@@ -64,10 +66,10 @@ export default function (root, p) {
   let timer;
   q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => put("q", q.value.trim()), 300); });
   fill(root, h("header.head", h("h1", L("Direct", "Live")), count),
-    chips, h("div.tools", tog, q, h("span.grow"), pause, h("button", { type: "button", onclick: () => t.choose() }, icon("cols"), L("Colonnes", "Columns")), csv, h("button.pri", { onclick: () => editView({ f: { ...f }, cols: ownCols.get() }) }, icon("star"), L("Enregistrer la vue", "Save view"))), grid);
+    chips, h("div.tools", tog, q, h("span.grow"), fun.el, pause, h("button", { type: "button", onclick: () => t.choose() }, icon("cols"), L("Colonnes", "Columns")), csv, h("button.pri", { onclick: () => editView({ f: { ...f }, cols: ownCols.get() }) }, icon("star"), L("Enregistrer la vue", "Save view"))), grid);
   load();
   const a = on("rows", t.draw), b = on("conf", draw);
-  return () => { a(); b(); clearTimeout(timer); S.frozen = false; };
+  return () => { a(); b(); fun.stop(); clearTimeout(timer); S.frozen = false; };
 }
 
 /** Création ou modification d'une vue : filtre, panneaux, thème et mode plein écran, ouverts par un lien. */

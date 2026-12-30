@@ -113,6 +113,11 @@ class Logs(Rules):
                 pair = a["id"], b["id"]
                 here = [p for p in on if _pair(p) == pair]
                 own = next((p for p in here if _origin(p) == "SYSTEM_DEFINED" and _whole(p)), None)
+                # règles intégrées ciblées : ouvertures de port acceptées, réseaux isolés ; ni les retours, ni les connexions invalides, ni les services de la passerelle
+                for p in here:
+                    if p is not own and _origin(p) != "USER_DEFINED" and _fresh(p) and (_act(p) != "ALLOW" or low(a) == "external" and low(b) != "gateway"):
+                        ok, no = bool(p.get("loggingEnabled")), p["id"] in self.locked
+                        l.append({"k": "rule", "name": str(p.get("name") or ""), "state": "ok" if ok else "manual" if no else "off", "why": "locked" if no and not ok else "", "id": p["id"], "own": True})
                 last = _act(own) if own else "ALLOW" if (low(a), low(b)) == ("internal", "external") else ""
                 if not last or last == "ALLOW" and "gateway" == low(b):
                     continue
@@ -204,10 +209,10 @@ class Logs(Rules):
         def rule(x):
             try:
                 r = g.official("PATCH", "firewall/policies/" + x["id"], {"loggingEnabled": True})
-                if x["k"] == "pair" and (r or {}).get("loggingEnabled") is False:
+                if (x["k"] == "pair" or x.get("own")) and (r or {}).get("loggingEnabled") is False:
                     raise HttpError(400)
             except HttpError as e:
-                if x["k"] == "pair" and 400 <= e.status < 500 and e.status not in (401, 403, 429):
+                if (x["k"] == "pair" or x.get("own")) and 400 <= e.status < 500 and e.status not in (401, 403, 429):
                     self.locked = self.locked | {x["id"]}
                 raise
             done["rules"].append(x["id"])

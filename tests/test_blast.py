@@ -23,6 +23,26 @@ class Blast(unittest.TestCase):
         got = self.js("const b = blaster(rnd); b.arrive(5, 6, 'ok'); const s = size(b), y = b.busy; run(b, 1500); return [s, y, size(b), b.busy];")
         self.assertEqual(got, [[0, 1], True, [0, 0], False])
 
+    def test_combo_of_ten_is_a_mega_explosion(self):
+        got = self.js("const b = blaster(rnd); let was; for (let i = 0; i < 10; i++) { was = b.sparks.length; b.block(5, 6, { fun: true }); } return [b.sparks.length - was, b.mega, b.shift().every(v => Math.abs(v) <= 9)];")
+        self.assertGreater(got[0], 60)
+        self.assertEqual(got[1:], [1, True])
+
+    def test_sober_block_says_nothing(self):
+        self.assertEqual(self.js("const b = blaster(rnd); for (let i = 0; i < 40; i++) b.block(5, 6); return [b.pops.length, b.shards.length, b.mega];"), [0, 0, 0])
+
+    def test_words_and_shards_are_bounded_and_fade(self):
+        got = self.js("const b = blaster(rnd); for (let i = 0; i < 300; i++) { b.block(5, 6, { fun: true }); b.shatter(0, 0, 900, 40); } const s = [b.pops.length, b.shards.length]; run(b, 6000); return [...s, b.pops.length, b.shards.length, b.busy];")
+        self.assertTrue(0 < got[0] <= 5 and 0 < got[1] <= 200, got)
+        self.assertEqual(got[2:], [0, 0, False])
+
+    def test_shatter_covers_the_row(self):
+        got = self.js("const b = blaster(rnd); b.shatter(100, 50, 800, 40); const x = b.shards.map(s => s.x); return [Math.min(...x), Math.max(...x), b.shards.every(s => s.y >= 50 && s.y <= 90)];")
+        self.assertTrue(100 <= got[0] < 250 and 750 < got[1] <= 900 and got[2], got)
+
+    def test_clear_removes_everything(self):
+        self.assertEqual(self.js("const b = blaster(rnd); for (let i = 0; i < 10; i++) b.block(5, 6, { fun: true }); b.shatter(0, 0, 90, 40); b.clear(); return [b.busy, b.pops.length, b.shards.length];"), [False, 0, 0])
+
     def test_sober_impact_never_shakes(self):
         got = self.js("const b = blaster(rnd); b.block(5, 6); return [b.sparks.length, b.shift(), b.combo];")
         self.assertGreater(got[0], 0)
@@ -73,6 +93,14 @@ class Blast(unittest.TestCase):
     def test_clear(self):
         got = self.js("const b = blaster(rnd); b.block(0, 0, { fun: true }); b.arrive(0, 0, 'ok'); b.clear(); return [size(b), b.shift(), b.combo];")
         self.assertEqual(got, [[0, 0], [0, 0], 0])
+
+    def test_blocked_rows_go_first_and_the_number_is_bounded(self):
+        got = self.js("const l = [...'aaaaaabbb'].map((k, i) => ({ k, i })), q = (m, n) => pick(l, x => x.k === 'b', m, n).map(x => x.i); return [q(2, 3), q(8, 0), q(0, 0), pick([], () => 1, 3, 3)];")
+        self.assertEqual(got, [[6, 7, 0, 1, 2], [6, 7, 8], [], []])
+
+    def test_english_words(self):
+        got = self.js("const b = blaster(() => 0, true); for (let i = 0; i < 10; i++) b.block(5, 6, { fun: true }); return b.pops.map(p => p.word);")
+        self.assertTrue(got and set(got) <= {"BOOM", "KABOOM"}, got)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,8 @@ import { link } from "./link.js";
 import { parse, dump, move, step, show, size } from "./columns.js";
 import { L, num, speed, time, date, rule, port, country } from "./i18n.js";
 import { targets } from "./target.js";
+import { traced, abroad, hue } from "./look.js";
+import { boom } from "./boom.js";
 
 const canRule = () => S.conf?.actions?.enabled, aims = r => canRule() && !!targets(r).values;
 
@@ -21,9 +23,15 @@ function deviceActs(c, close) {
     b("edit", L("Renommer dans UniFi", "Rename in UniFi"), m => m.rename(c.id, c.name)), b("stop", L("Bloquer ou débloquer", "Block or unblock"), m => m.block(c.id)), vpn);
 }
 
-/** Trace d'une ouverture de port : écrite avant la décision du pare-feu, elle ne dit pas que la connexion est entrée. */
-export const traced = r => !r.b && !!r.redir && r.k !== "dns";
-export const verdict = r => traced(r) ? h("span.vd.tr", { title: L("Reçue sur une ouverture de port. La passerelle l'écrit avant de décider : elle a pu être bloquée juste après, par exemple par le blocage par pays.", "Received on a port opening. The gateway writes it before deciding: it may have been blocked right after, for example by country blocking.") }, icon("in"), h("span", L("Reçue", "Received"))) : h("span.vd." + (r.b ? "no" : "ok"), icon(r.b ? "stop" : "check"), h("span", r.b ? L("Bloqué", "Blocked") : L("Autorisé", "Allowed")));
+const CUT = () => [L("Probablement bloquée (pays)", "Probably blocked (country)"), L("Reçue sur une ouverture de port, depuis un pays que la passerelle n'accepte pas en entrée. La ligne est écrite avant la décision : le blocage par pays l'arrête normalement juste après, sans l'écrire.", "Received on a port opening, from a country the gateway does not accept inbound. The line is written before the decision: country blocking normally stops it right after, without writing it.")];
+const shot = new WeakSet(); // lignes déjà animées : changer de filtre ne les rejoue pas
+const RECEIVED = () => [L("Reçue", "Received"), L("Reçue sur une ouverture de port. La passerelle l'écrit avant de décider : elle a pu être bloquée juste après, par exemple par le blocage par pays.", "Received on a port opening. The gateway writes it before deciding: it may have been blocked right after, for example by country blocking.")];
+/** Libellé et explication d'une trace d'ouverture de port, selon les pays acceptés par la passerelle. */
+export const received = r => abroad(r, S.slow?.geo) ? CUT() : RECEIVED();
+export const verdict = r => {
+  if (traced(r)) { const [n, about] = received(r); return h("span.vd.tr", { title: about }, icon("in"), h("span", n)); }
+  return h("span.vd." + (r.b ? "no" : "ok"), icon(r.b ? "stop" : "check"), h("span", r.b ? L("Bloqué", "Blocked") : L("Autorisé", "Allowed")));
+};
 const who = (ip, extra, out) => { const n = nameOf(ip); return h("span.who", h("span.n1", n || out && extra && link(extra, out) || extra || ip || "–"), (n || extra) && ip && h("span.n2", ip)); };
 const cols = () => [["t", L("Heure", "Time")], ["v", L("Décision", "Decision")], ["k", L("Type", "Type")], ["src", L("De", "From")], ["dst", L("Vers", "To")], ["svc", L("Service", "Service")], ["why", L("Règle", "Rule")], ["x", L("Risque", "Risk")], ["wan", "Internet"]];
 const KEYS = ["t", "v", "k", "src", "dst", "svc", "why", "x", "wan"];
@@ -63,7 +71,7 @@ export function events(box, { filter = () => ({}), limit = 250, wan = true, cols
     const e = h("tr" + (r.b ? ".b" : traced(r) ? ".tr" : "") + "." + r.k, { tabindex: 0, onclick: () => detail(r), onkeydown: e => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), detail(r)), oncontextmenu: e => { if (!aims(r) || e.target.closest("a")) return; e.preventDefault(); const at = { clientX: e.clientX, clientY: e.clientY, currentTarget: e.currentTarget }; import("./rule.js").then(m => m.menu(r, at, () => detail(r))); } },
       seen().map(x => td[x.k]()));
     e.n = n;
-    if (S.fresh.includes(r)) e.classList.add("new");
+    if (S.fresh.includes(r)) { e.classList.add("new"); if (!shot.has(r)) { shot.add(r); e.hot = hue(r, "way"); } }
     return e;
   };
   const draw = () => {
@@ -72,6 +80,7 @@ export function events(box, { filter = () => ({}), limit = 250, wan = true, cols
     for (const r of S.rows.values()) if (match(r, f)) all.set(r.i, r);
     shown = [...all.values()].sort((a, b) => b.t - a.t || b.i - a.i).slice(0, limit);
     sync(body, shown, r => r.i, make, (e, r) => text(e.n, r.n > 1 ? "×" + num(r.n) : ""));
+    boom(body);
     const [n, b] = onfilter ? veiled(S.rows.values(), f) : [0, 0];
     veil.hidden = !n;
     if (n) {

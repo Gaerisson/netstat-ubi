@@ -8,7 +8,7 @@ import { scale, slide, under } from "./view.js";
 import { L, num, rate } from "./i18n.js";
 import { thick } from "./cable.js";
 import { blaster } from "./blast.js";
-import { hue, bulk, speeds } from "./look.js";
+import { hue, bulk, speeds, traced } from "./look.js";
 import { look } from "./flowset.js";
 // effets d'arrivée et d'impact
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -41,7 +41,7 @@ export function flow(box, { filter, onpick } = {}) {
   cv.setAttribute("aria-label", L("Carte des connexions en direct entre vos appareils, le résolveur DNS, la passerelle et Internet. Le tableau donne le détail.", "Live map of connections between your devices, the DNS resolver, the gateway and the Internet. The table has the details."));
   box.replaceChildren(cv);
   let W = 0, H = 0, col = {}, dots = [], bursts = [], nodes = [], wans = [], dns = null, foot = 0, raf = 0, seen = true, heat = new Map(), hover = null, rank = [], last = 0;
-  const fx = blaster();
+  const fx = blaster(Math.random, L(false, true));
   const css = () => { const g = getComputedStyle(document.documentElement); col.light = g.colorScheme === "light"; for (const k of ["ok", "no", "dns", "w1", "w2", "ink", "ink2", "ink3", "sf2", "ln", "sf", "warn", "ac", "in", "out", "lan"]) col[k] = g.getPropertyValue("--" + k).trim(); col.font = getComputedStyle(document.body).fontFamily; layout(); kick(); };
   const small = () => W < 620, gate = () => W * (small() ? .56 : .6), HALF = 17;
   const layout = () => {
@@ -79,6 +79,7 @@ export function flow(box, { filter, onpick } = {}) {
     if (r.s === "lan") { const to = node(r.dst); if (to === dev || !to) return null; const b = back(to.line), edge = [[gate(), dev.line.at(-1)[1]], [gate(), b[0][1]]]; return { path: route(dev.line, ...(r.b ? [] : [edge, b])), hit: [to.ip], end: to }; }
     if (!wan) return null;
     const a = inn ? back(wan.line) : dev.line, b = inn ? back(dev.line) : wan.line;
+    if (traced(r)) return { path: route(a), hit: [], end: wan };        // la suite n'est pas connue : la trace s'arrête à la passerelle
     return { path: r.b ? route(a) : route(a, cross(a, b), b), hit: [inn ? dev.ip : wan.id], end: inn ? dev : wan };
   };
   const add = r => {

@@ -34,6 +34,19 @@ class Look(unittest.TestCase):
         self.assertEqual(self.js(f"{rows}.map(r => hue(r, 'way'))"), ["in", "out", "lan", "dns", "no", "no"])
         self.assertEqual(self.js(f"{rows}.map(r => hue(r, 'verdict'))"), ["ok", "ok", "ok", "dns", "no", "no"])
 
+    def test_port_forward_trace_is_neither_allowed_nor_blocked(self):
+        rows = "[{s:'in',k:'fw',redir:1},{s:'in',k:'fw',redir:1,b:1},{s:'in',k:'fw'},{s:'dns',k:'dns',redir:1}]"
+        self.assertEqual(self.js(f"{rows}.map(traced)"), [True, False, False, False])
+        self.assertEqual(self.js(f"{rows}.map(r => hue(r, 'way'))"), ["warn", "no", "in", "dns"])
+        self.assertEqual(self.js(f"{rows}.map(r => hue(r, 'verdict'))"), ["warn", "no", "ok", "dns"])
+
+    def test_country_restriction_hints_at_blocked_traces(self):
+        far = lambda cc, geo, more="redir:1": self.js(f"abroad({{s:'in',k:'fw',cc:'{cc}',{more}}}, {json.dumps(geo)})")
+        only = {"allow": True, "countries": ["FR", "BE"]}
+        self.assertEqual([far(c, only) for c in ("FR", "US", "")], [False, True, False])
+        self.assertEqual([far(c, {"allow": False, "countries": ["US"]}) for c in ("FR", "US")], [False, True])
+        self.assertEqual([far("US", None), far("US", only, "b:1,redir:1"), far("US", only, "redir:0")], [False, False, False])
+
     def test_bulk_grows_and_stays_bounded(self):
         got = self.js("[0, .1, 1, 100, 1e4, 1e9, null, -4].map(v => bulk(v, 'rate'))")
         self.assertEqual(got[0], 0)

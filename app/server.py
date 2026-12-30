@@ -141,6 +141,7 @@ class App:
         self.lock, self.setup_lock, self.stop, self.wake = threading.RLock(), threading.Lock(), threading.Event(), threading.Event()
         self.fetch, self.run, self.streams, self.started, self.t0 = {}, {}, 0, False, time.time()
         self.ips, self.last_seen, self.out_seen, self.measured, self.slow_data = {}, {}, {}, None, {}
+        self.limits_t, self.limits_v = 0, None
         self.cache, self.cache_t, self.slow_t = {}, 0, -99.
         self.meter, self.known, self.flows, self.flow_lock = Meter(), {}, {}, threading.Lock()
         self.scan, self.detect = Scan(), Detect()
@@ -830,11 +831,24 @@ class App:
                 self.cache_t = now
             return dict(self.cache)
 
+    def limits(self):
+        """Pays acceptés ou refusés en entrée par la passerelle, relus toutes les dix minutes ; en cas d'échec, la dernière réponse reste."""
+        now = time.monotonic()
+        if now >= self.limits_t:
+            self.limits_t = now + 60        # échec : nouvel essai dans une minute
+            try:
+                g = self.actions.geo()
+                self.limits_v = {k: g[k] for k in ("allow", "countries")} if g and g["on"] and g["in"] else None
+                self.limits_t = now + 600
+            except Exception:
+                pass        # sans clé d'écriture ou si la passerelle ne répond pas : la page n'affirme rien de plus
+        return self.limits_v
+
     def slow(self):
         """Lectures longues de l'historique, hors du chemin de l'affichage."""
         net = self.net()["clients"]
         lan, hide = {c["ip"]: c for c in net if c["lan"] and c["ip"]}, {c["ip"] for c in net if (c["hidden"] or c["quiet"]) and c["ip"]}
-        out = {"outgoing": self.store.outgoing(lan)}
+        out = {"outgoing": self.store.outgoing(lan), "geo": self.limits()}
         for r in out["outgoing"]:
             if not r["b"]:
                 self.last_seen[lan[r["ip"]]["id"]] = r["t"]

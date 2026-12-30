@@ -4,7 +4,9 @@ import { h, icon, fill, sync, text } from "./dom.js";
 import { S, isp, nameOf, wanColor, client, api } from "./state.js";
 import { L, num, rate, bytes, date, ago, country, rule, port, hm, fault, way } from "./i18n.js";
 import { PANELS, seg } from "./panels.js";
-import { events, ownCols, device, traced } from "./table.js";
+import { events, ownCols, device, received } from "./table.js";
+import { traced } from "./look.js";
+import { boom } from "./boom.js";
 import { roll, stream } from "./canvas.js";
 import { world } from "./world.js";
 import { funny } from "./flowset.js";
@@ -153,15 +155,15 @@ const inbound = {
       const n = q => r.filter(q).reduce((a, x) => a + x.n, 0), u = k => new Set(r.map(x => x[k]).filter(Boolean)).size;
       fill(sum, tile(n(x => x.b), L("bloquées", "blocked"), ".no"), n(traced) > 0 && tile(n(traced), L("reçues, décision inconnue", "received, decision unknown")), tile(n(x => !x.b && !traced(x)), L("autorisées", "allowed"), ".ok"), tile(u("src"), L("adresses", "addresses")), u("cc") > 0 && tile(u("cc"), L("pays", "countries")), tile(u("p"), L("services visés", "services targeted")));
       const max = Math.max(...r.map(x => x.n));
-      sync(body, r.slice(0, 80), x => [x.src, x.pr, x.p, x.dst, x.b, x.redir].join("|"), x => {
+      sync(body, r.slice(0, 80), x => [x.src, x.pr, x.p, x.dst, x.b, x.redir, traced(x) && received(x)[0]].join("|"), x => {
         const e = h("tr" + (x.b ? ".b" : traced(x) ? ".tr" : ".a")); e.n = h("b"); e.g = h("i"); e.t = h("td.c-t");
-        e.append(h("td.c-v", h("span.tag" + (x.b ? ".no" : traced(x) ? "" : ".ok"), icon(x.b ? "stop" : traced(x) ? "in" : "check"), x.b ? L("Bloquée", "Blocked") : traced(x) ? L("Reçue", "Received") : L("Autorisée", "Allowed"))),
+        e.append(h("td.c-v", h("span.tag" + (x.b ? ".no" : traced(x) ? "" : ".ok"), { title: traced(x) ? received(x)[1] : "" }, icon(x.b ? "stop" : traced(x) ? "in" : "check"), x.b ? L("Bloquée", "Blocked") : traced(x) ? received(x)[0] : L("Autorisée", "Allowed"))),
           h("td.c-src", x.cc && flag(x.cc, true), x.cc && " ", h("button.lk", { type: "button", onclick: () => go({ q: x.src }) }, x.src), x.cc && h("span.n2", " " + country(x.cc))),
           h("td.c-svc", port(x.p, x.pr) || "–"), h("td.c-dst", client(x.dst) ? h("button.lk", { type: "button", onclick: () => device(x.dst) }, nameOf(x.dst) || x.dst) : nameOf(x.dst) || x.dst),
           h("td.c-why", rule(x.rule) || "–"), h("td.c-n", h("span.meter", e.g), e.n), e.t);
         return e;
-      }, (e, x) => { text(e.n, num(x.n)); e.n.parentElement.dataset.v = x.n; e.t.dataset.v = x.t; e.g.style.width = Math.max(3, x.n / max * 100) + "%"; text(e.t, hm(x.t)); e.t.title = L("Première : ", "First: ") + date(x.t0) + L(", dernière : ", ", last: ") + date(x.t); });
-      grid.resort();
+      }, (e, x) => { if (e.was && x.n > e.was) e.hot = x.b ? "no" : traced(x) ? "warn" : "in"; e.was = x.n; text(e.n, num(x.n)); e.n.parentElement.dataset.v = x.n; e.t.dataset.v = x.t; e.g.style.width = Math.max(3, x.n / max * 100) + "%"; text(e.t, hm(x.t)); e.t.title = L("Première : ", "First: ") + date(x.t0) + L(", dernière : ", ", last: ") + date(x.t); });
+      grid.resort(); boom(body);
     } };
   },
 };

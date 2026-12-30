@@ -788,6 +788,29 @@ class Journaux(Pass):
             self.gw.system.append({**base, "id": f"sys-{a}-{b}", "action": {"type": act}, "source": {"zoneId": a}, "destination": {"zoneId": b}})
         self.assertEqual(self.do("logs.set", **self.TO)["state"], "ok"); self.assertEqual({p for p in self.ticked() if "z-gw" in p}, {("z-out", "z-gw")})
 
+    def narrow(self, id, a, b, act, **k):
+        """Règle intégrée qui ne vise qu'une partie du trafic d'une paire de zones."""
+        p = {**self.BODY, "id": id, "name": id, "action": {"type": act}, "source": {"zoneId": a}, "destination": {"zoneId": b, "trafficFilter": {"type": "PORT"}},
+             "connectionStateFilter": [], "loggingEnabled": False, "metadata": {"origin": "SYSTEM_DEFINED"}, **k}
+        self.gw.system.insert(0, p); return p
+
+    def test_coche_les_regles_integrees_ciblees(self):
+        """« Allow Port Forward » et « Isolated Networks » : sans elles, on ne sait ni qui est entré ni ce qui est isolé."""
+        self.gw.zones.append({"id": "z-gw", "name": "Gateway", "networkIds": []})
+        self.narrow("Allow Port Forward NPM", "z-out", "z-in", "ALLOW"); self.narrow("Isolated Networks", "z-in", "z-iot", "BLOCK", metadata={"origin": "DERIVED"})
+        no = [self.narrow("Block Invalid Traffic", "z-out", "z-in", "BLOCK", connectionStateFilter=["INVALID"]), self.narrow("Allow mDNS", "z-in", "z-gw", "ALLOW"),
+              self.narrow("Allow DHCPv6", "z-out", "z-gw", "ALLOW"), self.narrow("Coupée", "z-out", "z-in", "ALLOW", enabled=False), self.narrow("Interne", "z-in", "z-iot", "ALLOW")]
+        s = self.seen(); self.assertEqual((s["rule", "Allow Port Forward NPM"], s["rule", "Isolated Networks"]), ("off", "off")); self.assertFalse({("rule", p["name"]) for p in no} & set(s))
+        was = copy.deepcopy(self.gw.system); e = self.do("logs.set", **self.TO); s = self.seen()
+        self.assertEqual((e["state"], s["rule", "Allow Port Forward NPM"], s["rule", "Isolated Networks"], self.act.logs()["n"], self.made()), ("ok", "ok", "ok", 0, []))
+        self.assertFalse(any(p["loggingEnabled"] for p in self.gw.system if p["id"] in {x["id"] for x in no}))
+        p = self.act.undo(e["id"], "x"); self.assertEqual(self.act.do(p["token"], "", "x")["state"], "ok"); self.assertEqual(self.gw.system, was)
+
+    def test_regle_integree_ciblee_refusee_reste_a_cocher_a_la_main(self):
+        self.narrow("Allow Port Forward NPM", "z-out", "z-in", "ALLOW"); self.gw.fixed = True; self.do("logs.set", **self.TO)
+        x = next(x for x in self.act.logs()["list"] if x["name"] == "Allow Port Forward NPM"); self.assertEqual((x["state"], x["why"]), ("manual", "locked"))
+        self.gw.fixed = False; self.gw.system[0]["loggingEnabled"] = True; self.assertEqual(self.seen()["rule", "Allow Port Forward NPM"], "ok")
+
     def test_ne_coche_pas_les_retours_ni_en_double(self):
         self.back(); self.rule("LOG - Sortie LAN", action={"type": "ALLOW"}, loggingEnabled=True)
         for p in self.gw.system: p.setdefault("loggingEnabled", False)
