@@ -353,6 +353,7 @@ const SECTIONS = {
       fs.push(a, u, m); return h("div.rule", a.el, u.el, m.el, h("div.acts", trial(k, c.channels[k].url, r), r));
     });
     const hour = (p, l) => field(p, l, { type: "number", min: 0, max: 23, unit: "h" });
+    const noise = field("alerts.noise", L("Scans bloqués venus d'Internet, page Menaces", "Blocked Internet scans, Threats page"), { opts: [["group", L("Regroupés", "Grouped")], ["list", L("Détaillés", "Detailed")], ["hide", L("Masqués", "Hidden")]], help: L("Les scans courants arrêtés par le pare-feu, ou limités aux ports que vous avez ouverts, ne sont jamais comptés comme des menaces.", "Common scans stopped by the firewall, or limited to the ports you opened, never count as threats.") });
     const group = field("alerts.group", L("Regrouper les alertes rapprochées", "Group alerts that come close together"), { type: "number", min: 0, max: 300, unit: "s", help: L("Attend ce délai pour réunir plusieurs alertes en un message. 0 : envoi immédiat. Le webhook reçoit toujours une alerte par envoi.", "Waits this long to put several alerts in one message. 0: send at once. The webhook always gets one alert per call.") });
     const calm = field("alerts.quiet.on", L("Heures calmes", "Quiet hours"), { type: "switch", help: L("Les alertes graves passent toujours. Les autres attendent la fin et arrivent ensemble ; un redémarrage de NetStat Ubi pendant ce temps les efface de l'envoi, pas de la page.", "Critical alerts always get through. The others wait until the end and arrive together; a restart of NetStat Ubi in the meantime drops the message, not the alerts in the page.") });
     const from = hour("alerts.quiet.from", L("De", "From")), to = hour("alerts.quiet.to", L("À", "To"));
@@ -361,14 +362,14 @@ const SECTIONS = {
     const day = field("alerts.weekly.day", L("Jour", "Day"), { opts: days.map((n, i) => [i, n]) }), at = hour("alerts.weekly.hour", L("Heure", "Time")), pick = day.get;
     day.get = () => +pick();
     const tongue = field("lang", L("Langue des messages", "Message language"), { value: S.conf.lang === "auto" ? cur() : S.conf.lang, opts: [["fr", "Français"], ["en", "English"]], help: L("Sert aussi de langue de départ aux appareils qui n'en ont pas choisi une.", "Also the starting language on devices that have not picked one.") });
-    fs.push(tongue, cool, snd, group, calm, from, to, week, day, at);
+    fs.push(noise, tongue, cool, snd, group, calm, from, to, week, day, at);
     const won = field("alerts.wall.on", L("Alerte plein écran", "Full-screen alert"), { type: "switch", help: L("Couvre les vues en mode écran mural. « J'ai vu » la retire de tous les écrans, l'alerte reste dans la liste.", "Covers the views in wall screen mode. “Acknowledge” removes it from every screen, the alert stays in the list.") });
     const wmin = field("alerts.wall.min", L("À partir de la gravité", "From severity"), { opts: [["bad", L("Grave", "Critical")], ["warn", L("Attention", "Warning")], ["info", L("Toutes les alertes", "Every alert")]] });
     const wsec = field("alerts.wall.secs", L("Durée d'affichage", "Time on screen"), { type: "number", min: 0, max: 3600, unit: "s", help: L("0 : jusqu'à la fin de l'alerte ou un appui sur « J'ai vu ».", "0: until the alert ends or someone presses “Acknowledge”.") });
     const wtry = h("button", { type: "button", onclick: () => sample(wmin.get()) }, icon("full"), L("Voir un essai ici", "Preview it here"));
     fs.push(won, wmin, wsec);
     const all = fs.map(f => ({ ...f, el: null }));
-    all[0].el = [h("h3", L("Quand prévenir", "When to alert")), rules, h("h3", L("Comment prévenir", "How to alert")), h("p.about", L("Les alertes s'affichent toujours dans la page. Pour être prévenu ailleurs, reliez un service.", "Alerts always show in the page. To be told elsewhere, connect a service.")), snd.el, tg, ch, h("h3", L("Rythme des messages", "Message timing")), tongue.el, cool.el, group.el, h("div.rule", calm.el, from.el, to.el), h("div.rule", week.el, day.el, at.el), h("h3", L("Écrans d'affichage", "Display screens")), won.el, wmin.el, wsec.el, h("div.acts", wtry)];
+    all[0].el = [h("h3", L("Quand prévenir", "When to alert")), rules, h("h3", L("Comment prévenir", "How to alert")), h("p.about", L("Les alertes s'affichent toujours dans la page. Pour être prévenu ailleurs, reliez un service.", "Alerts always show in the page. To be told elsewhere, connect a service.")), snd.el, tg, ch, h("h3", L("Rythme des messages", "Message timing")), tongue.el, cool.el, group.el, noise.el, h("div.rule", calm.el, from.el, to.el), h("div.rule", week.el, day.el, at.el), h("h3", L("Écrans d'affichage", "Display screens")), won.el, wmin.el, wsec.el, h("div.acts", wtry)];
     return { el: form(all, () => go("alerts")) };
   }],
   data: [() => L("Rythme et historique", "Refresh and history"), "pulse" , () => {

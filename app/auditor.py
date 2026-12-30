@@ -145,7 +145,7 @@ class Auditor:
                 "open": {s: sum(x["sev"] == s and "ok" not in x and x["k"] != "wait" for x in find) for s in ("bad", "warn", "info")},
                 "checked": len(seen) or None, "ports": sum(len(fresh(d, now)) for d in seen) if seen else None,
                 "dns": sum(r["b"] for r in hours) / dns if dns else None,
-                "threats": sum(r["last"] > (now - WEEK) * 1000 for r in threats)}
+                "threats": sum(r["last"] > (now - WEEK) * 1000 and r["sev"] != "info" for r in threats)}
 
     def state(self, checks):
         c = self.app.conf["audit"]

@@ -53,6 +53,7 @@ from .net import Client, HttpError, code
 from .packets.capture import Capture, No
 from .parse import incoming
 from .sources import AdGuard, Domains, Geo, HomeAssistant, Poller, Syslog
+from .noise import calm, digest, forwarded, home
 from .threats import Threats
 from .store import Store
 from .topology import build
@@ -130,7 +131,7 @@ class App:
         self.data, self.download, self.geo_lock = data, download, threading.Lock()
         self.isp, self.isp_log = {"t": 0, "w": []}, deque(maxlen=180)
         self.geo = Geo(next((p for n in ("dbip-country-lite.csv.gz", "dbip-country-lite.csv") if os.path.isfile(p := os.path.join(data, n))), None))
-        self.threats, self.threat_n = Threats(self.store), self.store.threat_count()
+        self.threats, self.threat_n, self.wanted_at = Threats(self.store), self.store.threat_count(), 0
         self.syslog = Syslog(self.store, self.domains, self.geo, threats=self.threats)
         self.notifier = Notifier(self.conf)
         self.alerts = Alerts(self.conf, self.store, self._notify)
@@ -917,6 +918,13 @@ class App:
         for k in t.limits:
             t.limits[k] = max(2, int(self.alerts.rule(k)["value"] or t.limits[k]))
         t.trust, t.normal = set(self.conf["alerts"]["normal"]), set(self.conf["intel"]["ok"])
+        if time.monotonic() >= self.wanted_at:
+            self.wanted_at = time.monotonic() + 600
+            src = self.source("unifi")
+            try:
+                t.expose(forwarded(src.rest("portforward")) if src else ())
+            except Exception:                   # passerelle muette : on garde les ports déjà connus
+                pass
         found = t.take()
         self.threat_n = self.store.threat_count()
         return found
@@ -946,7 +954,11 @@ class App:
     def threat_rows(self):
         names, rows = self.names(), self.store.threats()
         ips = {i for r in rows for i in (r["src"], r["data"].get("dst")) if i}
-        return {"rows": rows, "hosts": self.hosts(ips, names), "normal": [{"ip": i, "name": names.get(i, "")} for i in self.conf["alerts"]["normal"]],
+        hosts, mine = self.hosts(ips, names), {c["ip"] for c in self.net()["clients"]}
+        for r in rows:
+            r["noise"] = calm(r, lambda ip: home(ip) or ip in mine)
+        rows = [r for r in rows if not r["noise"] or r["last"] >= (time.time() - WEEK) * 1000]      # au-delà d'une semaine, le bruit n'apprend plus rien
+        return {"rows": rows, "hosts": hosts, "noise": digest([r for r in rows if r["noise"]], hosts), "show": self.conf["alerts"]["noise"], "normal": [{"ip": i, "name": names.get(i, "")} for i in self.conf["alerts"]["normal"]],
                 "ok": self.conf["intel"]["ok"], "inbound": self.threats.inbound, "on": bool(self.source("intel"))}
 
     # --- lecture ---
@@ -1635,9 +1647,10 @@ class Handler(BaseHTTPRequestHandler):
             app.update(b)
             return self._send(200, {"ok": True, "conf": app.conf.public()})
         if path == "/api/threat":
-            if type(b.get("i")) is not int or type(b.get("done")) is not bool:
+            l = b.get("i") if isinstance(b.get("i"), list) else [b.get("i")]
+            if not 0 < len(l) <= 300 or any(type(i) is not int for i in l) or type(b.get("done")) is not bool:
                 raise Bad("invalid", "i")
-            if not app.threats.done(b["i"], b["done"]):
+            if not app.threats.done(l, b["done"]):
                 raise Bad("not_found", "i")
             app.threat_n = app.store.threat_count()
             return self._send(200, {"ok": True})

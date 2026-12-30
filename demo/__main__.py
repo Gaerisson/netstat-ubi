@@ -49,6 +49,9 @@ def history(app, net, hours=24):
             ("c2", "192.0.2.23", "bad", 1, .4, 6, {"name": "198.51.100.77", "dst": "198.51.100.77", "dom": "", "port": 443, "blocked": 0, "missing": 0, "list": "feodo", "why": "QakBot", "date": time.strftime("%Y-%m-%d")}),
             ("malware", "192.0.2.25", "warn", 3, .1, 2, {"name": "telechargement.example", "dst": "", "dom": "telechargement.example", "port": 53, "blocked": 1, "missing": 0, "list": "urlhaus", "why": "malware_download", "date": time.strftime("%Y-%m-%d")}),
             ("beacon", "192.0.2.25", "warn", 5, 3, 1, {"name": "relais.example", "dst": "relais.example", "port": 443, "every": 600, "count": 36})]
+    for i in range(24):      # bruit de fond d'Internet : des robots, tous bloqués
+        a = f"{('198.51.100', '203.0.113')[i % 2]}.{100 + i * 3}"
+        seen.append(("ips", a, "info", 1 + i * 5, .1, 1 + i % 4, {"name": "ET SCAN Suspicious inbound", "dst": "", "port": (23, 22, 3389, 8080)[i % 4], "blocked": 1, "way": "in"}) if i % 3 else ("scan", a, "info", 1 + i * 5, .2, 12 + i, {"count": 12 + i, "ports": [22, 23, 445, 3389, 5900], "open": [], "way": "in"}))
     for kind, src, sev, h, long, n, d in seen:
         app.store.threat_put({"i": None, "kind": kind, "src": src, "sev": sev, "first": int((now - h * 3600) * 1000), "last": int((now - (h - long) * 3600) * 1000), "n": n, "data": d, "done": 0})
     app.threat_n = app.store.threat_count()

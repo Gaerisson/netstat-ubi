@@ -205,7 +205,7 @@ SCHEMA = {
     "wans": Map(_match(r"WAN[2-8]?"), {"name": _text(40), "iface": _match(r"[A-Za-z0-9_.-]{0,15}"), "down": _num(0, 100000), "up": _num(0, 100000)}),
     "devices": Map(_match(r"[0-9a-fA-F:.]{2,45}"), {"name": _text(60), "note": _note, "hidden": _bool, "quiet": _bool, "lan": _bool, "nocheck": _bool, "track": _bool, "type": _one("", *TYPES)}),
     "audit": {"on": _bool, "hour": _num(0, 23), "nets": _list(_net, 20), "every": _one(6, 12, 24, 168), "ports": _one("usual", "wide")},
-    "alerts": {"rules": Map(_match(r"[a-z0-9_]{2,20}"), RULE), "cooldown": _num(1, 1440), "sound": _bool, "normal": _list(_ip, 200),
+    "alerts": {"rules": Map(_match(r"[a-z0-9_]{2,20}"), RULE), "cooldown": _num(1, 1440), "sound": _bool, "noise": _one("group", "list", "hide"), "normal": _list(_ip, 200),
                "wall": {"on": _bool, "min": _sev, "secs": _num(0, 3600)},
                "quiet": {"on": _bool, "from": _num(0, 23), "to": _num(0, 23)}, "group": _num(0, 300),
                "weekly": {"on": _bool, "day": _num(0, 6), "hour": _num(0, 23)},
@@ -256,7 +256,7 @@ DEFAULT = {
     "syslog": {"senders": []}, "refresh": {"ui": 1, "unifi": 10, "adguard": 3, "isp": 2}, "keep": {"hours": 24, "mb": 1024},
     "wans": {}, "devices": {}, "plan": {"ranges": {}, "ok": {}}, "topo": {"nodes": {}, "links": {}}, "switches": {}, "overview": [], "views": [], "hosts": [],
     "audit": {"on": True, "hour": 3, "nets": [], "every": 24, "ports": "usual"},     # contrôles de sécurité réguliers : rien tant qu'aucun réseau n'est choisi
-    "alerts": {"rules": {}, "cooldown": 30, "sound": False, "normal": [], "wall": {"on": True, "min": "bad", "secs": 120},
+    "alerts": {"rules": {}, "cooldown": 30, "sound": False, "noise": "group", "normal": [], "wall": {"on": True, "min": "bad", "secs": 120},
                "quiet": {"on": False, "from": 22, "to": 7}, "group": 20, "weekly": {"on": False, "day": 0, "hour": 9},     # heures locales, lundi = 0
                "channels": {**{c: {"on": False, "url": "", "min": "info"} for c in ("ntfy", "discord", "webhook")},
                             "telegram": {"on": False, "token": "", "chat": "", "min": "info"}}},

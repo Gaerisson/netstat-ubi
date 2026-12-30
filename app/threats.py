@@ -7,6 +7,7 @@ import threading
 import time
 from collections import OrderedDict, deque
 from .habits import Habits
+from .noise import within
 from .risk import ADMIN, SHARE
 
 SCAN, SWEEP, MINUTE = 600, 300, 60          # fenêtres, en secondes
@@ -27,6 +28,7 @@ class Threats:
         self.open, self.dirty, self.new = OrderedDict(), {}, []
         self.known = OrderedDict()
         self.intel, self.normal, self.inbound = None, set(), 0      # listes (module facultatif), destinations admises, entrées venant d'une adresse listée
+        self.exposed = ()                   # ports ouverts exprès sur la passerelle : les atteindre n'a rien d'anormal
         self.habits = Habits(self)
         now = clock()
         try:
@@ -36,7 +38,7 @@ class Threats:
             pairs, self.quiet = (), now + 3600
         for k in pairs:
             self.known[k] = 1
-        for r in reversed(store.threats(OPEN)):
+        for r in sorted(store.threats(OPEN), key=lambda r: r["last"]):
             if r["kind"] == "risky":
                 self.known[r["src"], r["data"].get("dst"), r["data"].get("port")] = 1
             elif r["last"] / 1000 > now - GAP.get(r["kind"], DAY):
@@ -167,11 +169,29 @@ class Threats:
         if len(ports) >= self.limits["scan"]:
             opened = sorted({x[2] for x in q if x[3]})[:20]
             d = {"count": len(ports), "ports": sorted(ports)[:20], "open": opened, "way": way}
-            self._note("inner" if inner else "scan", src, "bad" if inner else "warn" if opened else "info", {**d, **({"dst": dst} if inner else {})}, now, len(q))
+            self._note("inner" if inner else "scan", src, "bad" if inner else self._weigh(opened), {**d, **({"dst": dst} if inner else {})}, now, len(q))
         elif len(dsts) >= self.limits["inner" if inner else "sweep"]:
             opened = [p] if any(x[3] for x in q if x[2] == p) else []
             d = {"count": len(dsts), "port": p, "open": opened, "way": way}
-            self._note("inner" if inner else "sweep", src, "bad" if inner else "warn" if opened else "info", d, now, len(q))
+            self._note("inner" if inner else "sweep", src, "bad" if inner else self._weigh(opened), d, now, len(q))
+
+    def _weigh(self, opened):
+        return "warn" if any(not within(p, self.exposed) for p in opened) else "info"
+
+    def expose(self, ranges):
+        """Retient les ports ouverts exprès ; un balayage déjà noté qui n'a atteint qu'eux redevient du bruit."""
+        with self.lock:
+            if ranges == self.exposed:
+                return
+            self.exposed = ranges
+            for r in self.open.values():
+                if r["kind"] in ("scan", "sweep") and r["sev"] == "warn" and self._weigh(r["data"].get("open", ())) == "info":
+                    r["sev"] = "info"
+                    self.dirty[id(r)] = r
+            self.new = [r for r in self.new if r["sev"] != "info"]
+            old = [r for r in self.store.threats() if r["kind"] in ("scan", "sweep") and r["sev"] == "warn" and self._weigh(r["data"].get("open", ())) == "info"]
+        for r in old:
+            self.store.threat_put({**r, "sev": "info"})
 
     def take(self):
         """Écrit les constats modifiés et rend ceux qui méritent une alerte."""
@@ -183,8 +203,9 @@ class Threats:
         return new
 
     def done(self, i, on):
+        ids = {i} if isinstance(i, int) else set(i)
         with self.lock:
             for r in self.open.values():
-                if r["i"] == i:
+                if r["i"] in ids:
                     r["done"] = int(on)
-        return self.store.threat_done(i, on)
+        return any([self.store.threat_done(x, on) for x in ids])

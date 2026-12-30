@@ -620,7 +620,7 @@ class Store:
         return self._read("select avg(closed-t) v from finding where closed>=? and ok is null", (int(since),))[0]["v"]
 
     def threats(self, limit=300):
-        rows = self._read("select * from threat order by last desc limit ?", (limit,))
+        rows = self._read("select * from threat order by sev='info',last desc limit ?", (limit,))
         return [{**r, "data": json.loads(r["data"])} for r in rows]
 
     def threat_count(self):
