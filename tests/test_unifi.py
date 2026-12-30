@@ -24,6 +24,11 @@ def api(dev=(GW, AP, SW), sta=(WIFI, WIRED)):
     return fetch
 
 
+def tests(u):
+    u.poll()
+    return [w["test"] for w in u.net["wans"]]
+
+
 class Honeypots(unittest.TestCase):
     def read(self, *rows):
         seen = []
@@ -207,8 +212,52 @@ class Shape(unittest.TestCase):
         a = u.fast(104.)[0]; self.assertEqual((a["down"], a["upl"]), (20.0, 1.0))          # compteur pas encore rafraîchi : dernière valeur gardée
         w["rx_bytes"] += 5_000_000; a = u.fast(106.)[0]; self.assertEqual(a["down"], 10.0)  # et le débit porte sur tout l'intervalle
         w["rx_bytes"] = 5; a = u.fast(108.)[0]; self.assertEqual(a["down"], 10.0)           # redémarrage : jamais de valeur négative
-        a = u.fast(130.)[0]; self.assertEqual(a["down"], 0.0)                               # vraiment au repos
-        w["up"] = False; a = u.fast(132.)[0]; self.assertEqual((a["up"], a["down"], a["lat"]), (False, None, None))
+        a = u.fast(130.)[0]; self.assertEqual(a["down"], 10.0)                              # la passerelle ne compte que toutes les 12 s environ
+        a = u.fast(150.)[0]; self.assertEqual(a["down"], 0.0)                               # vraiment au repos
+        w["up"] = False; a = u.fast(152.)[0]; self.assertEqual((a["up"], a["down"], a["lat"]), (False, None, None))
+
+    def test_live_isp_steady_traffic_never_drops_nor_peaks(self):
+        """Compteurs rafraîchis toutes les 12 s, lus toutes les 2 s : 10 Mbit/s restent 10 Mbit/s."""
+        dev = [json.loads(json.dumps(GW))]; u = Unifi("https://x", "k", fetch=api(dev)); w = dev[0]["wan1"]; w.update(rx_bytes=0, tx_bytes=0); u.poll(); seen = set()
+        for t in range(0, 122, 2):
+            w["rx_bytes"] = t // 12 * 12 * 1_250_000; seen.add(u.fast(100. + t)[0]["down"])
+        self.assertEqual(seen, {10.0})
+
+    def test_live_isp_waking_up_is_not_exaggerated(self):
+        dev = [json.loads(json.dumps(GW))]; u = Unifi("https://x", "k", fetch=api(dev)); w = dev[0]["wan1"]; w.update(rx_bytes=0, tx_bytes=0); u.poll()
+        idle = [u.fast(100. + t)[0]["down"] for t in range(0, 200, 2)]; self.assertEqual(set(idle[20:]), {0.0})     # au repos, sans rebond
+        w["rx_bytes"] = 12 * 1_250_000; self.assertTrue(0 < u.fast(300.)[0]["down"] <= 10.0)
+
+    def test_empty_speed_test_is_not_a_result(self):
+        gw = json.loads(json.dumps(GW)); gw["speedtest-status"] = {"xput_download": 0, "xput_upload": 0, "latency": 0, "rundate": 1800000000, "interface_name": "eth1"}
+        self.assertEqual(tests(Unifi("https://x", "k", fetch=api([gw]))), [None, None])
+
+    def test_speed_tests_come_from_the_history_too(self):
+        gw = json.loads(json.dumps(GW)); gw["speedtest-status"] = {}; f, asked = api([gw]), []
+        row = lambda **k: {"wan_networkgroup": "WAN", "download_mbps": 8000.4, "upload_mbps": 7000, "latency_ms": 3, "time": 1800000000000} | k
+        def run(*rows, box="speed_test", dev=gw):
+            def fetch(p):
+                asked.append(p)
+                return {box: {"data": list(rows)}} if "aggregated-dashboard" in p else api([dev])(p)
+            return tests(Unifi("https://x", "k", fetch=fetch))
+        good = {"down": 8000.4, "up": 7000.0, "ping": 3.0, "t": 1800000000}
+        self.assertEqual(run(row(), row(wan_networkgroup="WAN2", download_mbps=0, upload_mbps=0)), [good, None])
+        self.assertEqual(run(row(), box="speedtest"), [good, None])
+        self.assertEqual(run(row(time=1700000000), row()), [good, None])                                    # le plus récent
+        self.assertEqual(run(row(wan_networkgroup=None, interface_name="eth1"))[1], good)                   # rattaché par son interface
+        self.assertEqual(run(row(time=None))[0], good | {"t": None})
+        self.assertEqual(run(row(time=1700000000), dev=GW)[0]["down"], 900.5)                               # la passerelle en a un plus récent
+        for bad in ("x", None, {}, row(download_mbps="x", upload_mbps=None), row(wan_networkgroup="LAN")):
+            self.assertEqual(run(bad), [None, None])
+        self.assertTrue(any(p.startswith("/v2/api/site/default/aggregated-dashboard?") for p in asked))
+
+    def test_speed_test_history_is_optional_and_not_asked_again_at_once(self):
+        n = []
+        def fetch(p):
+            if "aggregated-dashboard" in p:
+                n.append(p); raise HttpError(404, "")
+            return api()(p)
+        u = Unifi("https://x", "k", fetch=fetch); u.poll(); self.assertEqual(tests(u)[0]["down"], 900.5); self.assertEqual(len(n), 1)
 
     def test_live_isp_after_a_pause_starts_from_the_gateway_value(self):
         dev = [json.loads(json.dumps(GW))]; u = Unifi("https://x", "k", fetch=api(dev)); w = dev[0]["wan1"]; w.update(rx_bytes=0, tx_bytes=0); u.poll(); u.fast(1.)

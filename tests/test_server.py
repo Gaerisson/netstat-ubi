@@ -468,7 +468,7 @@ class Topology(Web):
         self.assertNotIn("community", find); self.assertIn("Bureau", find["plain"]["names"])
         self.assertTrue(self.until(lambda: any(n["name"] == "Bureau" for n in self.part("topo")["nodes"])))
         self.js("POST", "/api/settings", {"switches": {"bureau": None}})
-        self.assertTrue(self.until(lambda: site.seen[-1] == ("GET", "/logout.cgi")))
+        self.assertTrue(self.until(lambda: site.seen[-1:] == [("GET", "/logout.cgi")]))
 
     def test_a_tool_runs_on_request_only(self):
         self.assertEqual(self.js("GET", "/api/tool")[1]["on"], False)

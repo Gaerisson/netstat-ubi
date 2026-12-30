@@ -421,6 +421,24 @@ class Ports(Pass):
         self.no("same", "port.resume", id=i)
         self.no("unknown", "port.pause", id="f" * 24)
 
+    def test_les_deux_formats_d_identifiant_sont_reconnus(self):
+        """Les passerelles récentes numérotent leurs ouvertures avec un UUID, les anciennes avec 24 caractères."""
+        for i in ("0a1b2c3d-1111-4222-8333-0123456789ab", "0a1b2c3d4e5f60718293a4b5"):
+            with self.subTest(id=i):
+                self.rule("443")["_id"] = i
+                self.assertEqual(self.do("port.pause", id=i)["state"], "ok")
+                self.assertFalse(self.rule("443")["enabled"])
+                self.assertEqual(self.do("port.resume", id=i)["state"], "ok")
+                e = self.do("port.close", id=i)
+                self.assertIsNone(self.rule("443"))
+                self.act.do(self.act.undo(e["id"], "")["token"], "", "")
+                self.assertTrue(self.rule("443")["enabled"])
+
+    def test_un_identifiant_inattendu_est_refuse_meme_s_il_existe(self):
+        for bad in ("../user/1", "0a1b2c3d-1111-4222-8333-0123456789ab/x", "0a1b2c3d11114222-8333-0123456789ab", "", 7, None):
+            self.rule("443")["_id"] = bad
+            self.no("unknown", "port.pause", id=bad)
+
     def test_fermer_puis_annuler_rend_la_meme_regle(self):
         old = {k: v for k, v in self.rule("443").items() if k != "_id"}
         e = self.do("port.close", id=self.rule("443")["_id"])

@@ -773,6 +773,7 @@ class Store:
     def close(self):
         self.flush(True)
         try:
-            self.db.close()
+            with self.dblock:       # jamais pendant qu'un autre fil s'en sert
+                self.db.close()
         except sqlite3.Error:
             pass

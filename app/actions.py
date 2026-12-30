@@ -54,6 +54,7 @@ class Lock:
             self.open.pop(self._id(tok), None)
 
 
+RULE_ID = re.compile(r"[0-9a-f]{24}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")     # identifiant d'une règle : l'ancien format, ou l'UUID des passerelles récentes
 ADMIN = {21, 22, 23, 135, 137, 138, 139, 161, 389, 445, 623, 1433, 2375, 2376, 3306, 3389, 5432, 5900, 5901, 5985, 5986, 6379, 6443, 8006, 8007, 8291, 8443, 9000, 9090, 9200, 9443, 10000, 11211, 27017}
 WANS = ("wan", "wan2", "both")
 NEED = {"dst_port", "fwd", "fwd_port", "proto", "enabled"}      # sans ces champs, le format des règles n'est pas celui que l'on connaît
@@ -512,7 +513,7 @@ class Actions(Logs):
 
     def _row(self, g, a):
         i = a.get("id")
-        r = next((r for r in g.read("rest/portforward") if r.get("_id") == i), None) if isinstance(i, str) and re.fullmatch(r"[0-9a-f]{24}", i) else None
+        r = next((r for r in g.read("rest/portforward") if r.get("_id") == i), None) if isinstance(i, str) and RULE_ID.fullmatch(i) else None
         if not r:
             raise Refus("unknown")
         d = _rule(r)

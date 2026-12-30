@@ -35,14 +35,15 @@ function ring(size = 64) {
 function ispCard(id) {
   const col = wanColor(id), name = h("h3"), who = h("span.n2"), st = h("span.st");
   const nums = { down: h("b"), upl: h("b"), lat: h("b"), avail: h("b") }, plot = h("div.stream"), ping = h("div.stream.ping");
+  const last = h("p.n2.tested");
   const cell = (k, ic, t) => h("div.big." + k, h("span", ic && icon(ic), t), nums[k]);
   const e = h("article.isp", { css: { "--c": col } }, h("header", h("div", name, who), st),
-    h("div.bigs", cell("down", "down", L("Réception", "Download")), cell("upl", "up", L("Envoi", "Upload")), cell("lat", "", "Ping"), cell("avail", "", L("Disponibilité", "Availability"))), plot, ping);
+    h("div.bigs", cell("down", "down", L("Réception", "Download")), cell("upl", "up", L("Envoi", "Upload")), cell("lat", "", "Ping"), cell("avail", "", L("Disponibilité", "Availability"))), plot, ping, last);
   const get = () => S.isph?.get(id) || [], color = id === "WAN" ? "w1" : "w2";
   let a, b;
   return { e, draw() {
     const w = isp(id); if (!w) return;
-    a ??= stream(plot, get, [{ i: 1, color, name: L("Réception", "Download") }, { i: 2, color, neg: true, name: L("Envoi", "Upload") }], { fmt: rate, label: L("Débit en direct", "Live traffic") });
+    a ??= stream(plot, get, [{ i: 1, color, name: L("Réception", "Download") }, { i: 2, color: "dns", neg: true, name: L("Envoi", "Upload") }], { fmt: rate, label: L("Débit en direct", "Live traffic") });
     b ??= stream(ping, get, [{ i: 3, color: "ac", name: "Ping" }], { fmt: v => num(v, 0) + " ms", floor: 20, label: L("Ping en direct", "Live ping") });
     text(name, w.name); text(who, w.isp || "");
     const s = w.up ? w.active ? "ok" : "idle" : "bad";
@@ -50,6 +51,10 @@ function ispCard(id) {
     e.classList.toggle("off", !w.up);
     roll(nums.down, w.up ? w.down ?? null : null, v => v == null ? "–" : rate(v)); roll(nums.upl, w.up ? w.upl ?? null : null, v => v == null ? "–" : rate(v));
     roll(nums.lat, w.up ? w.lat ?? null : null, ms); text(nums.avail, pct(w.avail));
+    const t = S.net?.wans?.find(x => x.id === id)?.test;
+    text(last, t ? L("Dernier test de débit : ", "Last speed test: ") + L(`réception ${rate(t.down)}, envoi ${rate(t.up)}`, `download ${rate(t.down)}, upload ${rate(t.up)}`) + (t.ping ? ", ping " + ms(t.ping) : "") + (t.t ? `, ${date(t.t * 1000)}` : "")
+      : w.up ? L("Aucun test de débit connu pour cet accès. Il se lance ou se programme dans UniFi.", "No known speed test for this connection. Run or schedule one in UniFi.") : "");
+    last.hidden = !last.textContent;
     a.kick(); b.kick();
   }, stop() { a?.stop(); b?.stop(); } };
 }

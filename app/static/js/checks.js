@@ -3,6 +3,7 @@ import { h, icon, fill, text, toast, dialog } from "./dom.js";
 import { S, api, save } from "./state.js";
 import { L, num, date, ago, port, fault } from "./i18n.js";
 import { spark } from "./charts.js";
+import { trend } from "./look.js";
 
 const since = s => ago(Math.max(0, Date.now() / 1000 - s)), s = n => n > 1 ? "s" : "";
 const none = () => L("pas encore mesuré", "not measured yet");
@@ -23,9 +24,10 @@ export function kpis(box, d) {
   const k = d.kpi, pts = k.trend.points, line = h("span");
   const tile = (ico, name, v, sub, tone, more) => h("div.kpi" + (tone ? "." + tone : ""), h("span.kn", icon(ico), name), h("b", v ?? "–"), h("span.n2", v == null ? none() : sub), more);
   const gap = pts.length > 1 ? Math.round(pts.at(-1)[1] - pts[0][1]) : null, open = k.open.bad + k.open.warn + k.open.info;
-  if (pts.length > 1) spark(line, pts.map(p => p[1]));
+  const curve = trend(pts.map(p => p[1]));
+  if (curve) spark(line, pts.map(p => p[1]));
   fill(box, h("h2", L("Indicateurs", "Indicators")), h("div.kpis",
-    tile("security", L("Évolution de la note", "Score trend"), gap == null ? null : (gap > 0 ? "+" : "") + num(gap), L("depuis 30 jours au plus", "over up to 30 days"), gap < 0 ? "warn" : "", line),
+    tile("security", L("Évolution de la note", "Score trend"), gap == null ? null : (gap > 0 ? "+" : "") + num(gap), L("depuis 30 jours au plus", "over up to 30 days"), gap < 0 ? "warn" : "", curve && line),
     tile("warn", L("Constats ouverts", "Open findings"), num(open), L(`${num(k.open.bad)} grave${s(k.open.bad)}, ${num(k.open.warn)} à corriger`, `${num(k.open.bad)} serious, ${num(k.open.warn)} to fix`), k.open.bad ? "bad" : k.open.warn ? "warn" : "ok"),
     tile("check", L("Délai de correction", "Time to fix"), k.fix == null ? null : span(k.fix), L("en moyenne, sur 30 jours", "on average, over 30 days")),
     tile("devices", L("Appareils vérifiés", "Devices checked"), k.checked == null ? null : `${num(k.checked)} / ${num(k.known)}`, L("depuis une semaine", "in the past week")),

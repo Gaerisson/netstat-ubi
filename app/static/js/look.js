@@ -25,3 +25,6 @@ export function speeds(nodes, clients) {
   const at = new Map((clients || []).map(c => [c.id, c.ip]));
   return new Map((nodes || []).filter(n => n.link?.speed && !n.link.wifi).map(n => [n.ip || at.get(n.id), n.link.speed]).filter(([ip]) => ip));
 }
+
+/** Une petite courbe ne se dessine qu'avec assez de points, et s'ils bougent : sinon ce n'est qu'un trait. */
+export const trend = v => v.length >= 5 && new Set(v).size > 1;

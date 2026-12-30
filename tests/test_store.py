@@ -1,4 +1,4 @@
-import os, sqlite3, tempfile, unittest
+import os, sqlite3, tempfile, threading, unittest
 from app.store import Store
 
 
@@ -344,6 +344,18 @@ class Audit(Base):
         self.now += 200 * 86400; self.st.purge()
         self.assertEqual((list(self.st.findings()), self.st.checks()), (["b"], {}))
 
+
+class Closing(unittest.TestCase):
+    def test_closing_waits_for_the_work_in_progress(self):
+        """Fermer la base pendant qu'un autre fil s'en sert fait planter Python lui-même."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            s = Store(os.path.join(d, "x.db"))
+            with s.dblock:
+                t = threading.Thread(target=s.close); t.start(); t.join(.3)
+                self.assertEqual(s.db.execute("select 1").fetchone(), (1,))
+            t.join(5); self.assertFalse(t.is_alive())
+            self.assertRaises(sqlite3.ProgrammingError, s.db.execute, "select 1")
+            s.purge()       # le fil d'écriture peut encore passer une fois : sans effet, sans erreur
 
 
 if __name__ == "__main__":

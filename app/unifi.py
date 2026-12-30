@@ -6,7 +6,8 @@ from .net import Client, HttpError
 AIR = 600       # les réseaux voisins changent peu : relus toutes les dix minutes
 RETRY = 3600    # une information facultative refusée n'est redemandée qu'une heure plus tard
 KNOWN = 600     # les noms et les notes des appareils connus sont relus toutes les dix minutes
-STILL = 10      # secondes sans changement des compteurs avant de conclure « aucun trafic »
+STILL = 30      # secondes sans changement des compteurs avant de conclure « aucun trafic » : la passerelle ne les rafraîchit que toutes les 12 s environ
+TESTS = 900     # les tests de débit sont rares : leur historique est relu tous les quarts d'heure
 GATEWAYS = ("udm", "uxg", "ucg", "ugw", "usg")
 BANDS = {"ng": "2.4", "na": "5", "6e": "6", "ad": "60"}
 
@@ -58,6 +59,7 @@ class Unifi:
         self.prints, self.prints_t, self.labels = None, -RETRY, {}
         self.users, self.users_t = {}, -KNOWN
         self.near, self.near_t = None, 0
+        self.runs, self.runs_t = [], 0
 
     def stale(self):
         """À appeler quand un nom ou une note vient d'être écrit : la table est relue au prochain relevé."""
@@ -99,7 +101,7 @@ class Unifi:
     def poll(self):
         devs, stas, health = self._get("device"), self._get("sta"), self._get("health")
         gw = next((d for d in devs if d.get("type") in GATEWAYS), {})
-        wans = self._wans(gw)
+        wans = self._tested(self._wans(gw))
         self.gw = _s(gw.get("mac"))
         self.ifaces = {i: w["id"] for w in wans for i in w["ifaces"]}
         aps = [self._ap(d) for d in devs if d.get("type") == "uap"]
@@ -190,21 +192,25 @@ class Unifi:
         now, out = time.monotonic() if now is None else now, []
         for w in self._wans(gw):
             down, upl, old = w["down"], w["upl"], self.base.get(w["id"])
-            if old and now - old[0] > 60:       # personne ne regardait : une moyenne aussi longue ne dirait rien
+            if old and now - old[5] > 60:       # personne ne regardait : une moyenne aussi longue ne dirait rien
                 old = None
             if not w["up"] or w["rx"] is None or w["tx"] is None:
                 self.base.pop(w["id"], None)
             else:
-                t, rx, tx, d0, u0 = old or (now, w["rx"], w["tx"], down, upl)
+                t, rx, tx, d0, u0, _ = old or (now, w["rx"], w["tx"], down, upl, now)
                 dt, drx, dtx = now - t, w["rx"] - rx, w["tx"] - tx
                 if old and (drx < 0 or dtx < 0 or dt <= 0):     # compteur remis à zéro : on repart d'ici
                     down, upl = d0, u0
-                elif old and not drx and not dtx and dt < STILL:  # pas encore rafraîchi par la passerelle
+                elif old and not drx and not dtx:       # pas encore rafraîchi par la passerelle, ou plus aucun trafic : l'heure du dernier changement reste
+                    if dt >= STILL:
+                        d0 = u0 = 0.
+                    self.base[w["id"]] = (t, rx, tx, d0, u0, now)
                     out.append(self._quick(w, d0, u0))
                     continue
                 elif old:
+                    dt = min(dt, STILL)                 # après un long repos, le volume ne date que du dernier rafraîchissement
                     down, upl = round(drx * 8e-6 / dt, 2), round(dtx * 8e-6 / dt, 2)
-                self.base[w["id"]] = (now, w["rx"], w["tx"], down, upl)
+                self.base[w["id"]] = (now, w["rx"], w["tx"], down, upl, now)
             out.append(self._quick(w, down, upl))
         return out
 
@@ -253,8 +259,31 @@ class Unifi:
         if test.get("rundate"):
             w = next((w for w in out if test.get("interface_name") in w["ifaces"]), next((w for w in out if w["active"]), None))
             if w:
-                w["test"] = {"down": num(test.get("xput_download")), "up": num(test.get("xput_upload")), "ping": num(test.get("latency")), "t": whole(test["rundate"])}
+                w["test"] = self._test(test.get("xput_download"), test.get("xput_upload"), test.get("latency"), test["rundate"])
         return out
+
+    @staticmethod
+    def _test(down, up, ping, t):
+        """Un test de débit, ou None s'il n'a rien mesuré (accès débranché, test interrompu)."""
+        down, up, t = num(down), num(up), whole(t)
+        return {"down": down, "up": up, "ping": num(ping) or None, "t": t // 1000 if t and t > 1e11 else t or None} if (down or 0) > 0 or (up or 0) > 0 else None
+
+    def _tested(self, wans):
+        """Complète le dernier test de chaque accès : la fiche de la passerelle n'en garde qu'un, tous accès confondus."""
+        if time.monotonic() >= self.runs_t:
+            try:
+                r = self.aside(f"/v2/api/site/{self.site}/aggregated-dashboard?historySeconds=86400")
+                self.runs = [x for k in ("speed_test", "speedtest") for x in _l(_d(r.get(k)).get("data"))]
+                self.runs_t = time.monotonic() + TESTS
+            except Exception:       # facultatif et non documenté : le relevé continue sans
+                self.runs_t = time.monotonic() + RETRY
+        for x in self.runs:
+            g = _s(x.get("wan_networkgroup")).upper()
+            w = next((w for w in wans if w["id"] == ("WAN" if g == "WAN1" else g)), None) if g else next((w for w in wans if x.get("interface_name") in w["ifaces"]), None)
+            t = self._test(x.get("download_mbps"), x.get("upload_mbps"), x.get("latency_ms"), x.get("time") or x.get("timestamp"))
+            if w and t and (not w["test"] or (t["t"] or 0) > (w["test"]["t"] or 0)):
+                w["test"] = t
+        return wans
 
     def _ap(self, d):
         width = {r.get("radio"): whole(r.get("ht")) for r in _l(d.get("radio_table"))}

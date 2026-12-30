@@ -18,7 +18,7 @@ class Gateway:
     def __init__(self, users=(), rules=(), devices=(), nets=NETS, base=None, official=True):
         self.lock, self.base, self.official = threading.RLock(), base, official
         self.ids = (f"{n:024x}" for n in itertools.count(0xa0))
-        self.rest = {"user": [{"_id": next(self.ids), **u} for u in users], "portforward": [{"_id": next(self.ids), **r} for r in rules], "networkconf": copy.deepcopy(list(nets)),
+        self.rest = {"user": [{"_id": next(self.ids), **u} for u in users], "portforward": [{"_id": str(uuid.UUID(next(self.ids).zfill(32))), **r} for r in rules], "networkconf": copy.deepcopy(list(nets)),
                      "firewallgroup": [{"_id": "g1", "name": "Amis", "group_type": "address-group", "group_members": ["203.0.113.7", "203.0.113.8"]}]}
         self.replies = set()                # couples de zones dont le retour passe déjà : l'option « autoriser le retour » y est refusée
         self.fixed = False                  # vrai : la passerelle refuse de toucher à ses règles intégrées

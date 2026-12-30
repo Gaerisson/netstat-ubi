@@ -63,6 +63,9 @@ class Look(unittest.TestCase):
         self.assertEqual((max(got), got[6], got[7]), (1, 0, 0))
         self.assertEqual(self.js("[bulk(50, 'same'), bulk(1, 'count') < bulk(50, 'count')]"), [0, True])
 
+    def test_a_trend_needs_enough_points_to_mean_something(self):
+        self.assertEqual(self.js("[[], [80, 82], [80, 80, 80, 80, 80, 80], [80, 81, 80, 82, 83]].map(trend)"), [False, False, False, True])
+
 
 if __name__ == "__main__":
     unittest.main()
