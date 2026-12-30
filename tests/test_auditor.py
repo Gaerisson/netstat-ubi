@@ -6,6 +6,7 @@ from unittest import mock
 from app import alerts
 from app.auditor import due
 from app.config import Bad, Config
+from app.modules import checks
 from tests.test_server import Web
 
 RES = {"open": [80], "login": [80], "secure": False, "old": {}, "expired": {}, "up": True, "fail": []}
@@ -24,6 +25,15 @@ class Due(unittest.TestCase):
 
     def test_midnight_is_crossed(self):
         self.assertTrue(due(self.at(1), self.at(23, 5, 13), 23)); self.assertFalse(due(self.at(1), self.at(23, 5, 14), 23))
+
+    def test_several_times_a_day_from_the_chosen_hour(self):
+        self.assertTrue(due(self.at(9), self.at(3, 1), 3, 6)); self.assertFalse(due(self.at(8, 59), self.at(3, 1), 3, 6))
+        self.assertTrue(due(self.at(2), self.at(15, 1, 14), 3, 6)); self.assertFalse(due(self.at(2), self.at(21, 1, 14), 3, 6))
+        self.assertTrue(due(self.at(15), self.at(3, 1), 3, 12))
+
+    def test_once_a_week_and_a_missed_one_waits_for_the_next_night(self):
+        self.assertFalse(due(self.at(3), self.at(3, 1, 9), 3, 168)); self.assertTrue(due(self.at(3), self.at(3, 1, 8), 3, 168))
+        self.assertFalse(due(self.at(14), self.at(3, 1, 8), 3, 168)); self.assertTrue(due(self.at(4), self.at(3, 1, 2), 3, 168))
 
 
 class Nightly(Web):
@@ -157,6 +167,23 @@ class Nightly(Web):
         while not self.audit()["run"]["last"] and time.time() < end: time.sleep(.02)
         self.assertEqual(len(self.seen), 2); self.app.auditor.step(); time.sleep(.1); self.assertEqual(len(self.seen), 2)
 
+    def test_the_wider_list_is_used_only_when_asked(self):
+        got = []
+        self.app.auditor.checks.probe = lambda ip, pace=None, ports=None: got.append(ports) or dict(RES)
+        self.nets(); self.run_(); self.nets(ports="wide"); self.run_()
+        self.assertEqual(got, [None, None, checks.WIDE, checks.WIDE])
+        self.assertEqual(self.audit()["run"]["ports"], "wide")
+
+    def test_open_ports_are_listed_by_device(self):
+        self.assertEqual(self.js("GET", "/api/opened")[1]["rows"], {})
+        self.nets(); self.run_()
+        r = self.js("GET", "/api/opened")[1]
+        self.assertEqual(sorted(r["rows"]), [self.A, self.B]); self.assertEqual(r["run"]["on"], False)
+        self.assertEqual((r["rows"][self.A]["open"], r["rows"][self.A]["new"], r["rows"][self.A]["up"]), ([80], [], True))
+        self.app.auditor.checks.probe = lambda ip, pace=None: {**RES, "open": [22, 80]}
+        time.sleep(1.1); self.run_({"id": self.A})
+        self.assertEqual(self.js("GET", "/api/opened")[1]["rows"][self.A]["new"], [22])
+
     def test_off_means_off(self):
         self.nets(hour=time.localtime().tm_hour, on=False); self.app.auditor.step(); time.sleep(.1); self.assertEqual(self.seen, [])
 
@@ -170,10 +197,12 @@ class Settings(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             c = Config(os.path.join(d, "c.json")); c.update({"audit": {"nets": ["192.168.7.4/24"], "hour": 5}})
-            self.assertEqual(c["audit"], {"on": True, "hour": 5, "nets": ["192.168.7.0/24"]})
+            self.assertEqual(c["audit"], {"on": True, "hour": 5, "nets": ["192.168.7.0/24"], "every": 24, "ports": "usual"})
             for n in ("8.8.8.0/24", "10.0.0.0/8", "x"):
                 with self.assertRaises(Bad): c.update({"audit": {"nets": [n]}})
-            with self.assertRaises(Bad): c.update({"audit": {"hour": 24}})
+            for x in ({"hour": 24}, {"every": 1}, {"every": "24"}, {"ports": "all"}):
+                with self.assertRaises(Bad): c.update({"audit": x})
+            c.update({"audit": {"every": 168, "ports": "wide"}}); self.assertEqual((c["audit"]["every"], c["audit"]["ports"]), (168, "wide"))
 
 
 if __name__ == "__main__":

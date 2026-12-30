@@ -1,7 +1,8 @@
 // Les panneaux que l'on peut assembler dans une vue. Chacun rend { on, draw, stop }.
 import { h, icon, fill, sync, text } from "./dom.js";
 import { S, api, nameOf, wanColor, alertData, match } from "./state.js";
-import { L, num, rate, date, country, rule, port, alertText } from "./i18n.js";
+import { L, num, rate, date, country, rule, alertText } from "./i18n.js";
+import { port } from "./doors.js";
 import { pulse, lines, heat, bars, gauge, spark, key } from "./charts.js";
 import { flow } from "./flow.js";
 import { legend, gear, funny } from "./flowset.js";

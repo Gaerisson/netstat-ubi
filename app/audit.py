@@ -3,7 +3,7 @@
 Un constat : nature « k », gravité « sev » (info, warn, bad) et de quoi le retrouver. Les textes sont dans l'interface.
 """
 from . import factory
-from .modules.checks import DATA, REMOTE, TELNET
+from .modules.checks import DATA, PORTS, REMOTE, TELNET
 
 ORDER = {"bad": 0, "warn": 1, "info": 2}
 COST = {"bad": 20, "warn": 7, "info": 1}
@@ -11,6 +11,7 @@ KIND = {"3clear": ("clear", "bad"), "2clear": ("clear", "warn"), "3share": ("sha
 CERT = 14       # jours restants sous lesquels un certificat aurait déjà dû être renouvelé
 DAY = 86400
 WEEK = 7 * DAY
+STALE = WEEK + DAY // 2        # un passage par semaine, plus le temps de le finir
 WORSE = 4       # le deuxième appareil dans le même cas pèse quatre fois moins que le premier
 LOCAL = {"telnet", "web", "tls", "late", "desk", "base", "newport", "factory"}
 STATE = {"nolog", "wait", "threat"}     # se règlent ailleurs : ni acceptés, ni comptés dans le délai de correction
@@ -84,19 +85,22 @@ def merge(old, new, now):
     if not new or not new["up"]:
         return {**old, "up": False, "tried": now}
     now, fail = int(now), list(new["fail"])
-    opened = set(new["open"]) | (set(old.get("open", [])) if "ports" in fail else set())
+    wide, was = bool(new.get("wide")), bool(old.get("wide"))
+    asked = lambda p: wide or int(p) in PORTS
+    opened = set(new["open"]) | ({p for p in old.get("open", []) if asked(p)} if "ports" in fail else set())
     keep = lambda k, step: {**({p: v for p, v in old.get(k, {}).items() if int(p) in opened} if step in fail else {}),
                             **{str(p): v for p, v in new[k].items()}}
-    ports = {p: list(v) for p, v in old.get("ports", {}).items()}       # port : [vu ouvert depuis, fermé depuis ou 0]
+    ports = {p: list(v) for p, v in old.get("ports", {}).items() if asked(p)}       # port : [vu ouvert depuis, fermé depuis ou 0]
     for p in map(str, sorted(opened)):
-        ports[p] = [ports[p][0] if p in ports else now, 0]
+        # Un port qu'on n'avait jamais regardé n'est pas « nouveau » : il était peut-être ouvert depuis toujours.
+        ports[p] = [ports[p][0] if p in ports else now if was or int(p) in PORTS else old.get("first", now), 0]
     for p, v in list(ports.items()):
         if int(p) not in opened:
             v[1] = v[1] or now
             if now - v[1] > WEEK:
                 del ports[p]
     web = "web" in fail
-    return {"up": True, "tried": now, "seen": now, "first": old.get("first", now), "open": sorted(opened), "fail": fail, "ports": ports,
+    return {"up": True, "tried": now, "seen": now, "first": old.get("first", now), "open": sorted(opened), "wide": wide, "fail": fail, "ports": ports,
             "login": sorted(set(new["login"]) | ({p for p in old.get("login", []) if p in opened} if web else set())),
             "secure": new["secure"] or (web and old.get("secure", False)), "old": keep("old", "tls"), "expired": keep("expired", "cert")}
 
@@ -111,7 +115,7 @@ def local(checks, clients, now):
     l = []
     for c in clients:
         d = checks.get(c["id"]) or {}
-        if not d.get("seen") or now - d["seen"] > WEEK:
+        if not d.get("seen") or now - d["seen"] > STALE:
             continue
         add = lambda k, sev, **more: l.append({"k": k, "sev": sev, "id": c["id"], "ip": c["ip"], "name": c["name"], "t": d["seen"],
                                                "stale": not d["up"] or bool(d["fail"]), **more})

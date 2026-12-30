@@ -6,7 +6,7 @@ import ipaddress
 import time
 
 from .alerts import FOUND, Notifier, slot
-from .audit import DAY, STATE, WEEK, fresh, merge
+from .audit import DAY, STALE, STATE, WEEK, fresh, merge
 from .modules import checks
 
 LATE = 6 * 3600     # une nuit manquée se rattrape le matin, pas en pleine journée
@@ -18,12 +18,14 @@ class Skip(Exception):
     """Contrôle refusé ; le premier argument est le code donné à l'écran."""
 
 
-def due(now, last, hour):
-    """Le passage de la nuit est-il à faire ? `last` : début du dernier."""
+def due(now, last, hour, every=24):
+    """Un passage est-il à faire ? `last` : début du dernier ; toutes les `every` heures, à partir de `hour`."""
     t = time.localtime(now)
     at = lambda back: time.mktime((t.tm_year, t.tm_mon, t.tm_mday - back, hour, 0, 0, 0, 0, -1))
     s = at(0) if at(0) <= now else at(1)
-    return last < s and now - s < LATE
+    if every < 24:
+        s += (now - s) // (every * 3600) * every * 3600
+    return last < s - max(0, every - 24) * 3600 and now - s < LATE
 
 
 class Auditor:
@@ -70,7 +72,7 @@ class Auditor:
                 st.check_put(GATE, {"upnp": self._gate(traps)})     # adresse qui a répondu, "" si aucune
                 st.check_put(RUN, {"at": int(t), "n": len(l)})
             self.tracked = 0        # le suivi reprend au prochain tour
-        ok = self.checks.start([(c["id"], c["ip"]) for c in l], each, None if who else end)
+        ok = self.checks.start([(c["id"], c["ip"]) for c in l], each, None if who else end, **({"ports": checks.WIDE} if self.app.conf["audit"]["ports"] == "wide" else {}))
         if ok and who is None:
             self.tried = t
         return ok
@@ -88,7 +90,7 @@ class Auditor:
     def step(self):
         now, c = time.time(), self.app.conf["audit"]
         last = (self.app.store.checks().get(RUN) or {}).get("at", 0)
-        if c["on"] and c["nets"] and not self.checks.on and due(now, max(last, self.tried), c["hour"]):
+        if c["on"] and c["nets"] and not self.checks.on and due(now, max(last, self.tried), c["hour"], c["every"]):
             try:
                 self.start()
             except Skip:
@@ -138,7 +140,7 @@ class Auditor:
         now, st = time.time(), self.app.store
         hours = [r for r in st.hours() if r["k"] == "dns" and r["h"] > now // 3600 - 24]
         dns, l = sum(r["a"] + r["b"] for r in hours), [c for c in clients if c["ip"]]
-        seen = [d for c in l if (d := checks.get(c["id"])) and now - d.get("seen", 0) < WEEK]
+        seen = [d for c in l if (d := checks.get(c["id"])) and now - d.get("seen", 0) < STALE]
         return {"trend": st.series("score", 30 * DAY, 30), "fix": st.mean_fix(now - 30 * DAY), "known": len(l),
                 "open": {s: sum(x["sev"] == s and "ok" not in x and x["k"] != "wait" for x in find) for s in ("bad", "warn", "info")},
                 "checked": len(seen) or None, "ports": sum(len(fresh(d, now)) for d in seen) if seen else None,
@@ -147,4 +149,10 @@ class Auditor:
 
     def state(self, checks):
         c = self.app.conf["audit"]
-        return {**self.checks.state(), "last": (checks.get(RUN) or {}).get("at"), "night": c["on"], "hour": c["hour"], "nets": c["nets"]}
+        return {**self.checks.state(), "last": (checks.get(RUN) or {}).get("at"), "night": c["on"], "hour": c["hour"], "every": c["every"], "ports": c["ports"], "nets": c["nets"]}
+
+    def opened(self):
+        """Ports trouvés ouverts sur chaque appareil déjà contrôlé."""
+        l, now = self.app.store.checks(), time.time()
+        rows = {i: {"open": d["open"], "new": fresh(d, now), "seen": d["seen"], "up": d["up"]} for i, d in l.items() if d.get("seen")}
+        return {"rows": rows, "run": self.state(l)}

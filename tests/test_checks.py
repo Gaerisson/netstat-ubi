@@ -119,6 +119,10 @@ class Probe(unittest.TestCase):
         self.assertFalse(set(checks.PORTS) & set(MUTE))
         self.assertLess(len(checks.PORTS), 40)
 
+    def test_the_wider_list_adds_to_the_usual_one_and_spares_printers(self):
+        self.assertTrue(set(checks.PORTS) < set(checks.WIDE)); self.assertFalse(set(checks.WIDE) & set(MUTE))
+        self.assertLess(len(checks.WIDE), 100)
+
 
 class Upnp(unittest.TestCase):
     def test_an_answer_means_active_and_silence_means_none_seen(self):

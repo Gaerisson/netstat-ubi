@@ -1210,6 +1210,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, app.threat_rows())
         if u.path == "/api/audit":
             return self._send(200, app.audit())
+        if u.path == "/api/opened":
+            return self._send(200, app.auditor.opened())
         if u.path == "/api/check":
             return self._send(200, {"run": app.auditor.checks.state(), "check": app.store.checks().get(p.get("id", [""])[0])})
         if u.path == "/api/modules":

@@ -22,8 +22,6 @@ export const ago = sec => sec == null ? "–" : sec < 60 ? nf(sec, 0) + " s" : s
 let countries;
 export const country = cc => { try { countries ||= new Intl.DisplayNames([lang], { type: "region" }); return countries.of(cc) || cc; } catch { return cc; } };
 
-const PORTS = { 20: "FTP", 21: "FTP", 22: "SSH", 23: "Telnet", 25: "SMTP", 53: "DNS", 80: "HTTP", 110: "POP3", 123: "NTP", 143: "IMAP", 161: "SNMP", 443: "HTTPS", 445: "SMB", 465: "SMTPS", 587: "SMTP", 853: "DNS TLS", 993: "IMAPS", 995: "POP3S", 1194: "OpenVPN", 1433: "SQL Server", 1883: "MQTT", 1900: "UPnP", 3306: "MySQL", 3389: "RDP", 3478: "STUN", 5060: "SIP", 5228: "Google Push", 5223: "Apple Push", 5353: "mDNS", 5432: "PostgreSQL", 5900: "VNC", 6379: "Redis", 6881: "BitTorrent", 7547: "TR-069", 8080: "HTTP", 8443: "HTTPS", 8883: "MQTT TLS", 27015: "Steam", 51820: "WireGuard" };
-export const port = p => p ? PORTS[p] ? `${PORTS[p]} ${p}` : String(p) : "";
 export const rule = r => ({ "dns:list": L("Liste de blocage", "Blocklist"), "dns:service": L("Service bloqué", "Blocked service"), "dns:parental": L("Contrôle parental", "Parental control"), "dns:danger": L("Site dangereux", "Dangerous site"), "dns:invalid": L("Requête invalide", "Invalid query"), "dns:ok": L("Résolu", "Resolved") })[r] || r;
 export const way = k => ({ out: L("Sortant", "Outbound"), in: L("Entrant", "Inbound"), lan: L("Interne", "Internal"), dns: "DNS" })[k] || k;
 export const fault = (c, by) => by ? `${fault(c)} (${by})` : !c ? "" : ({

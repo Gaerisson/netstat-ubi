@@ -1,7 +1,8 @@
 // Sécurité : une note, ce qu'il faut corriger d'abord, et ce que le pare-feu laisse vraiment entrer.
 import { h, icon, fill } from "../dom.js";
 import { on, api } from "../state.js";
-import { L, num, ago, port, country } from "../i18n.js";
+import { L, num, ago, country } from "../i18n.js";
+import { port } from "../doors.js";
 import { flag } from "../flags.js";
 import { device } from "../table.js";
 import { kpis, runner, accepted, choices, local } from "../checks.js";

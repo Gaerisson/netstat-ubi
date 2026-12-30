@@ -4,6 +4,7 @@ import { S, save } from "./state.js";
 import { L, num, fault } from "./i18n.js";
 import { TYPES, typeName } from "./marks.js";
 import { load } from "./actions.js";
+import { spans } from "./cells.js";
 import { ask } from "./pages/settings.js";
 
 const put = async (p, said) => { await save({ plan: p }); toast(said); await load().catch(() => {}); };
@@ -25,17 +26,28 @@ function edit(n, r) {
     h("div.acts", h("button.pri", { type: "submit" }, L("Enregistrer", "Save")), r && h("button.danger", { type: "button", onclick: () => { d.close(); ask(L("Retirer cette plage ?", "Remove this range?"), L("Seul le plan change : aucun appareil ne change d'adresse.", "Only the plan changes: no device changes address."), L("Retirer", "Remove"), () => put({ ranges: { [key]: null } }, L("Plage retirée", "Range removed"))); } }, L("Retirer", "Remove")))));
 }
 
-/** Plages d'un réseau, avec leur occupation. */
 /** Une plage survolée ressort dans la grille des adresses du même réseau. */
 function light(e, i) {
   for (const c of e.currentTarget.closest(".panel")?.querySelectorAll(".agrid > *") || []) c.classList.toggle("dim", i !== null && +c.dataset.z !== i);
 }
 
-export const ranges = n => h("section.plan",
+const hue = i => i < 8 ? ".z" + i : ".zx";
+
+/** Le réseau d'un bout à l'autre : chaque plage à sa place, remplie selon son occupation. */
+const strip = (n, l) => { const [a, b] = [n.subnet.split("/")[0], +n.subnet.split("/")[1]]; return h("div.pstrip",
+  h("div.pbar", l.map(x => { const r = n.ranges[x.i], t = `${r.name}, ${r.from} – ${r.to}, ${L(`${num(x.used)} sur ${num(x.size)} utilisées`, `${num(x.used)} of ${num(x.size)} in use`)}`;
+    return h("button" + hue(x.i), { type: "button", title: t, "aria-label": t, css: { "--at": x.at + "%", "--w": x.w + "%", "--p": x.pct + "%" }, onclick: () => edit(n, r), onpointerenter: e => light(e, x.i), onpointerleave: e => light(e, null) }, h("i"), x.w > 7 && h("span", r.name)); })),
+  h("p.num", h("span", a), h("span", L("tout le réseau", "whole network") + `, /${b}`))); };
+
+/** Plages d'un réseau, avec leur occupation. */
+export const ranges = (n, l = spans(n)) => h("section.plan",
   h("header.nhead", h("h3", L("Plan d'adressage", "Address plan")), h("button", { type: "button", onclick: () => edit(n) }, icon("plus"), L("Ajouter une plage", "Add a range"))),
-  n.ranges.length ? h("ul", n.ranges.map((r, i) => h("li" + (i < 8 ? ".z" + i : ".zx"), { onpointerenter: e => light(e, i), onpointerleave: e => light(e, null) }, h("button", { type: "button", onclick: () => edit(n, r) },
+  l.length > 0 && strip(n, l),
+  n.ranges.length ? h("ul", n.ranges.map((r, i) => [r, i, l.find(x => x.i === i), n.rows.filter(d => d.plan?.st === "out" && d.plan.in === r.id).length]).map(([r, i, x, bad]) => h("li" + hue(i), { onpointerenter: e => light(e, i), onpointerleave: e => light(e, null) }, h("button", { type: "button", onclick: () => edit(n, r) },
     h("b.zd", r.name), h("span.num", `${r.from} – ${r.to}`), h("small", r.types.length ? r.types.map(typeName).join(", ") : L("Tous les types", "All types")),
-    h("small" + (r.left ? "" : ".full"), r.left ? L(`${num(r.dev)} appareil(s), ${num(r.left)} adresse(s) libre(s)`, `${num(r.dev)} device(s), ${num(r.left)} free address(es)`) : L("Plage pleine", "Range full")),
+    x && h("span.occ" + (r.left ? "" : ".full"), { css: { "--p": x.pct + "%" } }, h("i")),
+    x && h("small", h("b.num", `${num(x.used)} / ${num(x.size)}`), " ", L(`utilisées (${x.pct} %)`, `in use (${x.pct}%)`), !r.left && x.size > 1 && h("span.full", L(", plage pleine", ", range full"))),
+    bad > 0 && h("small.bad", icon("warn"), bad > 1 ? L(`${num(bad)} appareils pas à leur place`, `${num(bad)} devices out of place`) : L("1 appareil pas à sa place", "1 device out of place")),
     r.free.length > 0 && h("small.num", L("Prochaines libres : ", "Next free: ") + r.free.slice(0, 3).join(", "))))))
     : h("p.about", L("Donnez un nom à des plages (serveurs, caméras…) pour voir les appareils qui ne sont pas à leur place.", "Name ranges (servers, cameras…) to see which devices are out of place.")));
 

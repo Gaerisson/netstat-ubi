@@ -1,7 +1,8 @@
 // Carte plein cadre, en trois visuels : le monde (et, au clic, tout ce qui a été enregistré avec un pays), les flux en direct, le réseau.
 import { h, fill, icon, text } from "../dom.js";
 import { on, api, nameOf, client } from "../state.js";
-import { L, num, date, country, port, fault, way } from "../i18n.js";
+import { L, num, date, country, fault, way } from "../i18n.js";
+import { port } from "../doors.js";
 import { WIDGETS } from "../widgets.js";
 import { RANGES, seg } from "../panels.js";
 import { bars } from "../charts.js";

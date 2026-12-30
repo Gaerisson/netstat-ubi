@@ -1,7 +1,9 @@
 // Vérification de la sécurité des appareils : indicateurs, lancement, réglages, constats acceptés et section de la fiche d'un appareil.
 import { h, icon, fill, text, toast, dialog } from "./dom.js";
 import { S, api, save } from "./state.js";
-import { L, num, date, ago, port, fault } from "./i18n.js";
+import { L, num, date, ago, fault } from "./i18n.js";
+import { port } from "./doors.js";
+import { badges } from "./badges.js";
 import { spark } from "./charts.js";
 import { trend } from "./look.js";
 
@@ -11,7 +13,7 @@ const said = x => x.code === "busy" ? L("Une vérification est déjà en cours",
 const span = t => t < 86400 ? ago(t) : L(`${num(t / 86400)} jour${s(Math.round(t / 86400))}`, `${num(t / 86400)} day${s(Math.round(t / 86400))}`);
 
 /** Demande une vérification ; si les adresses pièges sont inconnues, l'accord est demandé d'abord. */
-async function launch(body, done, failed) {
+export async function launch(body, done, failed) {
   try { await api("check", body); done(); } catch (x) {
     if (x.code !== "honeypot_unknown") return failed(said(x));
     const { ask } = await import("./pages/settings.js");
@@ -37,21 +39,30 @@ export function kpis(box, d) {
 }
 
 /** Réglage : quels réseaux, chaque nuit ou non, à quelle heure. */
-async function settings(done) {
+const EVERY = () => ({ 6: L("Toutes les 6 heures", "Every 6 hours"), 12: L("Toutes les 12 heures", "Every 12 hours"), 24: L("Chaque jour", "Every day"), 168: L("Chaque semaine", "Every week") });
+export const rhythm = r => !r.night ? L("Seulement à la demande.", "On demand only.") : `${EVERY()[r.every] || EVERY()[24]}${r.every < 24 ? L(`, à partir de ${r.hour} h.`, `, from ${r.hour}:00.`) : L(` à ${r.hour} h.`, ` at ${r.hour}:00.`)}`;
+/** Réglages du contrôle automatique : réseaux, fréquence, heure et ports essayés. */
+export async function settings(done) {
   const { here } = await import("./detect.js"), c = S.conf.audit;
   const nets = h("textarea", { rows: 3, spellcheck: false, placeholder: "192.168.1.0/24" }), night = h("input", { type: "checkbox", checked: c.on }), err = h("p.err", { role: "alert" });
   const hour = h("select", Array.from({ length: 24 }, (_, i) => h("option", { value: i, selected: i === c.hour }, `${i} h`)));
+  const every = h("select", Object.entries(EVERY()).map(([k, n]) => h("option", { value: k, selected: +k === c.every }, n)));
+  const wide = h("select", [["usual", L("Les plus courants (rapide)", "The most common (fast)")], ["wide", L("Une liste élargie (plus long)", "A wider list (slower)")]].map(([k, n]) => h("option", { value: k, selected: k === c.ports }, n)));
+  const when = h("div.when", h("label", L("Fréquence", "How often"), every), h("label", L("Heure de départ", "Start time"), hour)), dim = () => { when.hidden = !night.checked; };
+  night.addEventListener("change", dim); dim();
   nets.value = (c.nets.length ? c.nets : [here()].filter(Boolean)).join("\n");
   const d = dialog(L("Vérification des appareils", "Device checks"), h("form.devset", { onsubmit: async e => {
     e.preventDefault(); text(err, "");
-    try { await save({ audit: { on: night.checked, hour: +hour.value, nets: nets.value.split(/[\s,;]+/).filter(Boolean) } }); } catch (x) {
+    try { await save({ audit: { on: night.checked, hour: +hour.value, every: +every.value, ports: wide.value, nets: nets.value.split(/[\s,;]+/).filter(Boolean) } }); } catch (x) {
       return text(err, x.code === "invalid" ? L("Indiquez des réseaux privés, par exemple 192.168.1.0/24.", "Enter private networks, for example 192.168.1.0/24.") : fault(x.code));
     }
     d.close(); toast(L("Enregistré", "Saved")); done();
   } },
   h("p.about", L("NetStat regarde quels services répondent sur chaque appareil présent, si leurs pages de connexion sont chiffrées et si leurs certificats sont valables. Il n'essaie aucun mot de passe et ne touche pas aux adresses pièges.", "NetStat looks at which services answer on each connected device, whether sign-in pages are encrypted and whether certificates are valid. It tries no password and leaves decoy addresses alone.")),
   h("label", L("Réseaux à vérifier, un par ligne", "Networks to check, one per line"), nets),
-  h("label.sw", night, h("span", h("b", L("Vérifier chaque nuit", "Check every night")))), h("label", L("Heure", "Time"), hour),
+  h("label", L("Ports essayés", "Ports tried"), wide),
+  h("label.sw", night, h("span", h("b", L("Vérifier automatiquement", "Check automatically")), h("small", L("Les appareils sont contrôlés l'un après l'autre, à un rythme limité.", "Devices are checked one after another, at a limited pace.")))), when,
+  h("p.hint", L("Pour laisser un appareil de côté, ouvrez sa fiche et cochez « Ne pas vérifier sa sécurité ».", "To leave a device out, open its sheet and tick “Do not check its security”.")),
   err, h("div.acts", h("button", { type: "submit" }, L("Enregistrer", "Save")))));
 }
 
@@ -71,7 +82,7 @@ export function runner(box, reload) {
       !r.nets.length ? h("p", L("Aucun réseau n'est choisi : vos appareils ne sont pas vérifiés.", "No network is chosen: your devices are not checked."))
         : r.on ? h("p.wait", { role: "status" }, r.total ? L(`${num(r.done)} appareil${s(r.done)} sur ${num(r.total)}`, `${num(r.done)} of ${num(r.total)} devices`) : L("Démarrage…", "Starting…"))
           : h("p", r.last ? L(`Dernière vérification complète il y a ${since(r.last)}.`, `Last full check ${since(r.last)} ago.`) : L("Pas encore de vérification complète.", "No full check yet.")),
-      r.nets.length > 0 && h("p.hint", r.nets.join(", ") + ". " + (r.night ? L(`Chaque nuit à ${r.hour} h.`, `Every night at ${r.hour}:00.`) : L("Seulement à la demande.", "On demand only."))), err,
+      r.nets.length > 0 && h("p.hint", r.nets.join(", ") + ". " + rhythm(r)), err,
       h("div.acts", r.nets.length > 0 && (r.on ? h("button", { type: "button", onclick: halt }, icon("stop"), L("Arrêter", "Stop")) : h("button", { type: "button", onclick: go }, icon("security"), L("Vérifier maintenant", "Check now"))), set));
   };
   return { show(x) { r = x; draw(); if (r.on) poll(); }, stop() { off = true; clearTimeout(timer); } };
@@ -104,19 +115,21 @@ export const accepted = (l, title, done) => l.length > 0 && h("details.okd", h("
   h("button", { type: "button", onclick: async () => { try { await api("finding", { key: x.key, undo: true }); done(); } catch (e) { toast(said(e), "bad"); } } }, icon("undo"), L("Remettre", "Put back"))))));
 
 /** Section « Sécurité » de la fiche d'un appareil : dernier résultat, et ce qui a changé depuis le précédent. */
-export async function section(box, id) {
+export async function section(box, id, top, ip) {
   const err = h("p.err", { role: "alert" }), q = "check?id=" + encodeURIComponent(id);
-  const names = l => l.length ? l.map(p => port(p)).join(", ") : L("aucun", "none");
+  const names = (l, o) => l.length ? badges(l, { ip, ...o }) : L("aucun", "none");
   const draw = ({ check: c, run }, wait) => {
     const row = (k, v) => [h("dt", k), h("dd", v)], known = c?.seen, was = c?.prev && new Set(c.prev.open), plus = was ? c.open.filter(p => !was.has(p)) : [], less = was ? c.prev.open.filter(p => !c.open.includes(p)) : [];
+    if (top) top.hidden = false, fill(top, h("h3", L("Ports ouverts", "Open ports")), !known ? h("span.n2", wait ? L("Vérification…", "Checking…") : L("pas encore vérifiés", "not checked yet")) : c.open.length ? names(c.open, { fresh: plus }) : h("span.n2", L("aucun parmi ceux essayés", "none among those tried")),
+      h("button", { type: "button", disabled: wait, onclick: go }, icon("security"), wait ? L("Vérification…", "Checking…") : L("Vérifier", "Check")));
     fill(box, h("h3", L("Sécurité", "Security")),
       !known ? h("p.empty", c?.tried ? L("L'appareil n'a pas répondu à la vérification.", "The device did not answer the check.") : L("Cet appareil n'a pas encore été vérifié.", "This device has not been checked yet.")) : [
         h("p.hint", L(`Vérifié il y a ${since(c.seen)}.`, `Checked ${since(c.seen)} ago.`), !c.up ? L(" Il n'a pas répondu depuis.", " It has not answered since.") : c.fail.length > 0 && L(" Une partie du contrôle n'a pas abouti.", " Part of the check did not finish.")),
-        h("dl.facts", row(L("Ports ouverts", "Open ports"), names(c.open)),
+        h("dl.facts", row(L("Ports ouverts", "Open ports"), names(c.open, { fresh: plus })),
           c.login.length > 0 && row(L("Page de connexion", "Sign-in page"), c.secure ? L("chiffrée", "encrypted") : L("sans chiffrement", "not encrypted")),
           Object.keys(c.old).length > 0 && row(L("Chiffrement dépassé", "Outdated encryption"), Object.entries(c.old).map(([p, v]) => `TLS ${v.join(", ")} (${p})`).join(", ")),
           Object.keys(c.expired).length > 0 && row(L("Certificat expiré", "Expired certificate"), names(Object.keys(c.expired).map(Number))),
-          was && row(L(`Depuis le ${date(c.prev.t * 1000)}`, `Since ${date(c.prev.t * 1000)}`), plus.length || less.length ? [plus.length > 0 && L("ouverts : ", "opened: ") + names(plus), plus.length && less.length ? " ; " : "", less.length > 0 && L("fermés : ", "closed: ") + names(less)] : L("aucun changement", "no change")))],
+          was && row(L(`Depuis le ${date(c.prev.t * 1000)}`, `Since ${date(c.prev.t * 1000)}`), plus.length || less.length ? [plus.length > 0 && [L("ouverts : ", "opened: "), names(plus)], plus.length && less.length ? " ; " : "", less.length > 0 && L("fermés : ", "closed: "), less.length > 0 && names(less, { ip: null })] : L("aucun changement", "no change")))],
       err, h("div.acts", h("button", { type: "button", disabled: wait, onclick: go }, icon("security"), wait ? L("Vérification…", "Checking…") : L("Vérifier cet appareil", "Check this device"))));
   };
   let last = await api(q);

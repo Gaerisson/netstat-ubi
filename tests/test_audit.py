@@ -133,6 +133,16 @@ class Local(unittest.TestCase):
         self.assertEqual((e["old"], e["login"], e["fail"]), ({"443": ["1.0"]}, [80], ["tls", "web"]))
         self.assertEqual(audit.merge(d, seen(open=[80, 443]), 2000)["old"], {})
 
+    def test_looking_wider_is_not_finding_something_new(self):
+        d = audit.merge(None, seen(open=[22]), 1000)
+        d = audit.merge(d, seen(open=[22, 23, 8123], wide=True), 2000)
+        self.assertEqual(audit.fresh(d, 2100), [23]); self.assertEqual(d["open"], [22, 23, 8123])
+        d = audit.merge(d, seen(open=[22, 23, 3000, 8123], wide=True), 3000); self.assertEqual(audit.fresh(d, 3100), [23, 3000])
+        d = audit.merge(d, seen(open=[22, 23]), 4000)       # retour à la liste habituelle : ce qui n'est plus regardé s'oublie
+        self.assertEqual((d["open"], sorted(d["ports"])), ([22, 23], ["22", "23"]))
+        d = audit.merge(audit.merge(d, seen(open=[8123], wide=True), 5000), seen(open=[22], fail=["ports"]), 6000)
+        self.assertNotIn(8123, d["open"])
+
     def test_a_port_is_new_only_after_the_first_check(self):
         d = audit.merge(None, seen(open=[22]), 0)
         self.assertEqual(audit.fresh(d, 0), [])

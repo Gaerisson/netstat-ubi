@@ -6,7 +6,8 @@ import { dir, appIcon, appName, appCat, talkIcon, talkName, devIcon, typeName, T
 import { flag } from "./flags.js";
 import { link } from "./link.js";
 import { parse, dump, move, step, show, size } from "./columns.js";
-import { L, num, speed, time, date, rule, port, country } from "./i18n.js";
+import { L, num, speed, time, date, rule, country } from "./i18n.js";
+import { port } from "./doors.js";
 import { targets } from "./target.js";
 import { traced, abroad, hue } from "./look.js";
 import { boom } from "./boom.js";
@@ -182,7 +183,7 @@ export function events(box, { filter = () => ({}), limit = 250, wan = true, cols
   };
 }
 
-const go = f => { location.hash = "#/live?" + new URLSearchParams(f); };
+export const go = f => { location.hash = "#/live?" + new URLSearchParams(f); };
 export function detail(r) {
   const d = dialog(r.k === "dns" ? L("Requête DNS", "DNS query") : L("Connexion", "Connection"), []), row = (k, v) => v != null && v !== "" && [h("dt", k), h("dd", v)];
   const known = [r.src, r.dst].filter(ip => client(ip));
@@ -212,30 +213,33 @@ export async function device(ip, known) {
   const set = async p => { try { await save({ devices: { [id]: p } }); toast(L("Enregistré", "Saved")); } catch (e) { toast(L("Non enregistré : ", "Not saved: ") + e.code, "bad"); } };
   const row = (k, v) => v != null && v !== "" && v !== false && [h("dt", k), h("dd", v)];
   const t = events(evb, { filter: () => ({ dev: c?.ip || ip, hidden: true }), limit: 40, wan: false });
-  const linked = h("section", { hidden: true }), lost = S.topo?.nodes.some(n => n.id === id && n.how === "none");
+  const linked = h("section", { hidden: true }), top = h("section.dports", { hidden: true }), lost = S.topo?.nodes.some(n => n.id === id && n.how === "none");
   const d = dialog(c?.name || nameOf(ip) || ip, [
     h("div.dhead", devIcon(c, true), h("div", h("b", typeName(c?.type)), h("span.n2", [src, c ? c.on === false ? L("hors ligne", "offline") : L("connecté", "online") : L("inconnu d'UniFi", "not known to UniFi")].filter(Boolean).join(", ")))),
-    h("section", h("h3", L("Volumes", "Volumes")), vol, volg, since),
-    h("div.dgrid", h("dl",
+    h("div.dbar",
+        h("button", { type: "button", onclick: () => { d.close(); go({ dev: c?.ip || ip }); } }, icon("live"), L("Suivre en direct", "Follow live")),
+        S.conf?.packets?.enabled && h("button", { type: "button", onclick: () => { d.close(); location.hash = "#/packets?dev=" + (c?.ip || ip); } }, icon("packets"), L("Capturer son trafic", "Capture its traffic")),
+        (c?.ip || ip) && [["ping", "pulse", "Ping"], ["ports", "lock", L("Tester des ports", "Test ports")], c?.on === false && ["wake", "play", L("Réveiller", "Wake up")]].filter(Boolean).map(([k, i, n]) => h("button", { type: "button", onclick: () => { d.close(); sessionStorage.setItem("tool", "go"); location.hash = `#/tools?kind=${k}&target=${c?.ip || ip}`; } }, icon(i), n)),
+        h("button", { type: "button", onclick: async () => { const m = await import("./monitor.js"); d.close(); m.edit(null, { kind: "ping", target: c?.ip || ip, name: c?.name || "", dev: id }); } }, icon("pulse"), L("Surveiller", "Monitor")), deviceActs(c, () => d.close())),
+    top,
+    h("dl.dfacts",
       row("IP", c?.ip || ip), row("MAC", c?.id), row(L("Marque", "Brand"), no(c?.brand || c?.oui)), row(L("Modèle", "Model"), no(c?.model)), row(L("Système", "System"), no(c?.os)), row(L("Nom annoncé", "Host name"), c?.host), row(L("Origine du nom", "Name comes from"), origin), row(L("Adresse réservée", "Fixed address"), c && (c.fixed ? L("oui", "yes") : L("non", "no"))), row(L("Réseau", "Network"), c?.net),
       row(L("Raccordement", "Connected to"), live && (c.wired ? [c.sw, c.port && L("port ", "port ") + c.port].filter(Boolean).join(", ") : [c.ssid, c.ap].filter(Boolean).join(", "))),
       lost && row(L("Emplacement", "Place"), h("a", { href: "#/topology?at=" + encodeURIComponent(id) }, L("Inconnu : le placer sur le plan", "Unknown: place it on the map"))),
       row("Wi-Fi", live && !c.wired && [sig(c.sig), ` ${c.sig ?? "–"} dBm, ${c.band || "–"} GHz, ${L("canal", "channel")} ${c.ch ?? "–"}`]), row(L("Lien", "Link"), speed(c?.link)), row(L("Réémissions", "Retries"), c?.retry != null && num(c.retry, 1) + " %"),
       row(L("Débit actuel", "Current rate"), live && L(`${rate(c.down)} reçus, ${rate(c.upl)} envoyés`, `${rate(c.down)} down, ${rate(c.upl)} up`)), row(L("Depuis la connexion", "Since connecting"), live && L(`${bytes(c.rx)} reçus, ${bytes(c.tx)} envoyés`, `${bytes(c.rx)} received, ${bytes(c.tx)} sent`)), row(L("Connecté depuis", "Connected for"), c?.uptime && ago(c.uptime))),
+    h("details.dset", { open: !!c?.ask }, h("summary", icon("settings"), L("Réglages de l'appareil", "Device settings")),
       h("form.devset", { onsubmit: e => { e.preventDefault(); set({ name: name.value.trim() }); } },
         h("label", L("Nom affiché", "Display name"), h("span.inl", name, h("button", { type: "submit" }, L("Enregistrer", "Save")))),
         h("label", L("Type d'appareil", "Device type"), typ), c?.ask && h("p.hint.askp", h("i"), unsureWhy(c)),
         h("div.dnote", h("label", "Note", memo), h("div.acts", h("button", { type: "button", onclick: () => set({ note: memo.value.trim() }) }, L("Enregistrer la note", "Save the note")),
           live && S.conf?.actions?.enabled && h("button", { type: "button", onclick: async () => { if (await (await import("./actions.js")).annotate(id, memo.value.trim())) d.close(); } }, L("Écrire dans UniFi", "Write to UniFi")))),
         h("label.sw", mute, h("span", h("b", L("Taire ses connexions", "Mute its connections")), h("small", L("Utile pour une caméra bloquée qui insiste : l'appareil reste dans les listes, ses lignes quittent le direct et l'accueil. Elles restent enregistrées.", "Useful for a blocked camera that keeps trying: the device stays in the lists, its lines leave the live and home pages. They are still stored.")))),
-        h("label.sw", skip, h("span", h("b", L("Ne pas vérifier sa sécurité", "Do not check its security")), h("small", L("Les contrôles de la nuit et à la demande ne le sollicitent plus.", "Nightly and on-demand checks no longer contact it.")))),
+        h("label.sw", skip, h("span", h("b", L("Ne pas vérifier sa sécurité", "Do not check its security")), h("small", L("Les contrôles automatiques et à la demande ne le sollicitent plus.", "Automatic and on-demand checks no longer contact it.")))),
         S.conf?.mqtt?.enabled && h("label.sw", track, h("span", h("b", L("Publier sa présence dans Home Assistant", "Publish its presence in Home Assistant")), h("small", L("Home Assistant saura quand cet appareil est connecté au réseau. Il est dit absent après 3 minutes.", "Home Assistant will know when this device is on the network. It is shown as away after 3 minutes.")))),
         h("label.sw", hid, h("span", h("b", L("Masquer cet appareil", "Hide this device")), h("small", L("Il disparaît des listes et du direct. Ses connexions restent enregistrées.", "It leaves the lists and the live view. Its connections are still stored.")))),
-        h("label.sw", lan, h("span", h("b", L("Doit rester en local", "Must stay local")), h("small", L("Vous êtes alerté s'il atteint Internet. NetStat Ubi observe, il ne bloque rien lui-même.", "You get an alert if it reaches the Internet. NetStat Ubi observes, it does not block anything itself.")))),
-        h("button", { type: "button", onclick: () => { d.close(); go({ dev: c?.ip || ip }); } }, icon("live"), L("Suivre en direct", "Follow live")),
-        S.conf?.packets?.enabled && h("button", { type: "button", onclick: () => { d.close(); location.hash = "#/packets?dev=" + (c?.ip || ip); } }, icon("packets"), L("Capturer son trafic", "Capture its traffic")),
-        (c?.ip || ip) && [["ping", "pulse", "Ping"], ["ports", "lock", L("Ports ouverts", "Open ports")], c?.on === false && ["wake", "play", L("Réveiller", "Wake up")]].filter(Boolean).map(([k, i, n]) => h("button", { type: "button", onclick: () => { d.close(); sessionStorage.setItem("tool", "go"); location.hash = `#/tools?kind=${k}&target=${c?.ip || ip}`; } }, icon(i), n)),
-        h("button", { type: "button", onclick: async () => { const m = await import("./monitor.js"); d.close(); m.edit(null, { kind: "ping", target: c?.ip || ip, name: c?.name || "", dev: id }); } }, icon("pulse"), L("Surveiller", "Monitor")), deviceActs(c, () => d.close()))),
+        h("label.sw", lan, h("span", h("b", L("Doit rester en local", "Must stay local")), h("small", L("Vous êtes alerté s'il atteint Internet. NetStat Ubi observe, il ne bloque rien lui-même.", "You get an alert if it reaches the Internet. NetStat Ubi observes, it does not block anything itself.")))))),
+    h("section", h("h3", L("Volumes", "Volumes")), vol, volg, since),
     h("div.duo", h("section", h("h3", L("Applications", "Apps")), apps, appn), h("section", h("h3", L("Types de communication", "Kinds of traffic")), talks)),
     h("div.duo", h("section", h("h3", L("Pays", "Countries")), lands), h("section", h("h3", L("Alertes", "Alerts")), al)),
     h("div.duo", h("section", h("h3", L("Destinations", "Destinations")), dst), h("section", h("h3", "Services"), ports)),
@@ -247,7 +251,7 @@ export async function device(ip, known) {
   lan.addEventListener("change", () => set({ lan: lan.checked }));
   t.load();
   const where = c?.ip || ip;
-  if (c?.id) import("./checks.js").then(m => m.section(safe, id)).catch(() => {});
+  if (c?.id) import("./checks.js").then(m => m.section(safe, id, top, c.ip || ip)).catch(() => {});
   import("./linked.js").then(m => m.linked(linked, { ip: where, id, name: c?.name || "", host: c?.host }, () => d.close())).catch(() => {});
   try {
     const x = await api("device?ip=" + encodeURIComponent(where)), none = { empty: L("Aucune connexion enregistrée pour cet appareil.", "No stored connection for this device.") };

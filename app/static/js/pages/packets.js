@@ -1,7 +1,8 @@
 /** Page Paquets : ouvrir une capture ou la recevoir en direct, puis la lire, la filtrer et suivre un échange. */
 import { h, s, fill, text, sync, icon, toast, dialog } from "../dom.js";
 import { S, api, client } from "../state.js";
-import { L, num, bytes, time, fault, port as portName } from "../i18n.js";
+import { L, num, bytes, time, fault } from "../i18n.js";
+import { port as portName } from "../doors.js";
 import { appIcon, appName } from "../marks.js";
 import { tip } from "../charts.js";
 import { family, proto, protoName, home, way, wayName, who, layerName, fieldName, stateName, point, GEAR, wrong, command, hexView } from "../packets.js";

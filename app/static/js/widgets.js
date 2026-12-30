@@ -2,7 +2,8 @@
 // Une entrée : { name(), about?(), icon, w, h, make(el, filtre, options) → { on, draw, stop }, opts?() }.
 import { h, icon, fill, sync, text } from "./dom.js";
 import { S, isp, nameOf, wanColor, client, api } from "./state.js";
-import { L, num, rate, bytes, date, ago, country, rule, port, hm, fault, way } from "./i18n.js";
+import { L, num, rate, bytes, date, ago, country, rule, hm, fault, way } from "./i18n.js";
+import { port } from "./doors.js";
 import { PANELS, seg } from "./panels.js";
 import { events, ownCols, device, received } from "./table.js";
 import { counted, traced } from "./look.js";

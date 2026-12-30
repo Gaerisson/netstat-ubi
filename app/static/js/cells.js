@@ -29,3 +29,14 @@ export function grid(n) {
   };
   return { blocks: seen.map(s => ({ from: dot(s), cells: Array.from({ length: Math.min(256, size) }, (_, i) => cell(s + i)) })), more: total - seen.length, off };
 }
+
+/** Place et remplissage de chaque plage dans son réseau, dans l'ordre des adresses : at et w en % du réseau, pct en % de la plage. */
+export function spans(n) {
+  const [ip, bits] = String(n.subnet || "").split("/"), host = num(ip);
+  if (host === null || !/^\d{1,2}$/.test(bits || "") || +bits > 32) return [];
+  const size = 2 ** (32 - bits), a = Math.floor(host / size) * size, b = a + size - 1;
+  return (n.ranges || []).map((r, i) => {
+    const from = num(r.from), to = num(r.to), all = to - from + 1, used = Math.min(all, Math.max(0, all - (r.left || 0))), raw = used / all * 100;
+    return { i, from, to, at: (Math.max(from, a) - a) / size * 100, w: (Math.min(to, b) - Math.max(from, a) + 1) / size * 100, size: all, used, pct: used && used < all ? Math.min(99, Math.max(1, Math.round(raw))) : Math.round(raw) };
+  }).filter(x => x.from !== null && x.to !== null && x.from <= b && x.to >= a).sort((x, y) => x.from - y.from).map(({ from, to, ...x }) => x);
+}

@@ -1,6 +1,7 @@
 import { h, icon, fill, text, dialog } from "../dom.js";
 import { S } from "../state.js";
-import { L, num, fault, port as service } from "../i18n.js";
+import { L, num, fault } from "../i18n.js";
+import { port as service } from "../doors.js";
 import { flag } from "../flags.js";
 import { devIcon } from "../marks.js";
 import { page, plan, run, guard, PROTO, source, span, when } from "../actions.js";

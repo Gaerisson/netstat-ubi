@@ -1,7 +1,8 @@
 // Menaces : ce que NetStat a repéré, la preuve, et le blocage proposé. Rien n'est bloqué sans confirmation.
 import { h, icon, fill, toast } from "../dom.js";
 import { S, on, api, save, now, client } from "../state.js";
-import { L, num, date, ago, port, country, fault, ruleName } from "../i18n.js";
+import { L, num, date, ago, country, fault, ruleName } from "../i18n.js";
+import { port } from "../doors.js";
 import { flag } from "../flags.js";
 import { why, device } from "../table.js";
 import { remedy } from "../target.js";

@@ -14,6 +14,9 @@ WEB, TLS = (80, 81, 8000, 8080, 8081, 8888), (443, 8443)
 TELNET, REMOTE = (23, 2323), (3389, 5900, 5901)
 DATA = {1433: "SQL Server", 2375: "Docker", 3306: "MySQL", 5432: "PostgreSQL", 5984: "CouchDB", 6379: "Redis", 9200: "Elasticsearch", 11211: "Memcached", 27017: "MongoDB"}
 PORTS = tuple(sorted({21, 22, 139, 445, 554, 1883, *WEB, *TLS, *TELNET, *REMOTE, *DATA}))
+# Liste élargie, au choix : services courants à la maison. Les ports d'impression (515, 631, 9100…) n'y sont jamais.
+WIDE = tuple(sorted({*PORTS, 53, 111, 135, 389, 548, 636, 853, 873, 990, 1400, 1880, 1984, 2049, 2222, 3000, 3001, 3260, 3493, 5000, 5001, 5201, 5357, 5672, 5985, 6443, 6789,
+                     7000, 7878, 8006, 8007, 8009, 8086, 8096, 8112, 8123, 8181, 8291, 8554, 8728, 8883, 8920, 8989, 9000, 9090, 9091, 9443, 10000, 15672, 32400, 51413}))
 RATE, HANDS, LOT = 40, 8, 8
 SIGN = re.compile(rb"""<input[^>]*\btype\s*=\s*["']?password\b""", re.I)
 OLD = (("1.0", ssl.TLSVersion.TLSv1), ("1.1", ssl.TLSVersion.TLSv1_1))
@@ -104,7 +107,7 @@ def probe(ip, ports=PORTS, web=WEB, tls=TLS, wait=1, pace=None):
                 r["expired"][p] = int((now() - v[1]) // 86400)
             if old := safe("tls", lambda: _older(ip, p, wait, pace)):
                 r["old"][p] = old
-    return {**r, "fail": sorted(fail)}
+    return {**r, "fail": sorted(fail), "wide": set(ports) > set(PORTS)}
 
 
 def upnp(ip, wait=1.5, port=1900):
@@ -128,14 +131,14 @@ class Checks:
         self.probe, self.gap, self.lock, self.turn = probe, 1 / rate, threading.Lock(), threading.Lock()
         self.total, self.done, self.on, self.halt = 0, 0, False, threading.Event()
 
-    def start(self, targets, each, end=None):
-        """`targets` : (id, ip). `each(id, ip, relevé ou None)` après chaque appareil, `end(complet)` à la fin."""
+    def start(self, targets, each, end=None, **opts):
+        """`targets` : (id, ip) ; `opts` va à la sonde. `each(id, ip, relevé ou None)` après chaque appareil, `end(complet)` à la fin."""
         targets = list(targets)
         with self.lock:
             if self.on:
                 return False
             self.total, self.done, self.on, self.halt = len(targets), 0, True, threading.Event()
-        threading.Thread(target=self._run, args=(targets, each, end, self.halt), daemon=True, name="checks").start()
+        threading.Thread(target=self._run, args=(targets, each, end, self.halt, opts), daemon=True, name="checks").start()
         return True
 
     def stop(self):
@@ -145,11 +148,11 @@ class Checks:
         with self.turn:
             self.halt.wait(self.gap)
 
-    def _one(self, i, ip, each, halt):
+    def _one(self, i, ip, each, halt, opts):
         if halt.is_set():
             return
         try:
-            r = self.probe(ip, pace=self._pace)
+            r = self.probe(ip, pace=self._pace, **opts)
         except Exception:
             r = None
         if halt.is_set():                       # relevé peut-être incomplet
@@ -160,11 +163,11 @@ class Checks:
             with self.lock:
                 self.done += 1
 
-    def _run(self, targets, each, end, halt):
+    def _run(self, targets, each, end, halt, opts):
         try:
             with ThreadPoolExecutor(HANDS, "checks") as pool:
                 for i, ip in targets:
-                    pool.submit(self._one, i, ip, each, halt)
+                    pool.submit(self._one, i, ip, each, halt, opts)
             if end:
                 end(not halt.is_set())
         finally:

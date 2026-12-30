@@ -1,6 +1,7 @@
 import { h, icon, fill, text, toast } from "../dom.js";
 import { S, api, client, nameOf } from "../state.js";
-import { L, num, rate, bytes, fault, port } from "../i18n.js";
+import { L, num, rate, bytes, fault } from "../i18n.js";
+import { port } from "../doors.js";
 import { seg } from "../panels.js";
 import { spark } from "../charts.js";
 import { netem, card } from "../netem.js";
