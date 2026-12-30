@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import VERSION
 from .auditor import GATE, WARM, Auditor, Skip
-from .alerts import Alerts, Notifier, text
+from .alerts import RULES, Alerts, Notifier, text
 from .audit import STATE, WEEK, accept, doors, findings, local, mixed, score, shipped
 from .apps import APPS, TALKS, app_of
 from .actions import OPEN, Actions, Gate, Lock, Refus, dhcp_view, motif, ports_view
@@ -1242,7 +1242,7 @@ class Handler(BaseHTTPRequestHandler):
             r = app.country(cc, s)
             return self._send(200, r) if r else self._send(503, {"error": "slow"})
         if u.path == "/api/alerts":
-            return self._send(200, {"rows": app.store.alerts(200)})
+            return self._send(200, {"rows": app.alerts.incidents()})
         if u.path == "/api/threats":
             return self._send(200, app.threat_rows())
         if u.path == "/api/audit":
@@ -1257,7 +1257,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/capture" or u.path.startswith("/api/capture/"):
             return self._capture(u.path[13:], p, num)
         if u.path == "/api/monitors":
-            return self._send(200, {"rows": app.monitors.state()})
+            return self._send(200, {"rows": app.monitors.state(), "troubles": app.monitors.troubles(24)})
         if u.path == "/api/monitor":
             r = app.monitors.detail(p.get("id", [""])[0], num("h", 24, 1, 2160))
             return self._send(200, r) if r else self._send(404, {"error": "not_found"})
@@ -1716,6 +1716,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise Bad("invalid", "items")
             app.alerts.ack(l)
             return self._send(200, {"wall": app.alerts.wall()})
+        if path == "/api/alert":
+            ids, kind, dev, on, hours = b.get("ids"), b.get("kind"), b.get("dev"), b.get("seen"), b.get("hours")
+            if ids is not None:
+                if not isinstance(ids, list) or not 0 < len(ids) <= 500 or not all(type(i) is int for i in ids) or type(on) is not bool:
+                    raise Bad("invalid", "ids")
+                app.alerts.seen(set(ids), on)
+            else:
+                if kind not in RULES or not isinstance(dev, str) or len(dev) > 200 or type(hours) is not int or not 0 <= hours <= 720:
+                    raise Bad("invalid", "hours")
+                app.alerts.snooze(kind, dev, hours)
+            return self._send(200, {"rows": app.alerts.incidents(), "active": app.alerts.active()})
         if path == "/api/chats":
             return self._send(200, app.notifier.chats())
         if path == "/api/test":

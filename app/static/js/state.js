@@ -91,6 +91,9 @@ export const isp = id => {
   return w || q ? { ...w, ...Object.fromEntries(Object.entries(q || {}).filter(([, v]) => v != null)) } : null;
 };
 export const wanColor = id => id === "WAN" ? "var(--w1)" : "var(--w2)";
+/** Les alertes qui demandent encore un regard : ni déjà vues, ni en veille. */
+const GRAVE = { bad: 0, warn: 1 };
+export const fresh = () => (S.status?.alerts || []).filter(a => !a.ack && !(a.until > now())).sort((a, b) => (GRAVE[a.sev] ?? 2) - (GRAVE[b.sev] ?? 2));
 export const alertData = a => { const d = { ...a.data }; if (typeof d.value === "number") d.value = d.value.toLocaleString(cur()); return d; };
 
 /** Connexion d'un appareil masqué ou muet : absente du tableau et des cartes, sauf si on regarde cet appareil. */

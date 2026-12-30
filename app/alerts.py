@@ -3,6 +3,7 @@ import json
 import threading
 import time
 
+from .incidents import bundle
 from .net import Client, HttpError, code
 
 TELEGRAM = "https://api.telegram.org"
@@ -138,9 +139,12 @@ class Alerts:
         self.conf, self.store, self.notify, self.clock = conf, store, notify, clock
         self.state, self.last, self.wan, self.lock = {}, {}, None, threading.Lock()
         self.brief = []     # alertes d'un instant, gardées le temps de couvrir les écrans
+        self.mute, self.known, self.born = store.mutes(), set(), clock()     # known : déjà vues avant un redémarrage
         for a in store.alerts(1000):
             if a["end"] is None:
                 store.alert_close(a["i"])
+                if a["ack"]:
+                    self.known.add((a["kind"], a["dev"]))
 
     def rule(self, kind):
         sev, value, hold = RULES[kind]
@@ -152,7 +156,33 @@ class Alerts:
 
     def active(self):
         with self.lock:
-            return [{"kind": k, "sev": s["sev"], "dev": d, "data": s["data"], "t": s["t"]} for (k, d), s in self.state.items() if s["id"]]
+            return [{"i": s["id"], "kind": k, "sev": s["sev"], "dev": d, "data": s["data"], "t": s["t"], "ack": bool(s.get("ack")), "until": self._muted(k, d) * 1000}
+                    for (k, d), s in self.state.items() if s["id"]]
+
+    def _muted(self, kind, dev):
+        until = self.mute.get((kind, dev), 0)
+        return until if until > self.clock() else 0
+
+    def snooze(self, kind, dev, hours):
+        """Met un sujet en veille : il s'écrit toujours dans l'historique, mais n'envoie rien et ne couvre aucun écran."""
+        until = int(self.clock() + hours * 3600) if hours else 0
+        with self.lock:
+            self.store.mute_set(kind, dev, until)
+            self.mute = self.store.mutes()
+
+    def seen(self, ids, on):
+        with self.lock:
+            n = self.store.alert_ack(ids, on)
+            for s in self.state.values():
+                if s["id"] in ids:
+                    s["ack"] = on
+            if on:
+                self.brief = [a for a in self.brief if a["i"] not in ids]
+        return n > 0
+
+    def incidents(self):
+        with self.lock:
+            return bundle(self.store.alerts(500), int(self.clock() * 1000), dict(self.mute))
 
     def wall(self):
         """Alertes qui couvrent les écrans d'affichage : la plus grave, puis la plus récente, en premier."""
@@ -167,22 +197,25 @@ class Alerts:
             return not limit or now - a["t"] / 1000 <= limit
         with self.lock:
             self.brief = [a for a in self.brief if now - a["t"] / 1000 <= BRIEF]
-            l = [{"kind": k, "sev": s["sev"], "dev": d, "data": s["data"], "t": s["t"]} for (k, d), s in self.state.items() if s["id"] and not s.get("ack")]
-            l = [a for a in l if shown(a, False)] + [a for a in self.brief if shown(a, True)]
+            l = [{"kind": k, "sev": s["sev"], "dev": d, "data": s["data"], "t": s["t"]} for (k, d), s in self.state.items() if s["id"] and not s.get("ack") and not self._muted(k, d)]
+            l = [a for a in l if shown(a, False)] + [a for a in self.brief if shown(a, True) and not self._muted(a["kind"], a["dev"])]
         return sorted(l, key=lambda a: (SEV.index(a["sev"]), a["t"]), reverse=True)[:20]
 
     def ack(self, items):
         """Vu : l'alerte quitte tous les écrans mais reste en cours. Une nouvelle ouverture la remontre."""
-        n = 0
+        n, ids = 0, []
         with self.lock:
             for a in items:
                 s = self.state.get((a["kind"], a["dev"]))
                 if s and s["id"] and s["t"] == a["t"] and not s.get("ack"):
                     s["ack"] = True
+                    ids.append(s["id"])
                     n += 1
                 kept = [x for x in self.brief if (x["kind"], x["dev"], x["t"]) != (a["kind"], a["dev"], a["t"])]
                 n += len(self.brief) - len(kept)
+                ids += [x["i"] for x in self.brief if x not in kept]
                 self.brief = kept
+            self.store.alert_ack(ids)
         return n > 0
 
     def _send(self, kind, sev, dev, data, now):
@@ -190,7 +223,8 @@ class Alerts:
         if now - self.last.get((kind, dev), 0) < self.conf["alerts"]["cooldown"] * 60:
             return False
         self.last[kind, dev] = now
-        self.notify(kind, sev, data, False)
+        if not self._muted(kind, dev):
+            self.notify(kind, sev, data, False)
         return True
 
     def found(self, l):
@@ -204,8 +238,9 @@ class Alerts:
         r = self.rule(kind)
         r["sev"] = sev or r["sev"]
         if r["on"] and self._send(kind, r["sev"], dev, data, now):
-            self.store.alert_close(self.store.alert_open(kind, r["sev"], dev, data))
-            self.brief = (self.brief + [{"kind": kind, "sev": r["sev"], "dev": dev, "data": data, "t": int(now * 1000)}])[-50:]
+            i = self.store.alert_open(kind, r["sev"], dev, data)
+            self.store.alert_close(i)
+            self.brief = (self.brief + [{"i": i, "kind": kind, "sev": r["sev"], "dev": dev, "data": data, "t": int(now * 1000)}])[-50:]
 
     def _facts(self, f):
         """Conditions vraies en ce moment, et familles dont on ne sait rien (source muette) : celles-là gardent leur état."""
@@ -281,7 +316,16 @@ class Alerts:
                 s.update(data=data, sev=r["sev"])
                 if not s["id"] and now - s["since"] >= r["hold"]:
                     s["id"], s["t"] = self.store.alert_open(key[0], r["sev"], key[1], data), int(now * 1000)
-                    s["sent"] = self._send(key[0], r["sev"], key[1], data, now)
+                    s["ack"] = key in self.known and now - self.born < 3600      # déjà vue avant le redémarrage
+                    self.known.discard(key)
+                    s["held"] = bool(self._muted(*key))
+                    if s["ack"]:
+                        self.store.alert_ack([s["id"]])
+                    elif not s["held"]:
+                        s["sent"] = self._send(key[0], r["sev"], key[1], data, now)
+                elif s["id"] and s.get("held") and not self._muted(*key):
+                    s["held"] = False       # la veille est finie et le souci dure encore
+                    s["sent"] = not s.get("ack") and self._send(key[0], r["sev"], key[1], data, now)
             for key in [k for k in self.state if k not in on or not self.rule(k[0])["on"]]:
                 quiet = not self.rule(key[0])["on"]
                 if key[0] in blind and not quiet:
@@ -289,7 +333,7 @@ class Alerts:
                 s = self.state.pop(key)
                 if s["id"]:
                     self.store.alert_close(s["id"])
-                    if s["sent"] and not quiet:
+                    if s["sent"] and not quiet and not self._muted(*key):
                         self.notify(key[0], s["sev"], s["data"], True)
 
 

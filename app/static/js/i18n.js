@@ -7,7 +7,16 @@ export const pick = base => {
   countries = null;
 };
 export const cur = () => lang;
-export const L = (fr, en) => lang === "fr" ? fr : en;
+// « 3 appareil(s) » s'accorde avec le dernier nombre écrit avant lui.
+export const plural = (t, fr) => {
+  if (typeof t !== "string" || !/\p{L}\((s|x)\)/u.test(t)) return t;
+  let one = null;
+  return t.replace(/\d+(?:[.,\u202f\u00a0]\d+)*|(\p{L})\((s|x)\)/gu, (m, c, end) => {
+    if (!end) { one = m === "1" || fr && m === "0"; return m; }
+    return one === null ? m : one ? c : c + end;
+  });
+};
+export const L = (fr, en) => lang === "fr" ? plural(fr, true) : plural(en, false);
 
 const nf = (n, d) => n.toLocaleString(lang, { maximumFractionDigits: d });
 export const num = (n, d = 0) => n == null || !isFinite(n) ? "–" : nf(n, d);

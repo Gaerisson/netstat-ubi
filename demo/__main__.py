@@ -38,7 +38,7 @@ def history(app, net, hours=24):
             app.store._vol((m, fake.MAC(1, i)), int(n), int(n * (4 if "Portier" in d[0] else .09)))
     app.store.flush(True)
     past = [("new_dev", "info", 61, 0, {"name": "Aspirateur", "ip": "192.0.2.25"}), ("wan_lat", "warn", 30, 7, {"name": "ISP 2", "value": 142}), ("wan_down", "bad", 9, 4, {"name": "ISP 1"}),
-            ("wan_switch", "warn", 8.98, 0, {"name": "ISP 2"}), ("burst", "warn", 3, 2, {"value": 812})]
+            ("wan_switch", "warn", 8.98, 0, {"name": "ISP 2"}), *[("mon_down", "warn", 27 + i * 1.1, 3, {"name": "Imprimante"}) for i in range(5)], ("burst", "warn", 3, 2, {"value": 812})]
     with app.store.dblock, app.store.db:
         for kind, sev, h, mins, d in past:
             app.store.db.execute("insert into alert(kind,sev,dev,data,t,end) values(?,?,?,?,?,?)", (kind, sev, "", json.dumps(d), int((now - h * 3600) * 1000), int((now - h * 3600 + mins * 60) * 1000)))

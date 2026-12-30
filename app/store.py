@@ -4,6 +4,7 @@ import json
 import sqlite3
 import threading
 import time
+from statistics import median
 from collections import OrderedDict, deque
 from .apps import app_of, talk
 from .risk import risk as risk_of
@@ -23,7 +24,8 @@ create table if not exists metric(k text,t int,v real,primary key(k,t)) without 
 create table if not exists beat(id text,t int,s int,ms real,primary key(id,t)) without rowid;
 create table if not exists beat_h(id text,h int,up int,n int,ms real,primary key(id,h)) without rowid;
 create table if not exists incident(i integer primary key,id text,t int,end int,why text);
-create table if not exists alert(i integer primary key,kind text,sev text,dev text,data text,t int,end int);
+create table if not exists alert(i integer primary key,kind text,sev text,dev text,data text,t int,end int,ack int);
+create table if not exists mute(kind text,dev text,until int,primary key(kind,dev)) without rowid;
 create table if not exists threat(i integer primary key,kind text,src text,sev text,first int,last int,n int,data text,done int);
 create table if not exists known(id text primary key,t int) without rowid;
 create table if not exists checkup(id text primary key,t int,data text) without rowid;
@@ -66,6 +68,8 @@ class Store:
         for c in ("w", "a", "y", "x"):
             if c not in have:
                 self.db.execute(f"alter table ev add column {c} text")
+        if "ack" not in [c[1] for c in self.db.execute("pragma table_info(alert)")]:
+            self.db.execute("alter table alert add column ack int")
         now = clock()
         top = self.db.execute("select coalesce(max(i),0) from ev").fetchone()[0]
         # Numérotation calée sur l'horloge : elle reste croissante après un redémarrage, même sans relire le disque.
@@ -563,6 +567,19 @@ class Store:
         with self.dblock, self.db:
             self.db.execute("update alert set end=? where i=? and end is null", (int(self.clock() * 1000), i))
 
+    def alert_ack(self, ids, on=True):
+        with self.dblock, self.db:
+            return sum(self.db.execute("update alert set ack=? where i=?", (int(self.clock()) if on else None, i)).rowcount for i in ids)
+
+    def mute_set(self, kind, dev, until):
+        with self.dblock, self.db:
+            self.db.execute("delete from mute where until<=? or kind=? and dev=?", (int(self.clock()), kind, dev))
+            if until:
+                self.db.execute("insert into mute values(?,?,?)", (kind, dev, int(until)))
+
+    def mutes(self):
+        return {(r["kind"], r["dev"]): r["until"] for r in self._read("select * from mute where until>?", (int(self.clock()),))}
+
     def alert_tally(self, since):
         """Nombre d'alertes ouvertes depuis `since` (secondes), par gravité."""
         return {r["sev"]: r["n"] for r in self._read("select sev,count(*) n from alert where t>=? group by sev", (int(since * 1000),))}
@@ -709,6 +726,21 @@ class Store:
                     x["avg"] = round(r["ms"] / r["up"], 1)
         return out
 
+    def beat_days(self, now, size=1800, n=48):
+        """Les dernières 24 h de chaque sonde, par demi-heure : [temps de réponse moyen, disponibilité en %]."""
+        first, out = now // size - n + 1, {}
+        for r in self._read("select id,t/? k,sum(s) up,count(*) n,sum(case when s=1 then ms end) ms from beat where s<2 and t>=? group by id,k", (size, first * size)):
+            if r["k"] - first < n:
+                out.setdefault(r["id"], [[None, None] for _ in range(n)])[r["k"] - first] = [round(r["ms"] / r["up"], 1) if r["up"] and r["ms"] is not None else None, round(100 * r["up"] / r["n"], 1)]
+        return out
+
+    def beat_usual(self, now, least=6):
+        """Temps de réponse habituel de chaque sonde : médiane des moyennes horaires sur 7 jours."""
+        l = {}
+        for r in self._read("select id,ms/up v from beat_h where h>? and up>0", (now // 3600 - 168,)):
+            l.setdefault(r["id"], []).append(r["v"])
+        return {i: round(median(v), 1) for i, v in l.items() if len(v) >= least}
+
     def incident_open(self, i, t, why):
         with self.dblock, self.db:
             return self.db.execute("insert into incident(id,t,why) values(?,?,?)", (i, t, why)).lastrowid
@@ -722,6 +754,9 @@ class Store:
 
     def incidents(self, i, since, limit=100):
         return self._read("select t,end,why from incident where id=? and (end is null or end>=?) order by t desc limit ?", (i, since, limit))
+
+    def incidents_since(self, since, limit=200):
+        return self._read("select id,t,end,why from incident where end is null or end>=? order by t desc limit ?", (since, limit))
 
     def first_seen(self, ids):
         """Appareils jamais vus. Au tout premier appel, tout le monde est considéré comme connu."""

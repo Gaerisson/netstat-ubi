@@ -1,6 +1,6 @@
 // Les panneaux que l'on peut assembler dans une vue. Chacun rend { on, draw, stop }.
 import { h, icon, fill, sync, text } from "./dom.js";
-import { S, api, nameOf, wanColor, alertData, match } from "./state.js";
+import { S, api, nameOf, wanColor, alertData, fresh, match } from "./state.js";
 import { L, num, rate, date, country, rule, alertText } from "./i18n.js";
 import { port } from "./doors.js";
 import { pulse, lines, heat, bars, gauge, spark, key } from "./charts.js";
@@ -71,7 +71,7 @@ export const PANELS = {
   geo: { name: () => L("Pays contactés ou bloqués", "Countries reached or blocked"), w: 3, h: 5, icon: "out", make: list("geo", () => ({ cc: k => k, label: country, onpick: k => go({ q: "country:" + k }), empty: S.status?.geo ? undefined : L("Ajoutez le fichier des pays pour remplir ce panneau : la marche à suivre est dans la documentation.", "Add the country file to fill this panel: the documentation explains how.") })) },
   port: { name: () => L("Services utilisés", "Services used"), w: 3, h: 5, icon: "lan", make: list("port", { label: k => { const [p, x] = k.split("/"); return port(+p) + " " + (x || ""); } }) },
   heat: { name: () => L("Blocages heure par heure", "Blocked hour by hour"), w: 6, h: 6, icon: "table", make: el => ({ on: "slow", draw: () => heat(el, S.slow?.hours || []) }) },
-  alerts: { name: () => L("Alertes en cours", "Active alerts"), w: 4, h: 4, icon: "alerts", make: el => ({ on: "status", draw: () => { const a = S.status?.alerts || []; fill(el, a.length ? h("ul.alist", a.map(x => h("li." + x.sev, icon("warn"), h("span", alertText(x.kind, alertData(x))), h("time", date(x.t))))) : h("p.calm", icon("check"), L("Rien à signaler.", "Nothing to report."))); } }) },
+  alerts: { name: () => L("Alertes en cours", "Active alerts"), w: 4, h: 4, icon: "alerts", make: el => ({ on: "status", draw: () => { const a = fresh(), put = (S.status?.alerts || []).length - a.length, more = put > 0 && h("p.muted", L(`${num(put)} déjà vue(s) ou en veille`, `${num(put)} already seen or snoozed`)); fill(el, a.length ? h("ul.alist", a.map(x => h("li." + x.sev, icon("warn"), h("span", alertText(x.kind, alertData(x))), h("time", date(x.t))))) : h("p.calm", icon("check"), L("Rien à signaler.", "Nothing to report.")), more); } }) },
   opened: { name: () => L("Portes ouvertes depuis Internet", "Doors open from the Internet"), w: 6, h: 5, icon: "in", make: el => ({ on: "slow", draw: () => { const o = S.slow?.opened || []; fill(el, o.length ? sortable("opened", h("table.plain", h("thead", h("tr", h("th", L("Règle", "Rule")), h("th", "Service"), h("th.r", L("Connexions", "Connections")), h("th.r", L("Adresses", "Addresses")))), h("tbody", o.map(x => h("tr", h("td", x.rule || "–"), h("td", port(x.p)), h("td.r", { "data-v": x.n }, num(x.n)), h("td.r", { "data-v": x.ips }, num(x.ips))))))) : h("p.empty", L("Aucune connexion entrante autorisée dans l'historique.", "No allowed inbound connection in the history."))); } }) },
   local: { name: () => L("Appareils réservés au local", "Local-only devices"), w: 4, h: 4, icon: "lan", make: el => ({ on: "slow net conf", draw: () => {
     const c = (S.net?.clients || []).filter(x => x.lan), out = S.slow?.outgoing || [];

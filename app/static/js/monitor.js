@@ -1,13 +1,13 @@
 // Une sonde : ses mots, sa barre de disponibilité, sa fiche et ses réglages.
-import { h, icon, fill, text, dialog, toast } from "./dom.js";
+import { h, s, icon, fill, text, dialog, toast } from "./dom.js";
 import { S, api, save, now } from "./state.js";
-import { L, num, date, ago, fault } from "./i18n.js";
+import { L, num, date, hm, ago, fault } from "./i18n.js";
 import { field, patch, blame, ask } from "./pages/settings.js";
 import { lines, tip } from "./charts.js";
 import { seg } from "./panels.js";
 
 /** Motif d'un échec de sonde ; « cert » y veut dire « rien à lire », pas « certificat changé ». */
-const why = c => c ? fault(c === "cert" ? "_cert" : c) : "";
+export const why = c => c ? fault(c === "cert" ? "_cert" : c) : "";
 
 export const KIND = () => ({ ping: "Ping", tcp: L("Port TCP", "TCP port"), http: L("Page web", "Web page"), dns: L("Serveur DNS", "DNS server"), cert: L("Certificat", "Certificate") });
 export const STATE = () => ({ up: L("En ligne", "Up"), down: L("Hors ligne", "Down"), pending: L("À confirmer", "Checking"), pause: "Maintenance", unknown: L("Impossible à mesurer", "Cannot be measured"), off: L("Arrêtée", "Stopped"), wait: L("Première mesure…", "First check…") });
@@ -22,6 +22,27 @@ export function beats(list) {
   return h("div.beats", { role: "img", "aria-label": L(`${n} réponses sur les ${list.length} dernières mesures`, `${n} answers in the last ${list.length} checks`), onpointerleave: () => tip.hide() },
     Array.from({ length: Math.max(0, 50 - list.length) }, () => h("i")),
     list.map(([c, ms, t]) => h("i." + (BEAT[c] || ""), { onpointermove: e => tip.show(e, h("strong", date(t * 1000)), h("div", word[c] || "", ms != null && ` ${num(ms, ms < 10 ? 1 : 0)} ms`)) })));
+}
+
+/** Les dernières 24 h par demi-heure : la courbe de réponse, le seuil inhabituel en pointillés, les coupures en rouge. */
+export function curve(r) {
+  const day = r.day, N = day.length, vals = day.map(d => d[0]).filter(v => v != null), top = Math.max(1, ...vals, Math.min(r.limit || 0, 3 * Math.max(1, ...vals))) * 1.15;
+  const y = v => +(100 - 96 * Math.min(v, top) / top).toFixed(2), runs = [];
+  day.forEach(([ms], i) => { if (ms == null) return; const l = runs.at(-1); l && l.at(-1)[0] === i - .5 ? l.push([i + .5, y(ms)]) : runs.push([[i + .5, y(ms)]]); });
+  const way = l => "M" + (l.length > 1 ? l : [[l[0][0] - .3, l[0][1]], [l[0][0] + .3, l[0][1]]]).map(p => p.join(" ")).join("L"), first = now() - N * 1800e3;
+  const ends = runs.map(l => l.length > 1 ? [l[0][0], l.at(-1)[0]] : [l[0][0] - .3, l[0][0] + .3]);
+  const show = e => {
+    const b = e.currentTarget.getBoundingClientRect(), i = Math.max(0, Math.min(N - 1, Math.floor((e.clientX - b.left) / b.width * N))), [ms, up] = day[i], t = Math.floor(first / 1800e3 + 1) * 1800e3 + i * 1800e3;
+    tip.show(e, h("strong", `${hm(t)} – ${hm(t + 1800e3)}`), h("div", up == null ? L("Aucune mesure", "No check") : up >= 100 ? L("Toujours joignable", "Always reachable") : up <= 0 ? L("Injoignable", "Unreachable") : L(`Joignable ${num(up, 1)} % du temps`, `Reachable ${num(up, 1)}% of the time`)),
+      ms != null && h("div", num(ms, ms < 10 ? 1 : 0) + " ms", r.usual != null && h("small", L(` (d'habitude ${num(r.usual, r.usual < 10 ? 1 : 0)} ms)`, ` (usually ${num(r.usual, r.usual < 10 ? 1 : 0)} ms)`))));
+  };
+  const fails = day.filter(d => d[1] != null && d[1] < 100).length;
+  return h("span.curve", { role: "img", "aria-label": fails ? L(`Dernières 24 h : des coupures sur ${fails} demi-heure(s)`, `Last 24 h: failures in ${fails} half-hour(s)`) : L("Dernières 24 h : aucune coupure", "Last 24 h: no failure"), onpointermove: show, onpointerleave: () => tip.hide() },
+    s("svg", { viewBox: `0 0 ${N} 100`, preserveAspectRatio: "none", "aria-hidden": "true" },
+      day.map(([, up], i) => up != null && up < 100 && s("rect.cut", { x: i, y: 0, width: 1.02, height: 100, opacity: (.25 + .65 * (100 - up) / 100).toFixed(2) })),
+      runs.map((l, i) => s("path.area", { d: `${way(l)}L${ends[i][1]} 100L${ends[i][0]} 100Z` })),
+      r.limit != null && r.limit <= top && s("path.limit", { d: `M0 ${y(r.limit)}H${N}` }),
+      runs.map(l => s("path.trace", { d: way(l) }))));
 }
 
 /** Fiche d'une sonde : disponibilité, courbe de réponse, incidents. */

@@ -69,7 +69,7 @@ class WithPassword(Web):
         for p in ("/api/stream", "/api/search?q=a", "/api/settings", "/api/export.csv", "/api/series?k=cpu", "/api/alerts", "/api/hours", "/api/device?ip=192.168.1.2"):
             self.assertEqual(self.req("GET", p)[0].status, 401, p)
             self.assertEqual(self.req("GET", p, Cookie="netstat=9999999999.a.b")[0].status, 401)
-        for p in ("/api/settings", "/api/test", "/api/access", "/api/trust", "/api/seen", "/api/chats"): self.assertEqual(self.req("POST", p, {})[0].status, 401, p)
+        for p in ("/api/settings", "/api/test", "/api/access", "/api/trust", "/api/seen", "/api/alert", "/api/chats"): self.assertEqual(self.req("POST", p, {})[0].status, 401, p)
         self.assertEqual(self.js("GET", "/api/boot")[1]["need"], "login")
         self.assertEqual(self.req("POST", "/api/setup", {"mode": "open"})[0].status, 409)
         self.assertEqual(self.js("GET", "/healthz"), (200, {"ok": True}))
@@ -151,6 +151,15 @@ class Open(Web):
             for p in ("/", "/api/search?q=a", "/api/stream", "/api/settings"): self.assertEqual(self.req("GET", p, Host=h)[0].status, 403, h)
         for h in ("192.168.1.21:8095", "localhost:8095", "[::1]:8095"): self.assertEqual(self.req("GET", "/", Host=h)[0].status, 200, h)
         self.req("POST", "/api/settings", {"hosts": ["netstat.example"]}); self.assertEqual(self.req("GET", "/", Host="netstat.example")[0].status, 200)
+
+    def test_incidents_are_seen_and_snoozed_from_the_page(self):
+        self.app.alerts._event("lan_out", "x", {"name": "TV"}, self.app.alerts.clock())
+        x, = json.loads(self.req("GET", "/api/alerts")[1])["rows"]; self.assertEqual((x["kind"], x["ack"], x["until"]), ("lan_out", False, 0))
+        for bad in ({}, {"ids": []}, {"ids": ["1"], "seen": True}, {"ids": x["ids"]}, {"kind": "nope", "dev": "", "hours": 1}, {"kind": "lan_out", "dev": "x", "hours": 9999}, {"kind": "lan_out", "dev": 1, "hours": 1}):
+            self.assertEqual(self.req("POST", "/api/alert", bad)[0].status, 400, bad)
+        r, d = self.req("POST", "/api/alert", {"ids": x["ids"], "seen": True}); self.assertEqual(r.status, 200); self.assertTrue(json.loads(d)["rows"][0]["ack"])
+        r, d = self.req("POST", "/api/alert", {"kind": "lan_out", "dev": "x", "hours": 24}); self.assertGreater(json.loads(d)["rows"][0]["until"], 0)
+        r, d = self.req("POST", "/api/alert", {"kind": "lan_out", "dev": "x", "hours": 0}); self.assertEqual(json.loads(d)["rows"][0]["until"], 0)
 
     def test_an_alert_seen_on_one_screen_leaves_them_all(self):
         self.app.alerts._event("lan_out", "x", {"name": "TV"}, self.app.alerts.clock()); l = self.app.status()["wall"]
@@ -536,7 +545,7 @@ class Modules(Topology):
     def test_nothing_shows_when_everything_is_off(self):
         self.assertEqual(self.app.status()["modules"], {})
         self.assertEqual(self.js("GET", "/api/modules"), (200, {}))
-        self.assertEqual(self.js("GET", "/api/monitors"), (200, {"rows": []}))
+        self.assertEqual(self.js("GET", "/api/monitors"), (200, {"rows": [], "troubles": []}))
 
     def test_npm_certificates_carry_their_lifetime(self):
         now = time.time()

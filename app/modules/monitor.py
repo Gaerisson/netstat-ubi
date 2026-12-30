@@ -355,18 +355,26 @@ class Monitors:
     def _ups(self):
         t = self.clock()
         if not self.cache[0] <= t < self.cache[0] + 15:
-            self.cache = t, self.store.uptimes(int(t))
+            self.cache = t, (self.store.uptimes(int(t)), self.store.beat_days(int(t)), self.store.beat_usual(int(t)))
         return self.cache[1]
 
     def state(self):
-        ups, out = self._ups(), []
+        (ups, days, usual), out = self._ups(), []
         with self.lock:
             for i, m in dict(self.conf["monitors"]).items():
                 x = self.items.get(i) or {"state": "wait", "since": 0, "ms": None, "why": "", "days": None, "life": None, "beats": []}
-                out.append({"id": i, **{k: m[k] for k in ("name", "kind", "target", "port", "every", "dev", "on", "pause")},
+                u = usual.get(i)
+                limit = None if u is None else round(max(2 * u, u + 20), 1)
+                late = [b[1] for b in x["beats"] if b[0] == 1 and b[1] is not None][-3:]
+                out.append({"id": i, "day": days.get(i) or [[None, None]] * 48, "usual": u, "limit": limit,
+                            "slow": x["state"] == "up" and limit is not None and len(late) == 3 and min(late) > limit, **{k: m[k] for k in ("name", "kind", "target", "port", "every", "dev", "on", "pause")},
                             **{k: x[k] for k in ("state", "since", "ms", "why", "days", "life")}, "beats": [list(b) for b in x["beats"]],
                             "up": ups.get(i, {}).get("up", {"24": None, "168": None, "720": None}), "avg": ups.get(i, {}).get("avg")})
         return out
+
+    def troubles(self, hours):
+        """Coupures de toutes les sondes suivies, en cours ou finies depuis moins de `hours`."""
+        return [r for r in self.store.incidents_since(int(self.clock()) - hours * 3600) if r["id"] in self.conf["monitors"]]
 
     def _facts(self, keep):
         with self.lock:

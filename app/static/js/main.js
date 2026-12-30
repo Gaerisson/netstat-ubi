@@ -1,5 +1,5 @@
 import { h, icon, fill, text, toast } from "./dom.js";
-import { S, on, api, loadConf, connect, stop, alertData } from "./state.js";
+import { S, on, api, loadConf, connect, stop, alertData, fresh } from "./state.js";
 import { L, pick, alertText, fault } from "./i18n.js";
 import { login, setup } from "./pages/setup.js";
 import overview from "./pages/overview.js";
@@ -36,7 +36,7 @@ function frame() {
   const marks = () => fill(views, S.conf.views.slice(0, 6).map(v => h("a", { href: "/v/" + v.id, "aria-current": location.pathname === "/v/" + v.id && "page" }, icon("star"), h("span", v.name))));
   const mods = () => { const a = nav.querySelector("[data-p=services]"); a.hidden = !Object.values(S.conf.proxmox || {}).some(p => p.enabled) && !["npm", "frp", "portainer"].some(k => S.conf[k]?.enabled); nav.querySelector("[data-p=packets]").hidden = !S.conf.packets?.enabled; };
   const state = () => { link.className = "link " + S.link; fill(link, h("i"), h("span", S.link === "on" ? L("En direct", "Live") : S.link === "off" ? L("Hors ligne", "Offline") : L("Connexion…", "Connecting…"))); lost.hidden = S.link !== "off"; };
-  const n = () => { const x = (S.status?.alerts || []).filter(a => a.sev !== "info").length; badge.hidden = !x; text(badge, x); const m = S.status?.threats || 0; danger.hidden = !m; text(danger, m); document.title = (x ? `(${x}) ` : "") + "NetStat Ubi"; };
+  const n = () => { const x = fresh().filter(a => a.sev !== "info").length; badge.hidden = !x; text(badge, x); const m = S.status?.threats || 0; danger.hidden = !m; text(danger, m); document.title = (x ? `(${x}) ` : "") + "NetStat Ubi"; };
   marks(); mods(); state(); n();
   const subs = [on("conf", marks), on("conf", mods), on("link", state), on("status", n)];
   return { main, nav, marks, off: () => subs.forEach(f => f()) };
@@ -68,8 +68,8 @@ function beep() {
 }
 /** Seules les alertes ouvertes depuis l'arrivée sur la page s'annoncent. */
 function watch() {
-  const now = new Map((S.status?.alerts || []).map(a => [a.kind + (a.dev || "") + a.t, a]));
-  if (known) { const l = [...now].filter(([k]) => !known.has(k)).map(x => x[1]); for (const a of l.slice(0, 3)) toast(alertText(a.kind, alertData(a)), a.sev === "bad" ? "bad" : "warn", 9000); if (l.length) beep(); }
+  const now = new Map((S.status?.alerts || []).map(a => [a.kind + (a.dev || "") + a.t, a])), told = new Set(fresh());
+  if (known) { const l = [...now].filter(([k, a]) => !known.has(k) && told.has(a)).map(x => x[1]); for (const a of l.slice(0, 3)) toast(alertText(a.kind, alertData(a)), a.sev === "bad" ? "bad" : "warn", 9000); if (l.length) beep(); }
   known = new Set(now.keys());
 }
 
