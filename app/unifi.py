@@ -140,15 +140,19 @@ class Unifi:
 
     def _print(self, c):
         """Modèle, famille et marque reconnus par UniFi. Vides si la passerelle ne les donne pas."""
-        if self.prints is None and time.monotonic() - self.prints_t >= RETRY and any(c.get(k) for k in ("dev_id", "dev_cat", "dev_vendor")):
+        if self.prints is None and time.monotonic() - self.prints_t >= RETRY and any(c.get(k) for k in ("dev_id", "dev_id_override", "dev_cat", "dev_vendor")):
             self.prints_t = time.monotonic()
             try:
                 r = self.aside("/v2/api/fingerprint_devices/0")
                 self.prints = {"dev_id": {k: _s(_d(v).get("name")) for k, v in r["dev_ids"].items()}, "dev_cat": {k: _s(v) for k, v in r["dev_type_ids"].items()},
-                               "dev_vendor": {k: _s(v) for k, v in r["vendor_ids"].items()}}
+                               "dev_vendor": {k: _s(v) for k, v in r["vendor_ids"].items()},
+                               "kin": {k: (_d(v).get("dev_type_id"), _d(v).get("vendor_id")) for k, v in r["dev_ids"].items()}}
             except Exception:       # facultatif : le relevé continue sans
                 pass
         t = self.prints or {}
+        if own := whole(c.get("dev_id_override")):      # modèle choisi à la main : dev_id, dev_cat et dev_vendor décrivent encore la détection automatique
+            cat, vendor = t.get("kin", {}).get(str(own), (None, None))
+            c = {"dev_id": own, "dev_cat": cat, "dev_vendor": vendor}
         g = lambda k: t.get(k, {}).get(str(c.get(k)), "")
         return {"model": g("dev_id"), "family": g("dev_cat"), "brand": g("dev_vendor")}
 

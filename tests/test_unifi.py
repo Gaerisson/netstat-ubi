@@ -180,6 +180,19 @@ class Shape(unittest.TestCase):
         self.assertEqual((a["model"], a["family"], a["brand"], a["host"], a["first"], a["seen"]), ("Acme One", "Smartphone", "Acme", "phone", 1700000000, 1800000000))
         self.assertEqual((b["model"], b["family"], b["brand"]), ("", "", "")); self.assertEqual(len([p for p in asked if "fingerprint" in p]), 1)
 
+    def test_a_model_picked_by_hand_names_the_device(self):
+        """Une caméra choisie à la main gardait l'image choisie, mais le nom « Ring Doorbell » de la détection automatique."""
+        auto = {"dev_id": 7, "dev_cat": 44, "dev_vendor": 3}
+        table = {"dev_type_ids": {"44": "Smart Device", "57": "Smart Security Camera"}, "vendor_ids": {"3": "Ring", "9": "Acme"},
+                 "dev_ids": {"7": {"name": "Ring Doorbell", "dev_type_id": "44", "vendor_id": "3"}, "8": {"name": "Acme C2", "dev_type_id": 57, "vendor_id": "9"}, "10": "x"}}
+        for over, want in ((8, ("Acme C2", "Smart Security Camera", "Acme")), (10, ("", "", "")), (99, ("", "", "")), (0, ("Ring Doorbell", "Smart Device", "Ring"))):
+            f = api(sta=[{**WIFI, **auto, "dev_id_override": over}])
+            u = Unifi("https://x", "k", fetch=lambda p: table if "fingerprint" in p else f(p)); u.poll(); c = u.net["clients"][0]
+            self.assertEqual((c["model"], c["family"], c["brand"], c["dev"], c["picked"]), (*want, over or 7, bool(over)), over)
+        f = api(sta=[{**WIFI, "dev_id_override": 8}])       # rien reconnu tout seul : le choix suffit
+        u = Unifi("https://x", "k", fetch=lambda p: table if "fingerprint" in p else f(p)); u.poll()
+        self.assertEqual(u.net["clients"][0]["model"], "Acme C2")
+
     def test_fingerprint_refused_is_harmless(self):
         f = api(sta=[{**WIFI, "dev_id": 7}])
         for bad in ([], {"dev_ids": []}, None, HttpError(404)):
