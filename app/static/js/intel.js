@@ -2,14 +2,13 @@
 import { h, icon, fill } from "./dom.js";
 import { S, api } from "./state.js";
 import { L, num, ago, fault } from "./i18n.js";
+import { FEED } from "./feeds.js";
 import { field, form } from "./pages/settings.js";
 
 const out = (url, ...k) => h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, ...k);
-const NAME = () => ({ feodo: ["Feodo Tracker", L("serveurs de commande de logiciels malveillants", "malware command servers")], drop4: ["Spamhaus DROP (IPv4)", L("réseaux tenus par des criminels", "networks run by criminals")], drop6: ["Spamhaus DROP (IPv6)", L("réseaux tenus par des criminels", "networks run by criminals")],
-  urlhaus: ["URLhaus", L("sites qui diffusent des logiciels malveillants", "sites spreading malware")], threatfox: ["ThreatFox", L("serveurs et domaines de logiciels malveillants", "malware servers and domains")] });
 const since = x => ago(Math.max(0, Date.now() / 1000 - x.ok)), many = x => num(x.n) + (x.n > 1 ? L(" entrées", " entries") : L(" entrée", " entry"));
 const state = x => x.off ? L("Demande une clé", "Needs a key") : x.ok ? L(`${many(x)}, lue il y a ${since(x)}`, `${many(x)}, read ${since(x)} ago`) : L("Pas encore lue", "Not read yet");
-const line = x => h("li", h("i.dot." + (x.off ? "none" : x.err || x.old ? "warn" : x.ok ? "on" : "none")), h("span", h("b", NAME()[x.id]?.[0] || x.id), h("small", NAME()[x.id]?.[1])), h("span.r", state(x), x.err && !x.off && h("small", fault(x.err))));
+const line = x => h("li", h("i.dot." + (x.off ? "none" : x.err || x.old ? "warn" : x.ok ? "on" : "none")), h("span", h("b", FEED()[x.id]?.[0] || x.id), h("small", FEED()[x.id]?.[1])), h("span.r", state(x), x.err && !x.off && h("small", fault(x.err))));
 
 export function intel() {
   const box = h("div");

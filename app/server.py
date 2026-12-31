@@ -158,6 +158,7 @@ class App:
         self.monitors = Monitors(self.store, self.conf, avoid=lambda: self.honeypots()[0])
         self.unlock, self.every = Lock(self.conf), 2
         self.actions = Actions(os.path.join(data, "actions.json"), self._gate, self._vital, geo=lambda ip: self.geo.get(ip))
+        self.actions.feeds = self.feeds
         self.deeds = Deeds(os.path.join(data, "services.json"))
         self.diary, self.was = Diary(os.path.join(data, "diary.json")), {}
         self.capture = Capture(os.path.join(data, "captures"))
@@ -576,6 +577,29 @@ class App:
         except Exception as x:
             why = x.motif if isinstance(x, Refus) else motif(x)
             return {"list": [], "server": "", "n": 0, "error": "writekey" if why == "auth" and self.conf["actions"]["key"] else why}
+
+    def deny(self):
+        """Liste noire validée et ce qu'il en reste à poser ; avec le motif si la passerelle ne répond pas."""
+        out = {"on": bool(self.source("intel")), "error": ""}
+        try:
+            return {**self.actions.deny(), **out}
+        except Exception as x:
+            why, c = x.motif if isinstance(x, Refus) else motif(x), self.actions.denied
+            return {"n": 0, "at": None, "err": "", "left": 0, "feeds": [], **c, **out, "error": "writekey" if why == "auth" and self.conf["actions"]["key"] else why}
+
+    def feeds(self):
+        """Adresses des listes de réputation allumées, sauf celles que l'utilisateur a jugées normales."""
+        src, ok = self.source("intel"), []
+        if not src:
+            return {}
+        for x in self.conf["intel"]["ok"]:
+            try:
+                ok.append(ipaddress.ip_network(x, strict=False))
+            except ValueError:
+                pass            # un nom de site : sans objet ici
+        clear = lambda k: not any(n.version == m.version and n.overlaps(m) for n in [ipaddress.ip_network(k)] for m in ok)
+        out = {i: [k for k, r in s["rows"].items() if r[0] in ("ip", "net") and (not ok or clear(k))] for i, s in list(src.st.items()) if src.on(i)}
+        return {i: l for i, l in out.items() if l}
 
     def source(self, name):
         r = self.run.get(name)
@@ -1255,6 +1279,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, app.control(self._read("netstat_act")))
         if u.path == "/api/logs":
             return self._send(200, app.logs())
+        if u.path == "/api/deny":
+            return self._send(200, app.deny())
         if u.path == "/api/vpn":
             return self._send(200, app.vpn())
         if u.path == "/api/settings":

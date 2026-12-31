@@ -15,7 +15,8 @@ import time
 from .config import Tries
 from .gate import MAC, Gate, Refus, _ip, networks, ports  # Gate : repris par server.py
 from .net import HttpError, code as motif
-from .logs import EVENTS, Logs, _dest, _new, syslog
+from .deny import Deny
+from .logs import EVENTS, _dest, _new, syslog
 
 OPEN = 600        # durée d'ouverture après un code juste, en secondes
 
@@ -146,12 +147,12 @@ def ports_view(rules, inbound, expires, groups=()):
     return out
 
 
-class Actions(Logs):
+class Actions(Deny):
     """`gate(force)` donne la passerelle (ou lève Refus), `vital()` les adresses à ne pas couper par mégarde."""
     KINDS = {"dhcp.set": "_dhcp_set", "dhcp.free": "_dhcp_free", "name": "_name", "note": "_note", "block": "_block", "unblock": "_block", "poe": "_poe", "port.open": "_open", "port.pause": "_switch", "port.resume": "_switch",
              "port.close": "_close", "port.restore": "_restore",
              "logs.set": "_logs_set", "logs.restore": "_logs_restore", "syslog.set": "_syslog", "syslog.restore": "_unsyslog",
-             "rule.add": "_rule_add", "rule.close": "_rule_close", "rule.restore": "_rule_restore", "vpn": "_vpn"}
+             "rule.add": "_rule_add", "rule.close": "_rule_close", "rule.restore": "_rule_restore", "vpn": "_vpn", "deny.set": "_deny_set"}
 
     def __init__(self, path, gate, vital=dict, clock=time.time, wait=1., geo=None):
         self.geo = geo or (lambda ip: "")
@@ -160,7 +161,7 @@ class Actions(Logs):
         try:
             with open(path, encoding="utf8") as f:
                 d = json.load(f)
-            self.d = {"log": list(d["log"]), "expires": list(d["expires"])}
+            self.d = {"log": list(d["log"]), "expires": list(d["expires"]), "deny": d.get("deny")}
         except FileNotFoundError:
             self.d = {"log": [], "expires": []}
         except (ValueError, KeyError, TypeError):
@@ -554,6 +555,10 @@ class Actions(Logs):
     # fermetures automatiques
 
     def tick(self):
+        self._due()
+        self._deny_fresh()
+
+    def _due(self):
         """Ferme les ouvertures arrivées à échéance. Une règle modifiée ailleurs n'est plus la nôtre : on n'y touche pas."""
         now = self.clock()
         if not any(e["at"] <= now and e["next"] <= now for e in list(self.d["expires"])):

@@ -17,7 +17,7 @@ class Words(unittest.TestCase):
     """Un code envoyé par le serveur sans phrase à l'écran s'afficherait tel quel."""
 
     def setUp(self):
-        self.js, self.back = read("static", "js", "actions.js"), read("rules.py") + read("gate.py") + read("actions.py")
+        self.js, self.back = read("static", "js", "actions.js"), read("rules.py") + read("gate.py") + read("actions.py") + read("deny.py")
 
     def test_every_refusal_has_a_sentence(self):
         known = keys(read("static", "js", "i18n.js"), "export const fault", "})[c]")
@@ -30,8 +30,8 @@ class Words(unittest.TestCase):
             self.assertEqual(kinds - keys(self.js, f"const {name} = ", "};"), set(), name)
 
     def test_every_warning_has_a_sentence(self):
-        said = set(re.findall(r'\["([a-z-]+)", ', read("rules.py")))
-        self.assertIn("country-blocked", said)
+        said = set(re.findall(r'\["([a-z-]+)", ', read("rules.py") + read("deny.py")))
+        self.assertLessEqual({"country-blocked", "deny-auto"}, said)
         self.assertEqual(said - keys(self.js, "const WARN = ", "};"), set())
 
 

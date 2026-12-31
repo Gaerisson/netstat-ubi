@@ -1,6 +1,7 @@
 // Menaces : ce que NetStat a repéré, la preuve, et le blocage proposé. Rien n'est bloqué sans confirmation.
 import { h, icon, fill, toast } from "../dom.js";
 import { S, on, api, save, now, client } from "../state.js";
+import { tabs } from "../feeds.js";
 import { L, num, date, ago, country, fault, ruleName } from "../i18n.js";
 import { port } from "../doors.js";
 import { flag } from "../flags.js";
@@ -52,7 +53,7 @@ export default function (root) {
         h("dl.proof", row({ dga: L("Domaines inexistants demandés", "Missing domains requested"), beacon: L("Contacts relevés", "Contacts seen") }[f.kind] || L("Cibles essayées", "Targets tried"), d.count && num(d.count)), row(L("Exemples", "Examples"), d.doms && list(d.doms)), row(L("Rythme", "Pace"), d.every && L("toutes les ", "every ") + every(d.every)), row(L("Ports essayés", "Ports tried"), d.ports && list(d.ports)), row("Port", d.port && port(d.port)), row(L("Ports laissés passer", "Ports let through"), d.open?.length ? list(d.open) : ["scan", "sweep", "inner"].includes(f.kind) && L("rien", "nothing")),
           f.kind === "exfil" ? [row(L("Envoyé en 24 h", "Sent in 24 h"), num(d.value) + L(" Go", " GB")), row(L("D'habitude", "Usually"), num(d.usual) + L(" Go", " GB"))] : row(L("Connexions en une minute", "Connections in a minute"), d.value && num(d.value)), row(L("Sources différentes", "Different sources"), d.sources && num(d.sources)), row(L("Site", "Site"), d.dom), row(L("Raison", "Reason"), f.kind === "risky" && why(d.why)), row(L("Signalé par", "Reported by"), d.list && (LISTS[d.list] || d.list)), row(L("Motif du signalement", "Reported for"), d.list && d.why), row(L("Date dans la liste", "Date in the list"), d.list && d.date), row(L("Bloqué", "Blocked"), FAR.includes(f.kind) && d.list && (d.blocked ? L("oui", "yes") : L("non", "no"))),
           row(L("Vu", "Seen"), date(f.first) + (f.n > 1 ? L(`, ${num(f.n)} fois, la dernière il y a ${ago((now() - f.last) / 1000)}`, `, ${num(f.n)} times, last ${ago((now() - f.last) / 1000)} ago`) : "")))]),
-      h("div.tacts", on && fix && !f.done && h("button.pri", { type: "button", onclick: () => ask(fix) }, icon("stop"), L("Proposer un blocage", "Suggest a block")), on && who && h("button" + (fix ? "" : ".pri"), { type: "button", onclick: () => block(who) }, icon("stop"), L("Couper l'appareil…", "Cut device off…")), on && mine && h("button", { type: "button", onclick: () => device(f.src) }, icon("devices"), L("Voir l'appareil", "See device")),
+      h("div.tacts", on && fix && !f.done && h("button.pri", { type: "button", onclick: () => ask(fix) }, icon("stop"), L("Proposer un blocage", "Suggest a block")), on && fix?.values.ip && !f.done && h("a.btn", { href: "#/deny?ip=" + encodeURIComponent(fix.values.ip) }, icon("deny"), L("Mettre en liste noire", "Add to blocklist")), on && who && h("button" + (fix ? "" : ".pri"), { type: "button", onclick: () => block(who) }, icon("stop"), L("Couper l'appareil…", "Cut device off…")), on && mine && h("button", { type: "button", onclick: () => device(f.src) }, icon("devices"), L("Voir l'appareil", "See device")),
         on && f.src && h("a.btn", { href: "/#/live?" + new URLSearchParams({ q: f.src }) }, icon("live"), L("Voir le trafic", "See traffic")),
         h("button", { type: "button", onclick: () => seen([f], !f.done) }, icon("check"), f.done ? L("À revoir", "Review again") : L("C'est vu", "Mark as seen")),
         on && mine && !f.done && ["inner", "risky", "scan", "sweep", "spam", "dga", "exfil"].includes(f.kind) && h("button", { type: "button", onclick: () => mark(f.src, true) }, L("Appareil normal", "Normal device")),
@@ -108,7 +109,7 @@ export default function (root) {
     try { data = await api("threats"); draw(); } catch { at = 0; if (!data) fill(box, h("p.empty", L("Constats indisponibles pour l'instant.", "Findings unavailable right now."))); }
   };
   const lock = bar(), hist = log(["rule.", "vpn"]);
-  fill(root, h("header.head", h("h1", L("Sécurité", "Security")), h("nav.seg.duotabs", { "aria-label": L("Sécurité", "Security") }, h("a", { href: "#/security" }, L("Audit", "Audit")), h("a", { href: "#/threats", "aria-current": "page" }, L("Menaces", "Threats"))), h("span.grow"), h("a.btn", { href: "/#/settings/alerts" }, icon("settings"), L("Régler les seuils", "Set thresholds"))), lock.el || lock,
+  fill(root, h("header.head", h("h1", L("Sécurité", "Security")), tabs("threats"), h("span.grow"), h("a.btn", { href: "/#/settings/alerts" }, icon("settings"), L("Régler les seuils", "Set thresholds"))), lock.el || lock,
     top, h("div.board", h("section.panel.z-x", h("h2", L("Constats", "Findings")), h("p.hint", L("NetStat signale, vous décidez : aucun blocage n'est automatique.", "NetStat reports, you decide: nothing is blocked automatically.")), count, box), noise, normal, far, about, h("section.panel.z-x", h("h2", L("Règles posées depuis NetStat", "Rules added from NetStat")), hist.el || hist)));
   load(true); actions().catch(() => {});
   const off = on("status", () => load());

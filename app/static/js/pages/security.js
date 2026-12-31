@@ -1,6 +1,7 @@
 // Sécurité : une note, ce qu'il faut corriger d'abord, et ce que le pare-feu laisse vraiment entrer.
 import { h, icon, fill } from "../dom.js";
 import { on, api } from "../state.js";
+import { tabs } from "../feeds.js";
 import { L, num, ago, country } from "../i18n.js";
 import { port } from "../doors.js";
 import { flag } from "../flags.js";
@@ -85,7 +86,7 @@ export default function (root) {
     fill(box, todo.length ? h("ul.thrs", todo.map(x => card(x, d.hosts))) : h("p.empty", L("Rien à corriger parmi les points vérifiés.", "Nothing to fix among the points checked.")));
     fill(inb, h("h2", L("Entrées depuis Internet, sur 24 heures", "Inbound from the Internet, 24 hours")), h("dl.facts", h("dt", L("Acceptées", "Accepted")), h("dd", num(d.doors.passed)), h("dt", L("Bloquées", "Blocked")), h("dd", num(d.doors.blocked)), h("dt", L("Traces de redirection", "Forward traces")), h("dd", num(d.doors.traces))), h("div.secwhy", doors(d.doors, d.geo, d.geo_why)));
   };
-  fill(root, h("header.head", h("h1", L("Sécurité", "Security")), h("nav.seg.duotabs", { "aria-label": L("Sécurité", "Security") }, h("a", { href: "#/security", "aria-current": "page" }, L("Audit", "Audit")), h("a", { href: "#/threats" }, L("Menaces", "Threats"))), h("span.grow"), h("a.btn", { href: "/#/wifi" }, icon("wifi"), L("Audit du Wi-Fi", "Wi-Fi audit"))),
+  fill(root, h("header.head", h("h1", L("Sécurité", "Security")), tabs("security"), h("span.grow"), h("a.btn", { href: "/#/wifi" }, icon("wifi"), L("Audit du Wi-Fi", "Wi-Fi audit"))),
     h("div.board", ind, note, auto, h("section.panel.z-x", h("h2", L("À faire, du plus urgent au moins urgent", "To do, most urgent first")), box, okd), inb));
   load();
   const off = on("status", load);

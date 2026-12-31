@@ -18,6 +18,7 @@ NetStat Ubi queries your UniFi gateway **directly** and receives its firewall lo
 | DHCP | Ranges, leases, free addresses and conflicts; reserve, change or release an address, rename or block a device |
 | Ports | Port forwards of the gateway and their real traffic; open, pause or close, with limited source and duration |
 | Network | ISP 1 and ISP 2, 7 days of throughput and latency, access points, switches |
+| Security, Blocklist tab | Addresses and networks blocked in both directions by the UniFi gateway, added by hand or taken from known lists (Feodo Tracker, Spamhaus DROP, URLhaus, ThreatFox) sent again every 12 hours; preview, confirmation and undo like the other actions |
 | Alerts | Internet down, latency, new device, burst of blocks and more |
 | Settings | Everything is set in the page, no file to edit |
 

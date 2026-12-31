@@ -61,3 +61,7 @@
 table.dv tr.ask > td:first-child { box-shadow: inset 4px 0 var(--warn); } .askp { display: flex; align-items: center; gap: .5rem; } .askp i { flex: none; width: 16px; height: 11px; border: 2px solid var(--warn); border-radius: 4px; }
 @media (max-width: 900px) { .thr.shutd, .thr.pack { grid-template-columns: auto minmax(0, 1fr) auto; } .thr.shutd > .tacts, .thr.pack > .tacts { grid-column: auto; } .thr.pack > .thrs { grid-column: 1 / -1; } }
 @media (prefers-reduced-motion: reduce) { .chv { transition: none; } }
+
+/* liste noire */
+.denyadd { margin-bottom: 1rem; } .denyadd textarea { width: 100%; min-height: 5rem; resize: vertical; padding: .5rem .7rem; border: 1px solid var(--ln); border-radius: var(--r2); background: var(--bg); font-variant-numeric: tabular-nums; }
+.denylists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .6rem 1.4rem; margin: .8rem 0 1rem; } .denylists > * { min-width: 0; }

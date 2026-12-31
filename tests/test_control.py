@@ -1,4 +1,5 @@
 """Actions UniFi vues du navigateur : verrou, réglages protégés, aperçu puis écriture, sur une passerelle inventée servie en HTTP."""
+import threading
 import json, os, time, unittest
 from app.config import Config
 from app.net import HttpError
@@ -72,6 +73,30 @@ class Control(Web):
         s, d = self.js("GET", "/api/logs"); self.assertEqual((s, d["error"]), (200, "")); self.assertTrue(d["list"]); self.assertIsInstance(d["n"], int)
         self.app.update({"unifi": {"enabled": False}})
         s, d = self.js("GET", "/api/logs"); self.assertEqual((s, d["list"], d["n"], bool(d["error"])), (200, [], 0, True))
+
+    def _listed(self, ok=(), key=""):
+        class Fake:
+            st = {"feodo": {"rows": {"203.0.113.9": ["ip", "x", ""], "203.0.113.10": ["ip", "x", ""]}}, "drop4": {"rows": {"198.51.100.0/24": ["net", "x", ""]}},
+                  "urlhaus": {"rows": {"mauvais.example": ["host", "x", 1], "203.0.113.50": ["ip", "x", 1]}}, "drop6": {"rows": {}}}
+            on = staticmethod(lambda name: bool(key) or name not in ("urlhaus", "threatfox"))
+        self.app.conf["intel"]["ok"] = list(ok)
+        self.app.run["intel"] = ("", Fake(), threading.Event())
+        self.addCleanup(self.app.run.pop, "intel", None)
+
+    def test_known_lists_give_only_addresses_and_only_when_on(self):
+        self.assertEqual(self.app.feeds(), {})
+        self._listed(); self.assertEqual(self.app.feeds(), {"feodo": ["203.0.113.9", "203.0.113.10"], "drop4": ["198.51.100.0/24"]})
+        self._listed(key="x"); self.assertEqual(self.app.feeds()["urlhaus"], ["203.0.113.50"])
+        self.assertEqual(self.app.actions.feeds(), self.app.feeds())
+
+    def test_an_address_judged_normal_is_never_blocked_by_a_list(self):
+        self._listed(ok=["203.0.113.9", "198.51.100.7", "site.example"]); self.assertEqual(self.app.feeds(), {"feodo": ["203.0.113.10"]})
+
+    def test_deny_view_and_its_error(self):
+        self._listed()
+        s, d = self.js("GET", "/api/deny"); self.assertEqual((s, d["error"], d["ips"], d["lists"], d["left"], d["on"]), (200, "", [], [], 0, True))
+        self.app.update({"unifi": {"enabled": False}})
+        s, d = self.js("GET", "/api/deny"); self.assertEqual((s, d["ips"], d["feeds"], bool(d["error"])), (200, [], [], True))
 
     def test_a_refused_write_key_is_named(self):
         real = self.gw.handle; self.gw.handle = lambda *a: (401, {})

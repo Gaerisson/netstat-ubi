@@ -35,6 +35,7 @@ class Gateway:
                                     "ipProtocolScope": {"ipVersion": "IPV4_AND_IPV6"}, "metadata": {"origin": "SYSTEM_DEFINED"}}
         self.system = [sys("Allow All Traffic", "z-in", "z-out", "ALLOW"), sys("Allow All Traffic", "z-in", "z-iot", "ALLOW"), sys("Allow All Traffic", "z-iot", "z-out", "ALLOW"),       # politiques par défaut, dernières de chaque liste
                        sys("Block All Traffic", "z-iot", "z-in", "BLOCK"), sys("Block All Traffic", "z-out", "z-in", "BLOCK"), sys("Block All Traffic", "z-out", "z-iot", "BLOCK")]
+        self.matching = []                  # listes d'adresses réutilisables par les règles
         self.policies, self.order, self.routes = [], {}, []             # order : (zone source, zone de destination) -> identifiants, dans l'ordre
         self.devices, self.blocked, self.writes, self.ignore = list(devices), set(), [], ()      # ignore : champs que cette passerelle oublie
 
@@ -157,11 +158,32 @@ class Gateway:
                 l[:] = [i for i in l if i != row["id"]]
         return 200, row
 
+    def lists(self, method, p, body, page):
+        if not p and method == "GET":
+            return page(copy.deepcopy(self.matching))
+        if method in ("POST", "PUT") and not body.get("items"):
+            return 400, {"statusCode": 400, "statusName": "BAD_REQUEST", "message": "'items' must not be empty"}
+        if not p:
+            self.matching.append({**copy.deepcopy(body), "id": str(uuid.uuid4())})
+            return 200, self.matching[-1]
+        row = next((l for l in self.matching if l["id"] == p[0]), None)
+        if not row:
+            return 404, {}
+        if method == "PUT":
+            row.update(copy.deepcopy(body))
+        if method == "DELETE":
+            if row["id"] in str(self.policies):
+                return 400, {"statusCode": 400, "statusName": "BAD_REQUEST", "message": "Traffic matching list is in use"}
+            self.matching.remove(row)
+        return 200, copy.deepcopy(row)
+
     def v1(self, method, p, body, query):
         n, size = int(query.get("offset", 0)), int(query.get("limit", 25))
         page = lambda l: (200, {"offset": n, "limit": size, "count": len(l[n:n + size]), "totalCount": len(l), "data": l[n:n + size]})
         if p[:3] == ["sites", "site-1", "firewall"]:
             return self.firewall(method, p[3:], body, query, page)
+        if p[:3] == ["sites", "site-1", "traffic-matching-lists"]:
+            return self.lists(method, p[3:], body, page)
         if p == ["dpi", "applications"]:
             return page(self.apps)
         if p == ["sites", "site-1", "networks"]:
