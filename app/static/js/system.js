@@ -4,7 +4,7 @@ import { S, api, now } from "./state.js";
 import { L, num, bytes, ago } from "./i18n.js";
 import { behind, same, meter } from "./pages/services.js";
 
-const PC = new Set(["laptop", "desktop", "nas", "server", "dns", "proxy", "vm", "hypervisor"]);
+export const PC = new Set(["laptop", "desktop", "nas", "server", "dns", "proxy", "vm", "hypervisor"]);
 const any = o => Object.values(o || {}).some(x => x.enabled);
 const host = u => { try { return new URL(u).hostname; } catch { return ""; } };
 const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ""));
@@ -17,7 +17,7 @@ export const live = m => !m.error && !!m.net;
 export function ofMachine(m) {
   const n = m.net || {}, on = live(m), tux = n.kind === "linux";
   return { from: tux ? "node_exporter" : "windows_exporter", quiet: !on, ...clean({ os: n.os === "Linux" ? "" : n.os, [tux ? "kernel" : "build"]: n.build, model: n.model, cores: n.cores }),
-    ...on && clean({ boot: n.boot, load: n.load, procs: n.procs, cpu: n.cpu, mem: n.mem, maxmem: n.maxmem }), ...on && { disks: n.disks || [], reboot: n.reboot } };
+    ...on && clean({ boot: n.boot, load: n.load, procs: n.procs, cpu: n.cpu, mem: n.mem, maxmem: n.maxmem }), ...on && clean({ rx: n.rx, tx: n.tx, temp: n.temp, swap: n.swap, maxswap: n.maxswap, failed: n.failed, hist: n.hist }), ...on && { disks: n.disks || [], reboot: n.reboot } };
 }
 const ofProxmox = (g, more) => ({ from: "Proxmox", ...clean({ cores: g.maxcpu || null, ...more }), quiet: !g.on,
   ...g.on && { cpu: g.cpu, mem: g.mem, maxmem: g.maxmem, boot: g.uptime ? now() / 1000 - g.uptime : null, disks: g.disk && g.maxdisk ? [{ name: "", used: g.disk, total: g.maxdisk }] : [] } });
@@ -30,7 +30,7 @@ export function sources(c, x) {
     const nodes = p.net?.nodes || [], n = nodes.find(n => same(n.name, c)) || (nodes.length === 1 && c.ip && host(S.conf.proxmox?.[id]?.url) === c.ip ? nodes[0] : null);
     if (n) out.push(ofProxmox(n, { os: n.sys?.os, model: n.sys?.model, kernel: n.sys?.kernel, load: n.sys?.load }));
     const g = (p.net?.guests || []).find(g => g.macs.includes(c.id) || c.id && behind(g)?.id === c.id);
-    if (g) out.push(ofProxmox(g, { os: g.os }));
+    if (g) out.push(ofProxmox(g, { os: g.os, asleep: g.on ? null : true }));
   }
   const e = (x?.portainer?.net?.envs || []).find(e => e.sys && (e.host === c.ip || same(e.host, c)));
   if (e) out.push({ from: "Portainer", ...clean({ os: e.sys.os, kernel: e.sys.kernel, arch: e.sys.arch, cores: e.sys.cores, maxmem: e.sys.maxmem, docker: e.sys.docker }) });

@@ -129,6 +129,12 @@ def _ticks(i, cores, lo, hi, idle, busy, line):
     return "".join(line % (c, idle, t - used) + line % (c, busy, used) for c in range(cores))
 
 
+def _moved(period, lo, hi):
+    """Compteur d'octets dont l'écart entre deux lectures ondule entre lo et hi octets par seconde."""
+    t = time.time()
+    return int(lo * t + (hi - lo) * (t / 2 - period * 30 * math.cos(t / period / 60)))
+
+
 def windows(method, path, body):
     return 200, _ticks(2, 12, .05, .7, "idle", "user", 'windows_cpu_time_total{core="0,%d",mode="%s"} %.3f\n') + f"""windows_os_info{{product="Windows 11 Pro",version="10.0.26200",build_number="26200",revision="7462"}} 1
 windows_os_hostname{{hostname="ATELIER"}} 1
@@ -142,6 +148,14 @@ windows_logical_disk_free_bytes{{volume="C:"}} {212 * GO}
 windows_logical_disk_size_bytes{{volume="D:"}} {1860 * GO}
 windows_logical_disk_free_bytes{{volume="D:"}} {130 * GO}
 windows_os_reboot_required{{reason="windows_update"}} 1
+windows_net_bytes_received_total{{nic="Intel(R) Ethernet Controller I226-V"}} {_moved(7, 2e5, 9e6)}
+windows_net_bytes_sent_total{{nic="Intel(R) Ethernet Controller I226-V"}} {_moved(5, 1e5, 2e6)}
+windows_thermalzone_temperature_celsius{{name="TZ00"}} {wave(6, 41, 58):.1f}
+windows_pagefile_limit_bytes{{file="C:\\pagefile.sys"}} {5 * GO}
+windows_pagefile_free_bytes{{file="C:\\pagefile.sys"}} {4 * GO}
+windows_service_info{{name="gupdate",display_name="Exemple Update Service"}} 1
+windows_service_start_mode{{name="gupdate",start_mode="auto"}} 1
+windows_service_state{{name="gupdate",state="stopped"}} 1
 """
 
 
@@ -155,6 +169,12 @@ node_memory_MemTotal_bytes {8 * GO}
 node_memory_MemAvailable_bytes {int(8 * GO * wave(5, .35, .5))}
 node_filesystem_size_bytes{{device="/dev/md2",fstype="btrfs",mountpoint="/volume1"}} {7200 * GO}
 node_filesystem_avail_bytes{{device="/dev/md2",fstype="btrfs",mountpoint="/volume1"}} {1900 * GO}
+node_network_receive_bytes_total{{device="eth0"}} {_moved(9, 4e5, 3e7)}
+node_network_transmit_bytes_total{{device="eth0"}} {_moved(6, 9e5, 1.8e7)}
+node_hwmon_temp_celsius{{chip="cpu",sensor="temp1"}} {wave(8, 38, 49):.1f}
+node_memory_SwapTotal_bytes {2 * GO}
+node_memory_SwapFree_bytes {int(1.7 * GO)}
+node_systemd_unit_state{{name="photos-index.service",state="failed"}} 1
 """
 
 

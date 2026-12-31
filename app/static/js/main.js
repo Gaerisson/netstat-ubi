@@ -12,6 +12,7 @@ import topology from "./pages/topology.js";
 import map from "./pages/map.js";
 import dhcp from "./pages/dhcp.js";
 import ports from "./pages/ports.js";
+import machines from "./pages/machines.js";
 import monitors from "./pages/monitors.js";
 import services from "./pages/services.js";
 import packets from "./pages/packets.js";
@@ -25,11 +26,11 @@ import view from "./pages/view.js";
 import { topbar } from "./topbar.js";
 import { running } from "./running.js";
 
-const app = document.getElementById("app"), PAGES = { overview, live, map, usage, devices, topology, network, wifi, dhcp, ports, monitors, services, packets, tools, security, threats, alerts, logs, settings };
+const app = document.getElementById("app"), PAGES = { overview, live, map, usage, devices, topology, network, wifi, dhcp, ports, machines, monitors, services, packets, tools, security, threats, alerts, logs, settings };
 /** Le menu, par sujet. Une page rangée sous une autre garde son adresse et allume l'entrée de sa page mère. */
-const GROUPS = () => [["", ["overview", "live", "map"]], [L("Mon réseau", "My network"), ["devices", "topology", "network", "wifi", "dhcp", "ports"]], [L("Suivi", "Follow-up"), ["usage", "monitors", "services", "packets", "tools"]], [L("Protection", "Protection"), ["security", "alerts"]], ["", ["settings"]]];
+const GROUPS = () => [["", ["overview", "live", "map"]], [L("Mon réseau", "My network"), ["devices", "topology", "network", "wifi", "dhcp", "ports"]], [L("Suivi", "Follow-up"), ["usage", "machines", "monitors", "services", "packets", "tools"]], [L("Protection", "Protection"), ["security", "alerts"]], ["", ["settings"]]];
 const PARENT = { threats: "security", logs: "settings" }, DOCK = ["overview", "live", "devices", "alerts"];
-const label = k => ({ security: L("Sécurité", "Security"), threats: L("Menaces", "Threats"), overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), map: L("Carte", "Map"), usage: L("Consommation", "Usage"), devices: L("Appareils", "Devices"), topology: L("Topologie", "Topology"), network: L("Réseau", "Network"), wifi: "Wi-Fi", dhcp: L("Adresses DHCP", "DHCP addresses"), ports: L("Ouvertures de ports", "Port openings"), monitors: L("Surveillance", "Monitoring"), services: "Services", packets: L("Paquets", "Packets"), tools: L("Outils", "Tools"), alerts: L("Alertes", "Alerts"), logs: "Logs", settings: L("Réglages", "Settings") })[k];
+const label = k => ({ machines: L("PC et serveurs", "PCs and servers"), security: L("Sécurité", "Security"), threats: L("Menaces", "Threats"), overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), map: L("Carte", "Map"), usage: L("Consommation", "Usage"), devices: L("Appareils", "Devices"), topology: L("Topologie", "Topology"), network: L("Réseau", "Network"), wifi: "Wi-Fi", dhcp: L("Adresses DHCP", "DHCP addresses"), ports: L("Ouvertures de ports", "Port openings"), monitors: L("Surveillance", "Monitoring"), services: "Services", packets: L("Paquets", "Packets"), tools: L("Outils", "Tools"), alerts: L("Alertes", "Alerts"), logs: "Logs", settings: L("Réglages", "Settings") })[k];
 let leave, gate, shell, seen, known;
 
 function frame() {

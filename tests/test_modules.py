@@ -253,6 +253,64 @@ class TestExporter(Base):
         self.assertEqual(n["disks"], [{"name": "/", "used": 400, "total": 500}])
         self.assertEqual(self.seen, ["/metrics"])
 
+    def test_the_network_rate_comes_from_two_readings_of_the_real_cards(self):
+        w = """windows_net_bytes_received_total{nic="Intel(R) Ethernet"} %d
+windows_net_bytes_sent_total{nic="Intel(R) Ethernet"} %d
+windows_net_bytes_received_total{nic="Hyper-V Virtual Ethernet Adapter"} 999999
+"""
+        e = self.machine(WINDOWS % (1, 1) + w % (1000, 0), WINDOWS % (2, 2) + w % (3000, 500), WINDOWS % (3, 3) + w % (10, 10))
+        t = iter((100, 110, 120))
+        e.clock = lambda: next(t)
+        e.poll()
+        self.assertEqual((e.net["rx"], e.net["tx"]), (None, None))
+        e.poll()
+        self.assertEqual((e.net["rx"], e.net["tx"]), (200, 50))
+        e.poll()                                    # compteur reparti de zéro
+        self.assertEqual((e.net["rx"], e.net["tx"]), (None, None))
+        l = """node_network_receive_bytes_total{device="eth0"} %d
+node_network_transmit_bytes_total{device="eth0"} 0
+""" + "".join(f'node_network_receive_bytes_total{{device="{d}"}} %d\n' for d in ("lo", "docker0", "veth12ab", "vmbr0", "br-9f", "eth0.10", "tap100i0"))
+        e = self.machine(LINUX + l % ((0,) * 8), LINUX + l % ((100,) * 8))
+        t = iter((0, 10))
+        e.clock = lambda: next(t)
+        e.poll()
+        e.poll()
+        self.assertEqual((e.net["rx"], e.net["tx"]), (10, 0))
+
+    def test_temperature_swap_and_failed_services_are_told_when_the_reader_gives_them(self):
+        e = self.machine(LINUX + """node_hwmon_temp_celsius{chip="a",sensor="temp1"} 41.5
+node_hwmon_temp_celsius{chip="a",sensor="temp2"} 63
+node_hwmon_temp_celsius{chip="b",sensor="temp1"} 65261.85
+node_memory_SwapTotal_bytes 100
+node_memory_SwapFree_bytes 40
+node_systemd_unit_state{name="nginx.service",state="failed"} 1
+node_systemd_unit_state{name="ssh.service",state="failed"} 0
+""")
+        e.poll()
+        n = e.net
+        self.assertEqual((n["temp"], n["swap"], n["maxswap"], n["failed"]), (63, 60, 100, ["nginx.service"]))
+        e = self.machine(WINDOWS % (1, 1) + """windows_service_info{name="spooler",display_name="Print Spooler"} 1
+windows_service_start_mode{name="spooler",start_mode="auto"} 1
+windows_service_state{name="spooler",state="stopped"} 1
+windows_service_start_mode{name="fax",start_mode="manual"} 1
+windows_service_state{name="fax",state="stopped"} 1
+windows_service_start_mode{name="dns",start_mode="auto"} 1
+windows_service_state{name="dns",state="stopped"} 0
+""")
+        e.poll()
+        self.assertEqual((e.net["failed"], e.net["temp"], e.net["maxswap"]), (["Print Spooler"], None, None))
+        e = self.machine(LINUX)
+        e.poll()
+        self.assertIsNone(e.net["failed"])          # le lecteur n'en dit rien : ni « tout va bien », ni panne
+
+    def test_the_last_hour_is_kept(self):
+        e = self.machine(*[WINDOWS % (i * 3, i) for i in range(1, 200)])
+        for _ in range(190):
+            e.poll()
+        h = e.net["hist"]
+        self.assertEqual((len(h), h[-1][1:3]), (180, [0.25, 0.75]))
+        self.assertLessEqual(h[0][0], h[-1][0])
+
     def test_a_page_that_is_not_an_exporter_is_refused(self):
         for page in ("<html>bonjour</html>", 'autre_mesure{a="1"} 3\n'):
             with self.assertRaises(Exception) as x:
