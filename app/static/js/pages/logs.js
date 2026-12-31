@@ -119,6 +119,6 @@ export default function (root, _, sub) {
   const look = h("label.search", icon("search"), field);
   face(); draw(); pull();
   const clock = setInterval(() => { if (live && !document.hidden && tab !== "ct" && !getSelection()?.toString()) pull(); }, 5000);
-  fill(root, h("header.head", h("h1", "Logs"), h("span.grow"), tabs), h("section.panel.lpage", h("div.tools.svc", look, hold, out), chips, info, warn, box, grow));
+  fill(root, h("header.head", h("h1", "Logs"), h("span.grow"), tabs, h("a.btn", { href: "/#/settings" }, icon("settings"), L("Réglages", "Settings"))), h("section.panel.lpage", h("div.tools.svc", look, hold, out), chips, info, warn, box, grow));
   return () => { gone = true; clearInterval(clock); };
 }

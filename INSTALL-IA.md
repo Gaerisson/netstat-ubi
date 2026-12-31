@@ -51,7 +51,7 @@ docker compose ps
 
 Contrôle : l'état est `healthy`, et `http://localhost:8095/healthz` répond avec le code 200. En cas d'échec : `docker compose logs --tail 50`.
 
-**Avec Portainer** : `compose.yml` construit l'image depuis les sources. Construisez-la d'abord sur la machine Docker (`docker build -t netstat-ubi:1.32.0 .`), puis créez une pile avec `compose.yml` sans la ligne `build: .` et avec `pull_policy: never`.
+**Avec Portainer** : `compose.yml` construit l'image depuis les sources. Construisez-la d'abord sur la machine Docker (`docker build -t netstat-ubi:1.33.0 .`), puis créez une pile avec `compose.yml` sans la ligne `build: .` et avec `pull_policy: never`.
 
 **Sans Docker** : Python 3.12 suffit. Indiquez un dossier de données durable, puis lancez `python -m app.server` avec la variable `DATA_DIR`. Le démarrage automatique reste à configurer selon le système.
 

@@ -44,6 +44,18 @@ class TestPing(unittest.TestCase):
         self.assertEqual((end["loss"], end["avg"], end["jitter"]), (100.0, None, None))
 
 
+    def test_each_try_says_how_many_were_lost_so_far(self):
+        l = iter([(False, None, "timeout", None), (True, 5, "", None), (False, None, "timeout", None)])
+        rows, _ = run(tools.ping("192.0.2.1", HALT(), {"count": 3}, probe=lambda m: next(l), wait=0))
+        self.assertEqual([r["lost"] for r in rows], [1, 1, 2])
+
+    def test_zero_means_until_stopped_within_an_hour(self):
+        self.assertEqual(tools.OPTIONS["ping"]({"count": 0}), {"count": 3600})
+        self.assertEqual(tools.OPTIONS["ping"]({}), {"count": 10})
+        for n in (False, 101, -1, 3600):
+            with self.assertRaises(ValueError, msg=n): tools.OPTIONS["ping"]({"count": n})
+
+
 class TestTrace(unittest.TestCase):
     def test_a_time_exceeded_message_names_the_router(self):
         err = struct.pack("=IBBBBII", 113, 2, 11, 0, 0, 0, 0) + struct.pack("=HH4s8x", socket.AF_INET, 0, socket.inet_aton("198.51.100.7"))
@@ -207,6 +219,13 @@ class TestBox(unittest.TestCase):
         b = self.box(gen); self.assertTrue(b.start("ping", {"target": "nas.test"})); self.assertFalse(b.start("ping", {"target": "nas.test"}))
         go.set(); s = self.wait(b)
         self.assertEqual((s["kind"], s["target"], s["ip"], s["rows"], s["sum"], s["error"]), ("ping", "nas.test", "192.168.9.5", [{"ip": "192.168.9.5"}], {"fin": 1}, ""))
+
+    def test_a_long_ping_keeps_its_last_tries_only(self):
+        def gen(ip, halt, o):
+            for n in range(700): yield {"n": n + 1}
+            return {"sent": 700}
+        b = self.box(gen); b.start("ping", {"target": "nas.test"}); s = self.wait(b)
+        self.assertEqual((len(s["rows"]), s["rows"][0]["n"], s["rows"][-1]["n"], s["sum"]), (300, 401, 700, {"sent": 700}))
 
     def test_ports_and_speed_stay_at_home(self):
         b = self.box(lambda *a: iter(()))

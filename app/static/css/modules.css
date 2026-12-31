@@ -39,7 +39,6 @@
   .hosts li { grid-template-columns: minmax(0, 1fr); } .tags { justify-content: flex-start; } .route { grid-template-columns: minmax(0, 1fr); gap: .3rem; } .route .wire { display: none; } .route .stop:last-child { padding-left: 1.2rem; }
 }
 .nw { white-space: nowrap; }
-@media (max-width: 720px) { .rail { overflow: auto hidden; scrollbar-width: none; } .rail a { flex: 1 0 3.7rem; } }
 /* Page de statut d'Uptime Kuma */
 .kgroup { border-top: 1px solid var(--ln); padding: .5rem 0; } .kgroup > summary { display: flex; gap: .8rem; align-items: baseline; cursor: pointer; padding: .35rem 0; } .kgroup > summary span { color: var(--ink2); font-size: .85rem; } .kgroup > summary .bad { color: var(--no); }
 .kbars { list-style: none; margin: 0; padding: 0; } .kbars li { display: grid; grid-template-columns: auto minmax(130px, 1fr) minmax(0, 2.4fr) 5.5rem 8rem; gap: .9rem; align-items: center; padding: .45rem 0; } .kbars .dot { margin: 0; } .kbars small { display: block; color: var(--ink3); font-size: .82rem; }

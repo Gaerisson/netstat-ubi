@@ -108,7 +108,7 @@ export default function (root) {
     try { data = await api("threats"); draw(); } catch { at = 0; if (!data) fill(box, h("p.empty", L("Constats indisponibles pour l'instant.", "Findings unavailable right now."))); }
   };
   const lock = bar(), hist = log(["rule.", "vpn"]);
-  fill(root, h("header.head", h("h1", L("Menaces", "Threats")), h("span.grow"), h("a.btn", { href: "/#/settings/alerts" }, icon("settings"), L("Régler les seuils", "Set thresholds"))), lock.el || lock,
+  fill(root, h("header.head", h("h1", L("Sécurité", "Security")), h("nav.seg.duotabs", { "aria-label": L("Sécurité", "Security") }, h("a", { href: "#/security" }, L("Audit", "Audit")), h("a", { href: "#/threats", "aria-current": "page" }, L("Menaces", "Threats"))), h("span.grow"), h("a.btn", { href: "/#/settings/alerts" }, icon("settings"), L("Régler les seuils", "Set thresholds"))), lock.el || lock,
     top, h("div.board", h("section.panel.z-x", h("h2", L("Constats", "Findings")), h("p.hint", L("NetStat signale, vous décidez : aucun blocage n'est automatique.", "NetStat reports, you decide: nothing is blocked automatically.")), count, box), noise, normal, far, about, h("section.panel.z-x", h("h2", L("Règles posées depuis NetStat", "Rules added from NetStat")), hist.el || hist)));
   load(true); actions().catch(() => {});
   const off = on("status", () => load());

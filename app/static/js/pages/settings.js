@@ -510,7 +510,7 @@ export default function (root, _, id) {
   const draw = () => {
     sec.draw?.();
     const k = Object.keys(SECTIONS).map(dot).join(); if (k === last) return; last = k;
-    fill(nav, Object.entries(SECTIONS).map(([k, [n, i]]) => h("a", { href: "#/settings/" + k, "aria-current": (cur || "look") === k && "page" }, icon(i), h("span", n()), dot(k) && h("i.dot." + dot(k)))));
+    fill(nav, Object.entries(SECTIONS).map(([k, [n, i]]) => h("a", { href: "#/settings/" + k, "aria-current": (cur || "look") === k && "page" }, icon(i), h("span", n()), dot(k) && h("i.dot." + dot(k)))), h("a", { href: "#/logs" }, icon("logs"), h("span", "Logs")));
   };
   fill(root, h("header.head", h("h1", L("Réglages", "Settings"))), h("div.settings" + (cur ? ".deep" : ""), nav, h("section.panel", h("a.back", { href: "#/settings" }, L("Tous les réglages", "All settings")), h("h2", X[0]()), S.errors?.length > 0 && h("p.warn", icon("warn"), L("Certains réglages illisibles ont été remis à leur valeur d'origine.", "Some unreadable settings were reset to their defaults.")), sec.el)));
   draw();

@@ -1,0 +1,34 @@
+/* menu, barre du haut, barre du bas sur téléphone, outil en cours */
+:root { --bar: 58px; } body.kiosk { --bar: 0px; }
+.navg { display: grid; gap: 2px; } .navg + .navg { margin-top: 12px; } .navg > p { margin: 0; padding: 0 .7rem .2rem; font-size: .8rem; color: var(--ink2); }
+.navg:last-of-type { padding-top: 10px; border-top: 1px solid var(--ln); } .rail > .navg { flex: none; }
+.tbar { position: sticky; top: 0; z-index: 25; height: var(--bar); display: flex; align-items: center; gap: 18px; padding: 0 clamp(16px, 2.4vw, 38px); background: var(--deep); border-bottom: 1px solid var(--ln); }
+.tbar-find { position: relative; flex: 1 1 380px; max-width: 460px; min-width: 0; } .tbar-find > .ic { position: absolute; left: 12px; top: 50%; translate: 0 -50%; width: 17px; height: 17px; color: var(--ink2); pointer-events: none; }
+.tbar-find input { width: 100%; padding-left: 38px; padding-right: 74px; min-height: 38px; } .tbar-find input::-webkit-search-cancel-button { display: none; }
+.tbar-find kbd { position: absolute; right: 9px; top: 50%; translate: 0 -50%; padding: .05rem .45rem; border: 1px solid var(--ln); border-radius: 6px; font: inherit; font-size: .78rem; color: var(--ink2); pointer-events: none; } .tbar-find input:focus ~ kbd { display: none; }
+.tbar-list { position: absolute; inset: calc(100% + 8px) 0 auto; margin: 0; padding: 6px; list-style: none; max-height: min(60vh, 460px); overflow-y: auto; background: var(--sf2); border: 1px solid var(--ln); border-radius: var(--r); box-shadow: 0 16px 40px rgb(0 0 0 / .35); }
+.tbar-list li { display: flex; align-items: center; gap: .7rem; min-height: 42px; padding: .3rem .6rem; border-radius: var(--r2); cursor: pointer; } .tbar-list li > .ic { width: 30px; height: 19px; flex: none; color: var(--ink2); } .tbar-list li > span:not(.dev) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tbar-list li small { color: var(--ink2); white-space: nowrap; } .tbar-list li:hover { background: var(--sf); } .tbar-list li[aria-selected=true] { background: var(--sf); box-shadow: inset 3px 0 var(--ac); } .tbar-list .none { cursor: default; color: var(--ink2); }
+.tbar-flow { display: flex; gap: 16px; color: var(--ink); text-decoration: none; font-variant-numeric: tabular-nums; white-space: nowrap; } .tbar-flow span { display: flex; align-items: center; gap: .3rem; } .tbar-flow b { font-weight: 600; min-width: 5.2em; } .tbar-flow .ic { width: 16px; height: 16px; color: var(--w1); } .tbar-flow span + span .ic { color: var(--w2); }
+.tbar-bell { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r2); color: var(--ink2); } .tbar-bell:hover { background: var(--sf); color: var(--ink); } .tbar-bell .badge { position: absolute; top: 0; right: -4px; margin: 0; }
+.duotabs { align-self: center; } .duotabs a { padding: .32rem .85rem; border-radius: calc(var(--r2) - 2px); text-decoration: none; color: var(--ink2); font-size: .92rem; } .duotabs a[aria-current] { background: var(--sf2); color: var(--ink); box-shadow: 0 0 0 1px var(--ln); }
+.dock, .scrim { display: none; }
+.runner { position: fixed; right: 18px; bottom: 18px; z-index: 60; width: min(320px, calc(100vw - 24px)); padding: 12px 14px; display: grid; gap: 8px; background: var(--sf2); border: 1px solid var(--ln); border-radius: var(--r); box-shadow: 0 16px 40px rgb(0 0 0 / .35); }
+.runner-top { display: flex; align-items: center; gap: .5rem; } .runner-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ink3); flex: none; } .runner.on .runner-dot { background: var(--ok); animation: ring 2.4s infinite; }
+.runner-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2); } .runner-x { min-height: 30px; width: 30px; padding: 0; border: 0; background: none; display: grid; place-items: center; } .runner-x .ic { width: 16px; height: 16px; }
+.runner-mid { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .7rem; } .runner-mid strong { font-size: 1.5rem; font-weight: 640; font-variant-numeric: tabular-nums; } .runner-mid .lostone { color: var(--no); font-size: 1.1rem; } .runner-mid small { color: var(--ink2); }
+.runner .pingline { height: 40px; } .runner .err { margin: 0; } .runner-acts { display: flex; gap: 8px; } .runner-acts > * { flex: 1; justify-content: center; }
+body:has(.runner:not([hidden])) #toasts { bottom: 214px; } body.kiosk :is(.tbar, .dock, .runner) { display: none; }
+@media (max-width: 1240px) { .tbar .link span { display: none; } }
+@media (max-width: 1000px) { .tbar-find kbd { display: none; } .tbar-find input { padding-right: 12px; } .tbar-flow b { min-width: 0; } }
+@media (max-width: 1000px) and (min-width: 721px) { .navg > p { display: none; } .navg + .navg { padding-top: 10px; border-top: 1px solid var(--ln); } }
+@media (max-width: 720px) {
+  :root { --bar: 54px; } .tbar { gap: 10px; padding: 0 12px; } .tbar .grow { display: none; } .tbar-find { position: static; } .tbar-find > .ic { left: 24px; } .tbar-list { inset: calc(100% + 6px) 12px auto; }
+  .tbar-flow { flex-direction: column; gap: 0; font-size: .78rem; line-height: 1.35; } .tbar-flow .ic { width: 13px; height: 13px; }
+  .rail { position: fixed; inset: 0 auto 0 0; width: min(290px, 84vw); height: auto; z-index: 50; padding-bottom: calc(18px + env(safe-area-inset-bottom)); visibility: hidden; translate: -100% 0; transition: translate .2s, visibility .2s; } .rail.open { visibility: visible; translate: none; } .rail a { padding: .72rem .7rem; }
+  .scrim.open { display: block; position: fixed; inset: 0; z-index: 45; background: rgb(0 0 0 / .55); }
+  .dock { position: fixed; inset: auto 0 0; z-index: 40; display: flex; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--deep); border-top: 1px solid var(--ln); }
+  .dock > * { flex: 1; min-width: 0; min-height: 50px; display: grid; justify-items: center; align-content: center; gap: 3px; padding: .3rem 0; border: 0; background: none; color: var(--ink2); font-size: .74rem; font-weight: 540; text-decoration: none; } .dock span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .dock .ic { width: 22px; height: 22px; } .dock [aria-current] { color: var(--ink); } .dock [aria-current] .ic { color: var(--ac); }
+  .runner { right: 12px; left: 12px; width: auto; bottom: calc(70px + env(safe-area-inset-bottom)); z-index: 42; } .runner .pingline { display: none; } body:has(.runner:not([hidden])) #toasts { bottom: 218px; }
+  .rail a { font-size: 1rem; flex: none; }
+}

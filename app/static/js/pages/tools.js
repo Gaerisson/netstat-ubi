@@ -116,8 +116,8 @@ export default function (root, query) {
     if (kind === "loss") return fill(body, loss());
     const err = h("p.err", { role: "alert", hidden: true }), people = (S.net?.clients || []).filter(c => c.ip), known = h("datalist", { id: "toolwho" }, people.map(c => h("option", { value: c.ip }, c.name || c.ip)));
     const to = h("input", { value: target, required: true, maxlength: 253, spellcheck: "false", autocapitalize: "off", list: kind === "dns" ? false : "toolwho", placeholder: kind === "dns" ? "example.com" : "192.168.1.20", oninput: () => { target = to.value.trim(); } });
-    const N = (v, min, max) => h("input", { type: "number", min, max, value: v }), box = {}, parts = [];
-    if (kind === "ping") parts.push(fld(L("Nombre d'essais", "Number of tries"), box.count = N(10, 1, 100)));
+    const N = (v, min, max) => h("input", { type: "number", min, max, value: v }), box = {}, parts = []; let more;
+    if (kind === "ping") parts.push(fld(L("Nombre d'essais", "Number of tries"), box.count = N(10, 1, 100)), h("label.sw", more = h("input", { type: "checkbox", onchange: () => { box.count.disabled = more.checked; } }), h("span", h("b", L("En continu", "Until stopped")), h("small", L("Jusqu'à ce que vous l'arrêtiez, une heure au plus. Vous pouvez changer de page : le ping vous suit.", "Until you stop it, one hour at most. You can change page: the ping follows you.")))));
     if (kind === "dns") {
       let own = ""; try { own = new URL(S.conf?.adguard?.url).hostname; } catch { /* aucun filtre local */ }
       parts.push(fld("Type", box.type = h("select", ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SOA", "PTR", "SRV"].map(t => h("option", t)))),
@@ -132,6 +132,7 @@ export default function (root, query) {
     launch = async force => {
       const o = { kind, target: to.value.trim() };
       for (const [k, e] of Object.entries(box)) o[k] = e.type === "checkbox" ? e.checked : e.type === "number" ? Number(e.value) : k === "servers" ? e.value.split(/[\s,;]+/).filter(Boolean) : e.value.trim();
+      if (more?.checked) o.count = 0;
       err.hidden = true; if (force === true) o.force = true; buttons(true);
       try { await api("tool", o); poll(); } catch (e) {
         buttons(false); if (off) return;
@@ -152,6 +153,9 @@ export default function (root, query) {
   fill(root, h("header.head", h("h1", L("Outils", "Tools"))), tabs, h("section.panel.z-x", h("div.pb", about, body, out)));
   // seul un bouton de NetStat lance un test d'office : un simple lien reçu ne fait que remplir le formulaire
   const now = sessionStorage.getItem("tool"); sessionStorage.removeItem("tool");
-  mark(); form(); if (kind !== "loss") poll().then(() => { if (!off && t0 && now && !run.disabled) launch?.(); });
+  mark(); form();
+  // Sans demande précise, la page s'ouvre sur l'outil en cours.
+  if (!query.get("kind")) api("tool").then(r => { if (!off && r.on && r.kind !== kind && !target) { kind = r.kind; mark(); form(); poll(); } }, () => {});
+  if (kind !== "loss") poll().then(() => { if (!off && t0 && now && !run.disabled) launch?.(); });
   return () => { off = true; clearTimeout(timer); quit?.(); };
 }

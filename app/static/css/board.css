@@ -14,7 +14,7 @@
 .wg > .pb { flex: 1 1 0; height: auto; }
 
 /* Modification */
-.editbar { position: sticky; top: 8px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: 10px 14px; background: var(--deep); border: 1px solid var(--ac); border-radius: var(--r); box-shadow: 0 12px 34px #0006; animation: wgin .3s backwards; } .editbar[hidden] { display: none; }
+.editbar { position: sticky; top: calc(var(--bar) + 8px); z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: 10px 14px; background: var(--deep); border: 1px solid var(--ac); border-radius: var(--r); box-shadow: 0 12px 34px #0006; animation: wgin .3s backwards; } .editbar[hidden] { display: none; }
 .editbar p { display: grid; } .editbar p span { color: var(--ink2); font-size: .86rem; } .grow { flex: 1; }
 .mv, .ed, .rz { display: none !important; } .editing .mv, .editing .rz { display: inline-grid !important; } .editing .ed { display: flex !important; gap: .3rem; }
 .mv, .ed button { place-items: center; width: 32px; min-height: 32px; padding: 0; } .mv { cursor: grab; touch-action: none; }

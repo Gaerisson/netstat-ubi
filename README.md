@@ -13,7 +13,7 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 | Vue d'ensemble | Tableau de bord à composer soi-même : indicateurs, carte animée du trafic, accès Internet en direct, connexions, carte du monde, connexions entrantes, gros consommateurs, applications, bornes Wi-Fi, etc. Six modèles prêts à l'emploi |
 | Direct | Tableau des connexions et des requêtes DNS avec un niveau de risque expliqué, filtres cumulables par colonne, colonnes à choisir, déplacer et élargir, recherche dans l'historique, export CSV |
 | Carte | Trois visuels au choix, dont la carte du monde en direct ; couleurs entrant, DNS et sortant, taille selon le volume, trait selon la vitesse du lien ; un clic sur un pays montre les appareils, applications, destinations et ports, autorisés ou bloqués |
-| Menaces | Constats classés par gravité et expliqués (balayage de ports, machines internes sondées, essais répétés, alertes de la passerelle), avec la règle proposée ; à marquer comme vus ou normaux |
+| Sécurité, onglet Menaces | Constats classés par gravité et expliqués (balayage de ports, machines internes sondées, essais répétés, alertes de la passerelle), avec la règle proposée ; à marquer comme vus ou normaux |
 | Consommation | Volume reçu et envoyé par appareil sur 1 h, 24 h ou 7 jours, applications, destinations les plus contactées, types de communication, pays |
 | Appareils | Chaque appareil avec son icône et sa fiche : volumes, applications, destinations, pays, blocages, signal Wi-Fi, débit ; image du modèle, note (locale ou écrite dans UniFi), renommer, masquer, surveiller |
 | Wi-Fi | Audit des bornes en phrases claires avec un conseil par constat (canaux partagés, occupation, puissance, câble lent, appareils mal captés), fiche et courbes par borne et par bande |
@@ -22,7 +22,8 @@ NetStat Ubi interroge **directement** votre passerelle UniFi et reçoit son jour
 | Ports | Ouvertures de la passerelle et leur trafic réel ; ouvrir (un ou plusieurs ports, protocole proposé pour les ports connus), suspendre ou fermer, avec source et durée limitées ; ports ouverts de vos appareils, avec leur usage et un lien vers leur page web |
 | Réseau | Accès ISP 1 et ISP 2, débit et latence sur 7 jours, bornes, switchs |
 | Surveillance | Sondes ping, TCP, page web, DNS et certificat : barres de disponibilité, temps de réponse, incidents, maintenance ; états d'Uptime Kuma, avec ses groupes et son historique si vous indiquez sa page de statut publique ; pannes officielles des services vus sur votre réseau |
-| Outils | Ping, itinéraire, DNS, ports ouverts, réveil par le réseau, débit depuis le navigateur ou vers un serveur iperf3, et commandes à copier pour simuler perte et latence sur sa propre machine |
+| Outils | Ping (un nombre d'essais ou en continu, une heure au plus), itinéraire, DNS, ports ouverts, réveil par le réseau, débit depuis le navigateur ou vers un serveur iperf3, et commandes à copier pour simuler perte et latence sur sa propre machine. L'outil lancé reste visible dans un encart quand on change de page |
+| Barre du haut | Recherche d'une page, d'un appareil ou d'une adresse (Ctrl+K), débit en cours, alertes non vues, état de la liaison |
 | Sécurité | Une note, les points à corriger du plus grave au simple conseil avec un lien vers la correction, et l'explication des entrées depuis Internet : acceptées, bloquées, pays. Aucun mot de passe n'est essayé |
 | Services | Machines, stockages et sauvegardes de un ou plusieurs serveurs Proxmox ; domaines, destinations et certificats de NPM ou NPMplus |
 | Alertes | Coupure Internet, latence, nouvel appareil, rafale de blocages, service injoignable, certificat à renouveler, etc. En plein écran sur les vues d'affichage, selon la gravité, le type et la durée choisis |

@@ -22,25 +22,35 @@ import logs from "./pages/logs.js";
 import settings from "./pages/settings.js";
 import security from "./pages/security.js";
 import view from "./pages/view.js";
+import { topbar } from "./topbar.js";
+import { running } from "./running.js";
 
 const app = document.getElementById("app"), PAGES = { overview, live, map, usage, devices, topology, network, wifi, dhcp, ports, monitors, services, packets, tools, security, threats, alerts, logs, settings };
-/** Nom court pour la barre du bas, sur téléphone. */
-const brief = k => ({ overview: L("Accueil", "Home"), usage: L("Conso", "Usage"), map: L("Carte", "World"), topology: L("Plan", "Map"), dhcp: "DHCP", ports: "Ports", monitors: L("Sondes", "Checks"), settings: L("Réglages", "Setup") })[k] || label(k);
+/** Le menu, par sujet. Une page rangée sous une autre garde son adresse et allume l'entrée de sa page mère. */
+const GROUPS = () => [["", ["overview", "live", "map"]], [L("Mon réseau", "My network"), ["devices", "topology", "network", "wifi", "dhcp", "ports"]], [L("Suivi", "Follow-up"), ["usage", "monitors", "services", "packets", "tools"]], [L("Protection", "Protection"), ["security", "alerts"]], ["", ["settings"]]];
+const PARENT = { threats: "security", logs: "settings" }, DOCK = ["overview", "live", "devices", "alerts"];
 const label = k => ({ security: L("Sécurité", "Security"), threats: L("Menaces", "Threats"), overview: L("Vue d'ensemble", "Overview"), live: L("Direct", "Live"), map: L("Carte", "Map"), usage: L("Consommation", "Usage"), devices: L("Appareils", "Devices"), topology: L("Topologie", "Topology"), network: L("Réseau", "Network"), wifi: "Wi-Fi", dhcp: L("Adresses DHCP", "DHCP addresses"), ports: L("Ouvertures de ports", "Port openings"), monitors: L("Surveillance", "Monitoring"), services: "Services", packets: L("Paquets", "Packets"), tools: L("Outils", "Tools"), alerts: L("Alertes", "Alerts"), logs: "Logs", settings: L("Réglages", "Settings") })[k];
 let leave, gate, shell, seen, known;
 
 function frame() {
-  const nav = h("nav.rail", { "aria-label": L("Pages", "Pages") }), link = h("p.link", { role: "status" }), views = h("div.railviews"), main = h("main", { id: "main", tabindex: "-1" }), lost = h("p.lost", { role: "alert", hidden: true }, icon("warn"), L("Liaison perdue avec le serveur, nouvel essai en cours. Les chiffres affichés datent d'avant la coupure.", "Connection to the server lost, retrying. The figures shown date from before that."));
-  const badge = h("i.badge", { hidden: true }), danger = h("i.badge", { hidden: true });
-  fill(nav, h("a.brand", { href: "/#/overview" }, h("img", { src: "/icon.svg", alt: "", width: 34, height: 34 }), h("b", "NetStat Ubi")), Object.keys(PAGES).map(k => h("a", { href: "/#/" + k, "data-p": k }, icon(k), h("span", { "data-s": brief(k) }, label(k)), k === "alerts" && badge, k === "threats" && danger)), views, link);
-  fill(app, h("a.skip", { href: "#main", onclick: e => { e.preventDefault(); main.focus(); } }, L("Aller au contenu", "Skip to content")), nav, h("div.body", lost, main));
+  const nav = h("nav.rail", { id: "menu", "aria-label": L("Pages", "Pages") }), link = h("p.link", { role: "status" }), views = h("div.railviews"), main = h("main", { id: "main", tabindex: "-1" }), lost = h("p.lost", { role: "alert", hidden: true }, icon("warn"), L("Liaison perdue avec le serveur, nouvel essai en cours. Les chiffres affichés datent d'avant la coupure.", "Connection to the server lost, retrying. The figures shown date from before that."));
+  const badge = h("i.badge", { hidden: true }), danger = h("i.badge", { hidden: true }), scrim = h("div.scrim", { onclick: () => menu(false) });
+  const entry = (k, extra) => h("a", { href: "/#/" + k, "data-p": k, title: label(k) }, icon(k), h("span", label(k)), extra);
+  const more = h("button.dock-more", { type: "button", "aria-expanded": "false", "aria-controls": "menu", onclick: () => menu(!nav.classList.contains("open")) }, icon("menu"), h("span", L("Menu", "Menu")));
+  const menu = open => { nav.classList.toggle("open", open); scrim.classList.toggle("open", open); more.setAttribute("aria-expanded", String(open)); if (open) nav.querySelector("[data-p]").focus(); };
+  const dock = h("nav.dock", { "aria-label": L("Pages principales", "Main pages") }, DOCK.map(k => entry(k)), more), shown = k => !nav.querySelector(`[data-p=${k}]`)?.hidden;
+  const bar = topbar(() => Object.keys(PAGES).filter(shown).map(k => ({ name: label(k), icon: k, href: "/#/" + k })).concat(S.conf.views.map(v => ({ name: v.name, icon: "star", href: "/v/" + v.id }))), link), tool = running();
+  const esc = e => { if (e.key === "Escape" && nav.classList.contains("open")) { menu(false); more.focus(); } };
+  addEventListener("keydown", esc);
+  fill(nav, h("a.brand", { href: "/#/overview" }, h("img", { src: "/icon.svg", alt: "", width: 34, height: 34 }), h("b", "NetStat Ubi")), GROUPS().map(([n, l]) => h("div.navg", { role: "group", "aria-label": n || null }, n && h("p", { "aria-hidden": "true" }, n), l.map(k => entry(k, k === "alerts" ? badge : k === "security" && danger)))), views);
+  fill(app, h("a.skip", { href: "#main", onclick: e => { e.preventDefault(); main.focus(); } }, L("Aller au contenu", "Skip to content")), nav, scrim, h("div.body", bar.el, lost, main), dock, tool.el);
   const marks = () => fill(views, S.conf.views.slice(0, 6).map(v => h("a", { href: "/v/" + v.id, "aria-current": location.pathname === "/v/" + v.id && "page" }, icon("star"), h("span", v.name))));
   const mods = () => { const a = nav.querySelector("[data-p=services]"); a.hidden = !Object.values(S.conf.proxmox || {}).some(p => p.enabled) && !["npm", "frp", "portainer"].some(k => S.conf[k]?.enabled); nav.querySelector("[data-p=packets]").hidden = !S.conf.packets?.enabled; };
-  const state = () => { link.className = "link " + S.link; fill(link, h("i"), h("span", S.link === "on" ? L("En direct", "Live") : S.link === "off" ? L("Hors ligne", "Offline") : L("Connexion…", "Connecting…"))); lost.hidden = S.link !== "off"; };
+  const state = () => { link.className = "link " + S.link; link.title = S.link === "on" ? L("Les chiffres arrivent en direct", "Figures arrive live") : ""; fill(link, h("i"), h("span", S.link === "on" ? L("En direct", "Live") : S.link === "off" ? L("Hors ligne", "Offline") : L("Connexion…", "Connecting…"))); lost.hidden = S.link !== "off"; };
   const n = () => { const x = fresh().filter(a => a.sev !== "info").length; badge.hidden = !x; text(badge, x); const m = S.status?.threats || 0; danger.hidden = !m; text(danger, m); document.title = (x ? `(${x}) ` : "") + "NetStat Ubi"; };
   marks(); mods(); state(); n();
   const subs = [on("conf", marks), on("conf", mods), on("link", state), on("status", n)];
-  return { main, nav, marks, off: () => subs.forEach(f => f()) };
+  return { main, nav, dock, marks, menu, tool, off: () => { subs.forEach(f => f()); bar.off(); tool.off(); removeEventListener("keydown", esc); } };
 }
 
 function route() {
@@ -53,9 +63,8 @@ function route() {
   seen = key;
   shell.main.replaceChildren();
   shell.main.className = "page-" + (k || "view");
-  for (const a of shell.nav.querySelectorAll("[data-p]")) a.dataset.p === k ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  const cur = shell.nav.querySelector("[data-p][aria-current]");
-  if (cur) shell.nav.scrollLeft = cur.offsetLeft - (shell.nav.clientWidth - cur.offsetWidth) / 2;
+  for (const a of [shell.nav, shell.dock].flatMap(n => [...n.querySelectorAll("[data-p]")])) a.dataset.p === (PARENT[k] || k) ? a.setAttribute("aria-current", a.dataset.p === k ? "page" : "true") : a.removeAttribute("aria-current");
+  shell.menu(false); shell.tool.page(k || "view");
   leave = v ? view(shell.main, null, v) : PAGES[k](shell.main, new URLSearchParams(query), sub);
 }
 

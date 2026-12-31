@@ -38,7 +38,7 @@ def ping(ip, halt, o, probe=sonde, wait=1):
         sent += 1
         if ok:
             got.append(ms)
-        yield {"n": n + 1, "ms": ms if ok else None, "error": err}
+        yield {"n": n + 1, "ms": ms if ok else None, "error": err, "lost": sent - len(got)}
     gaps = [abs(a - b) for a, b in zip(got, got[1:])]
     return {"sent": sent, "got": len(got), "loss": round(100 * (sent - len(got)) / sent, 1) if sent else None,
             "min": min(got, default=None), "avg": round(sum(got) / len(got), 1) if got else None, "max": max(got, default=None),
@@ -473,7 +473,8 @@ def _kind(o):
 
 
 OPTIONS = {
-    "ping": lambda o: {"count": _int(o, "count", 1, 100, 10)},
+    # 0 : en continu, jusqu'à l'arrêt ou au bout d'une heure
+    "ping": lambda o: {"count": 3600 if type(o.get("count")) is int and not o["count"] else _int(o, "count", 1, 100, 10)},
     "trace": lambda o: {},
     "dns": lambda o: {"type": _kind(o), "servers": _servers(o)},
     "ports": lambda o: {"ports": ports(o.get("ports"))},
@@ -483,6 +484,9 @@ OPTIONS = {
 }
 HOME = {"ports", "wake", "speed"}
 KINDS = {"ping": ping, "trace": trace, "dns": dns, "ports": scan, "wake": wake, "speed": speed}
+
+
+KEPT = 300      # essais d'un ping gardés à l'écran ; le bilan, lui, porte sur tous
 
 
 class Toolbox:
@@ -517,6 +521,8 @@ class Toolbox:
             while True:
                 try:
                     now["rows"].append(next(g))
+                    if now["kind"] == "ping":
+                        del now["rows"][:-KEPT]
                 except StopIteration as x:
                     now["sum"] = x.value
                     break
